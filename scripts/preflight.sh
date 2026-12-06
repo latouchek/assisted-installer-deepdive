@@ -15,7 +15,7 @@ note() { echo "WARN $*"; }
 for c in podman terraform virsh curl jq oc openssl python3 dig coreos-installer; do
   command -v $c >/dev/null && ok "command $c" || ko "command $c missing"
 done
-python3 -c 'import yaml' 2>/dev/null && ok "python3 yaml module" || ko "python3 yaml module missing (python3-pyyaml)"
+[ -n "$PY3" ] && ok "python3 with PyYAML: $PY3" || ko "no python3 with PyYAML (dnf install python3-pyyaml, or PYTHON=/path/to/python3)"
 [ -s "$PULL_SECRET_FILE" ] && ok "pull secret $PULL_SECRET_FILE" || ko "pull secret missing: $PULL_SECRET_FILE"
 [ -s "$SSH_PUB_KEY_FILE" ] && ok "SSH key $SSH_PUB_KEY_FILE" || ko "SSH public key missing: $SSH_PUB_KEY_FILE"
 

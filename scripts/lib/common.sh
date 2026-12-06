@@ -42,6 +42,18 @@ route_host() {
 
 ai_ready() { [ "$(curl -s -m5 -o /dev/null -w '%{http_code}' "$AI_URL/ready")" = 200 ]; }
 
+# A python3 that has PyYAML (python3-pyyaml), to read the nmstate files and the ConfigMap. The first python3
+# of the PATH is not always the system one: an agent can put its own interpreter first (Hermes does), without
+# PyYAML. PYTHON is tried first. Empty if none is found.
+find_python() {
+  local p
+  for p in ${PYTHON:-} python3 /usr/bin/python3 /usr/local/bin/python3; do
+    command -v "$p" >/dev/null 2>&1 && "$p" -I -c 'import yaml' 2>/dev/null && { command -v "$p"; return 0; }
+  done
+  return 1
+}
+PY3=$(find_python)
+
 # cluster_id_by_name <name>: ID of the cluster with that name (empty if none)
 cluster_id_by_name() {
   curl -s "$API/clusters" | jq -r --arg n "$1" '[.[] | select(.name == $n)][0].id // empty'
@@ -50,7 +62,8 @@ cluster_id_by_name() {
 # mac_interface_map <nmstate.yaml>: JSON list [{mac_address, logical_nic_name}] built from the
 # interfaces that declare a mac-address. The infra-env needs it to match each nmstate file to a host.
 mac_interface_map() {
-  python3 -I - "$1" <<'PY'
+  [ -n "$PY3" ] || die "no python3 with PyYAML found (dnf install python3-pyyaml, or set PYTHON=/path/to/python3)"
+  "$PY3" -I - "$1" <<'PY'
 import json, sys, yaml
 doc = yaml.safe_load(open(sys.argv[1]))
 print(json.dumps([{"mac_address": i["mac-address"].lower(), "logical_nic_name": i["name"]}

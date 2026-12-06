@@ -37,7 +37,8 @@ while [ $# -gt 0 ]; do
 done
 
 # Current lists, read from the ConfigMap
-current() { python3 -I - "$CM" "$1" <<'PY'
+[ -n "$PY3" ] || die "no python3 with PyYAML found (dnf install python3-pyyaml, or set PYTHON=/path/to/python3)"
+current() { "$PY3" -I - "$CM" "$1" <<'PY'
 import json, sys, yaml
 print(json.dumps(json.loads(yaml.safe_load(open(sys.argv[1]))["data"][sys.argv[2]])))
 PY
@@ -86,7 +87,7 @@ echo "--- after";  summary "$RELEASE_IMAGES" "$OS_IMAGES"
 [ $DRY = 1 ] && { echo "dry run: $CM not changed"; exit 0; }
 
 # Rewrite only the two lines, keeping the rest of the file as it is
-python3 -I - "$CM" "$OS_IMAGES" "$RELEASE_IMAGES" <<'PY'
+"$PY3" -I - "$CM" "$OS_IMAGES" "$RELEASE_IMAGES" <<'PY'
 import re, sys
 path, os_images, release_images = sys.argv[1:4]
 text = open(path).read()
