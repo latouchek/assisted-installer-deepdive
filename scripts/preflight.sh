@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Checks the host before a deployment. Exit code = number of KO.
+# Usage: scripts/preflight.sh <sno|sno-ai|compact|compact-ai>
+source "$(dirname "$(readlink -f "$0")")/lib/common.sh"
+TOPO=${1:-}
+[ -n "$TOPO" ] || { sed -n '2,3p' "$0"; exit 2; }
+load_config "$TOPO"
+
+KO=0
+ok()   { echo "OK   $*"; }
+ko()   { echo "KO   $*"; KO=$((KO + 1)); }
+note() { echo "WARN $*"; }
+
+# Tools and secrets
+for c in podman terraform virsh curl jq oc openssl python3 dig coreos-installer; do
+  command -v $c >/dev/null && ok "command $c" || ko "command $c missing"
+done
+python3 -c 'import yaml' 2>/dev/null && ok "python3 yaml module" || ko "python3 yaml module missing (python3-pyyaml)"
+[ -s "$PULL_SECRET_FILE" ] && ok "pull secret $PULL_SECRET_FILE" || ko "pull secret missing: $PULL_SECRET_FILE"
+[ -s "$SSH_PUB_KEY_FILE" ] && ok "SSH key $SSH_PUB_KEY_FILE" || ko "SSH public key missing: $SSH_PUB_KEY_FILE"
+
+# libvirt
+virsh -c "$LIBVIRT_URI" net-info "$LAB_NETWORK" 2>/dev/null | grep -q 'Active:.*yes' \
+  && ok "libvirt network $LAB_NETWORK active" || ko "libvirt network $LAB_NETWORK not active (terraform/network)"
+virsh -c "$LIBVIRT_URI" pool-info "$LIBVIRT_POOL" 2>/dev/null | grep -q 'State:.*running' \
+  && ok "libvirt pool $LIBVIRT_POOL running" || ko "libvirt pool $LIBVIRT_POOL not running (terraform/network)"
+
+# DNS, as the nodes see it (host dnsmasq, config/dnsmasq-ocp.conf)
+FQDN=$CLUSTER_NAME.$BASE_DOMAIN
+API_IP=${API_VIP:-${NODE_IPS[0]}}
+APPS_IP=${INGRESS_VIP:-${NODE_IPS[0]}}
+check_dns() {
+  local name=$1 want=$2 got
+  got=$(dig +short +time=2 +tries=1 @"$GATEWAY" "$name" | tail -1)
+  [ "$got" = "$want" ] && ok "DNS $name -> $got" || ko "DNS $name -> '${got:-nothing}' (expected $want, see config/dnsmasq-ocp.conf)"
+}
+check_dns "api.$FQDN" "$API_IP"
+check_dns "api-int.$FQDN" "$API_IP"
+check_dns "test.apps.$FQDN" "$APPS_IP"
+for i in "${!NODE_NAMES[@]}"; do check_dns "${NODE_NAMES[$i]}.$FQDN" "${NODE_IPS[$i]}"; done
+
+# NTP served by the host (the cluster declares additional_ntp_source=$NTP_SOURCE)
+NET=${MACHINE_CIDR%/*}; NET=${NET%.*}
+if ss -lun | grep -q ':123 ' && grep -qE "^allow +${NET//./\\.}\.0/" /etc/chrony.conf; then
+  ok "chronyd serves NTP to $MACHINE_CIDR"
+else
+  ko "chronyd does not serve NTP to $MACHINE_CIDR (config/chrony-lab.conf)"
+fi
+
+# IPs must be free, unless our own VMs already exist
+for ip in "${NODE_IPS[@]}" ${API_VIP:-} ${INGRESS_VIP:-}; do
+  ping -c1 -W1 "$ip" >/dev/null 2>&1 && note "$ip answers ping (already used?)" || ok "$ip free"
+done
+
+# Host resources
+NEED=${HOST_RAM_GIB:-72}
+avail=$(free -g | awk '/^Mem:/{print $7}')
+[ "${avail:-0}" -ge "$NEED" ] && ok "available RAM ${avail} GiB (needs ~$NEED)" || note "available RAM ${avail} GiB, the VMs need ~$NEED GiB (HOST_RAM_GIB, terraform variables)"
+# Thin qcow2 disks grow with the cluster (images, etcd, Ceph data): a full pool pauses the VMs, and
+# with the default pool (/var/lib/libvirt/images) it fills the host root file system.
+pool_free=$(virsh -c "$LIBVIRT_URI" pool-info "$LIBVIRT_POOL" --bytes 2>/dev/null | awk '/^Available:/{printf "%d", $2 / 1073741824}')
+[ "${pool_free:-0}" -ge "${POOL_MIN_FREE_GIB:-150}" ] && ok "pool $LIBVIRT_POOL: ${pool_free} GiB free (needs ~${POOL_MIN_FREE_GIB:-150})" \
+  || ko "pool $LIBVIRT_POOL: ${pool_free:-?} GiB free, needs ~${POOL_MIN_FREE_GIB:-150} GiB (free space, or LIBVIRT_POOL=<pool on another disk>, docs/00-lab-setup.md)"
+
+# Assisted Installer
+if ai_ready; then
+  ok "assisted-service /ready"
+  [ "$(curl -s -m5 -o /dev/null -w '%{http_code}' "$IMAGE_SERVICE_URL/health")" = 200 ] \
+    && ok "image-service /health" || ko "image-service not ready (podman logs assisted-installer-image-service)"
+  echo "     versions: $(curl -s "$API/openshift-versions" | jq -r 'to_entries | map(.key + (if .value.default then "*" else "" end)) | join(" ")')"
+  [ -z "$(cluster_id_by_name "$CLUSTER_NAME")" ] && ok "no cluster named $CLUSTER_NAME" \
+    || ko "a cluster named $CLUSTER_NAME already exists (scripts/destroy-cluster.sh $TOPO)"
+else
+  ko "assisted-service not reachable at $AI_URL (cd assisted-installer && podman play kube --configmap configmap.yml pod.yml)"
+fi
+
+# VMs
+for n in "${NODE_NAMES[@]}"; do
+  virsh -c "$LIBVIRT_URI" dominfo "$n" >/dev/null 2>&1 && ko "VM $n already exists (scripts/destroy-cluster.sh $TOPO)" || ok "no VM $n"
+done
+
+echo "---- $KO KO"
+exit $KO

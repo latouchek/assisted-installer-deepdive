@@ -1,0 +1,28 @@
+# Installs an operator that the Assisted Installer does not offer (not in /v2/supported-operators)
+# by adding its OLM objects to the installation: they are applied with the cluster manifests and OLM
+# installs the operator once the cluster is up. Use: EXTRA_MANIFESTS=examples/cert-manager-operator.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cert-manager-operator
+---
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: cert-manager-operator
+  namespace: cert-manager-operator
+spec:
+  targetNamespaces:
+  - cert-manager-operator
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: openshift-cert-manager-operator
+  namespace: cert-manager-operator
+spec:
+  name: openshift-cert-manager-operator
+  channel: stable-v1
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Automatic

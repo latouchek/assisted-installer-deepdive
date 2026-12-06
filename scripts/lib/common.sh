@@ -1,0 +1,74 @@
+# Shared functions for the scripts of this repo. Source it, do not run it.
+# Every API call made here is documented step by step, with the same curl, in docs/.
+
+COMMON_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "$COMMON_DIR/../.." && pwd)"
+
+log()  { echo "$(date +%T) $*"; }
+warn() { echo "$(date +%T) WARNING: $*" >&2; }
+die()  { echo "$(date +%T) ERROR: $*" >&2; exit 1; }
+
+# load_config <sno|sno-ai|compact|compact-ai>: config/lab.env + config/<topology>.env
+load_config() {
+  local topo=$1
+  [ -f "$REPO_DIR/config/$topo.env" ] || die "unknown topology '$topo' (config/$topo.env not found)"
+  # shellcheck disable=SC1091
+  source "$REPO_DIR/config/lab.env"
+  # shellcheck disable=SC1090
+  source "$REPO_DIR/config/$topo.env"
+}
+
+# wait_for <timeout_s> <description> <command...>: retries every 10 s
+wait_for() {
+  local t=$1 d=$2; shift 2
+  log "Waiting: $d (timeout ${t}s)"
+  for ((i = 0; i < t; i += 10)); do
+    "$@" >/dev/null 2>&1 && { log "OK: $d"; return 0; }
+    sleep 10
+  done
+  return 1
+}
+
+# route_host <namespace> <route>: host of a route, waiting up to 3 min for it to be created
+route_host() {
+  local h i
+  for i in $(seq 1 36); do
+    h=$(oc get route "$2" -n "$1" -o jsonpath='{.spec.host}' 2>/dev/null)
+    [ -n "$h" ] && { echo "$h"; return 0; }
+    sleep 5
+  done
+  echo "(route $1/$2 not found)"
+}
+
+ai_ready() { [ "$(curl -s -m5 -o /dev/null -w '%{http_code}' "$AI_URL/ready")" = 200 ]; }
+
+# cluster_id_by_name <name>: ID of the cluster with that name (empty if none)
+cluster_id_by_name() {
+  curl -s "$API/clusters" | jq -r --arg n "$1" '[.[] | select(.name == $n)][0].id // empty'
+}
+
+# mac_interface_map <nmstate.yaml>: JSON list [{mac_address, logical_nic_name}] built from the
+# interfaces that declare a mac-address. The infra-env needs it to match each nmstate file to a host.
+mac_interface_map() {
+  python3 -I - "$1" <<'PY'
+import json, sys, yaml
+doc = yaml.safe_load(open(sys.argv[1]))
+print(json.dumps([{"mac_address": i["mac-address"].lower(), "logical_nic_name": i["name"]}
+                  for i in doc.get("interfaces", []) if i.get("mac-address")]))
+PY
+}
+
+# node_by_mac <mac>: name of the node whose nmstate file declares this MAC (empty if none)
+node_by_mac() {
+  local mac=${1,,} n
+  for n in "${NODE_NAMES[@]}"; do
+    mac_interface_map "$NMSTATE_DIR/$n.yaml" | jq -e --arg m "$mac" 'any(.[]; .mac_address == $m)' >/dev/null \
+      && { echo "$n"; return 0; }
+  done
+}
+
+# failed_validations <hosts JSON>: prints the host validations that are not successful
+failed_validations() {
+  jq -r '.[] | .requested_hostname as $h | (.validations_info // "{}") | fromjson | to_entries[] | .value[]
+         | select(.status == "failure" or .status == "error") | "  KO \($h) \(.id): \(.message)"' <<<"$1"
+}

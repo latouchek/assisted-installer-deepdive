@@ -1,0 +1,49 @@
+# compact-master0: bond0 (active-backup) over ens3 + ens4, both on lab-net, static IP 10.17.3.22.
+interfaces:
+  - name: ens3
+    type: ethernet
+    state: up
+    identifier: mac-address
+    mac-address: ba:bb:cc:22:00:10
+    ipv4:
+      enabled: false
+    ipv6:
+      enabled: false
+  - name: ens4
+    type: ethernet
+    state: up
+    identifier: mac-address
+    mac-address: ba:bb:cc:22:00:11
+    ipv4:
+      enabled: false
+    ipv6:
+      enabled: false
+  - name: bond0
+    type: bond
+    state: up
+    mtu: 1500
+    link-aggregation:
+      mode: active-backup
+      options:
+        miimon: "100"
+      port:
+        - ens3
+        - ens4
+    ipv4:
+      enabled: true
+      dhcp: false
+      address:
+        - ip: 10.17.3.22
+          prefix-length: 24
+    ipv6:
+      enabled: false
+dns-resolver:
+  config:
+    server:
+      - 10.17.3.1
+routes:
+  config:
+    - destination: 0.0.0.0/0
+      next-hop-address: 10.17.3.1
+      next-hop-interface: bond0
+      table-id: 254

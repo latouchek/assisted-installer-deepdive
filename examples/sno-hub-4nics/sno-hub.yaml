@@ -1,0 +1,106 @@
+###############################################################################
+# nmstate for sno-hub.
+#
+# Key change vs v1: every ethernet uses `identifier: mac-address` so the
+# config is bound to the MAC, NOT to the kernel interface name.
+# RHCOS / udev can rename the NICs to enp1s0, enpXsY, ens3, whatever — nmstate
+# will still find the right card by MAC and apply this config to it.
+#
+# Logical names (ens3..ens6) remain in this YAML purely as labels used to
+# refer to interfaces in the bond and routes sections.
+###############################################################################
+interfaces:
+  # ---------------------------------------------------------------------------
+  # ens3 — primary mgmt NIC (OCP API/Ingress, default gateway)
+  # ---------------------------------------------------------------------------
+  - name: ens3
+    type: ethernet
+    state: up
+    identifier: mac-address
+    mac-address: ba:bb:cc:11:82:20
+    mtu: 1500
+    ipv4:
+      enabled: true
+      dhcp: false
+      address:
+        - ip: 10.17.3.10
+          prefix-length: 24
+    ipv6:
+      enabled: false
+
+  # ---------------------------------------------------------------------------
+  # ens6 — secondary, isolated 192.168.122.0/24 (UDN / multus)
+  # ---------------------------------------------------------------------------
+  - name: ens6
+    type: ethernet
+    state: up
+    identifier: mac-address
+    mac-address: ba:bb:cc:11:85:20
+    mtu: 1500
+    ipv4:
+      enabled: true
+      dhcp: false
+      address:
+        - ip: 192.168.122.10
+          prefix-length: 24
+    ipv6:
+      enabled: false
+
+  # ---------------------------------------------------------------------------
+  # ens4 / ens5 — bond legs, no IP
+  # ---------------------------------------------------------------------------
+  - name: ens4
+    type: ethernet
+    state: up
+    identifier: mac-address
+    mac-address: ba:bb:cc:11:83:20
+    mtu: 1500
+    ipv4:
+      enabled: false
+    ipv6:
+      enabled: false
+
+  - name: ens5
+    type: ethernet
+    state: up
+    identifier: mac-address
+    mac-address: ba:bb:cc:11:84:20
+    mtu: 1500
+    ipv4:
+      enabled: false
+    ipv6:
+      enabled: false
+
+  # ---------------------------------------------------------------------------
+  # bond2 — active-backup over ens4+ens5
+  # ---------------------------------------------------------------------------
+  - name: bond2
+    type: bond
+    state: up
+    mtu: 1500
+    link-aggregation:
+      mode: active-backup
+      options:
+        miimon: "100"
+      port:
+        - ens4
+        - ens5
+    ipv4:
+      enabled: false
+    ipv6:
+      enabled: false
+
+dns-resolver:
+  config:
+    server:
+      - 10.17.3.1
+
+routes:
+  config:
+    - destination: 0.0.0.0/0
+      next-hop-address: 10.17.3.1
+      next-hop-interface: ens3
+      table-id: 254
+
+route-rules:
+  config: []

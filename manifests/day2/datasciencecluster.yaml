@@ -1,0 +1,39 @@
+# DataScienceCluster applied by scripts/day2.sh when OpenShift AI is installed on day 2
+# (DAY2_OPENSHIFT_AI=yes, profile compact-ai). RHOAI 2.25 (rhods-operator channel 'stable').
+# Components = the template of the Assisted Installer 'openshift-ai' operator (read on a SNO it installed,
+# 2026-12-05), except KServe: Managed in RawDeployment mode, with Serving (Knative) Removed. Neither
+# needs Service Mesh nor Serverless, and odh-model-controller needs the KServe CRDs (docs/05).
+apiVersion: datasciencecluster.opendatahub.io/v1
+kind: DataScienceCluster
+metadata:
+  name: default-dsc
+spec:
+  components:
+    codeflare:
+      managementState: Managed
+    dashboard:
+      managementState: Managed
+    datasciencepipelines:
+      managementState: Managed
+    kserve:
+      managementState: Managed
+      defaultDeploymentMode: RawDeployment
+      rawDeploymentServiceConfig: Headless
+      serving:
+        managementState: Removed
+        name: knative-serving
+    kueue:
+      managementState: Managed
+      defaultClusterQueueName: default
+      defaultLocalQueueName: default
+    modelmeshserving:
+      managementState: Managed
+    ray:
+      managementState: Managed
+    trainingoperator:
+      managementState: Removed
+    trustyai:
+      managementState: Removed
+    workbenches:
+      managementState: Managed
+      workbenchNamespace: rhods-notebooks
