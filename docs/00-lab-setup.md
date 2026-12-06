@@ -5,14 +5,18 @@ locally in a podman pod. Nothing here needs console.redhat.com, except to downlo
 
 ```
                          host 10.17.3.1 (gateway, dnsmasq, chronyd)
-   ┌──────────────────────────────────────────────────────────────────────┐
-   │  podman pod "assisted-installer"                                      │
-   │    UI :8080   assisted-service API :8090   image-service :8888   db  │
-   │                                                                      │
-   │  libvirt network lab-net (NAT, 10.17.3.0/24, no DHCP)                │
-   │    ├── sno-hub          10.17.3.10                (SNO)              │
-   │    └── compact-master0..2  10.17.3.22-24, VIPs .20/.21 (compact)     │
-   └──────────────────────────────────────────────────────────────────────┘
+   ┌──────────────────────────────────────────────────────────────────────────┐
+   │  podman pod "assisted-installer"                                          │
+   │    UI :8080   assisted-service API :8090   image-service :8888   db      │
+   │                                                                          │
+   │  lab-net (NAT, 10.17.3.0/24, no DHCP)                                    │
+   │    ├── sno-hub ens3        10.17.3.10                 (SNO)              │
+   │    └── compact-master0..2  10.17.3.22-24, VIPs .20/.21 (compact)         │
+   │  osp-trunk-network (Open vSwitch ovsbr0, VLANs 20-25 + untagged)         │
+   │    └── sno-hub ens4 + ens5 = bond2, trunk                                │
+   │  rhoso-ctlplane (NAT, 192.168.122.0/24)                                  │
+   │    └── sno-hub ens6        192.168.122.10                                │
+   └──────────────────────────────────────────────────────────────────────────┘
 ```
 
 ## Host requirements
@@ -22,21 +26,53 @@ locally in a podman pod. Nothing here needs console.redhat.com, except to downlo
 | OS | Any recent Linux with KVM (written on Fedora 44), run as root |
 | CPU / RAM | SNO VM: 24 vCPU, ~94 GiB. Compact: 3 × 8 vCPU, 3 × 24 GiB. Compact with ODF + OpenShift AI: 3 × 12 vCPU, 3 × 36 GiB (Terraform variables) |
 | Disk | ~400 GiB free in `/var/lib/libvirt/images` (qcow2 grow on demand) |
-| Packages | `libvirt qemu-kvm podman terraform jq curl openssl python3-pyyaml bind-utils coreos-installer` + `oc` |
+| Packages | `libvirt qemu-kvm openvswitch podman terraform jq curl openssl python3-pyyaml bind-utils coreos-installer` + `oc` |
 | Secrets | `pull-secret.json` at the repo root ([download](https://console.redhat.com/openshift/install/pull-secret)), an SSH key `~/.ssh/id_ed25519.pub` |
 
 `scripts/preflight.sh <sno|sno-ai|compact|compact-ai>` checks all of this, including the free RAM (`HOST_RAM_GIB`)
 and the free space of the pool (`POOL_MIN_FREE_GIB`) the profile needs.
 
-## 1. Network and storage pool
+## 1. Networks and storage pools
+
+`terraform/network` creates what the VMs plug into, once per host:
+
+| Resource | Type | Used by |
+| --- | --- | --- |
+| `lab-net` | NAT, `10.17.3.0/24`, no DHCP | Machine network of every cluster: node IPs, API, Ingress. Static IPs set by nmstate |
+| `osp-trunk-network` | Open vSwitch bridge `ovsbr0`, port groups `vlan-native` (untagged) and `vlan-all` (trunk of VLANs 20-25) | The SNO bond `bond2` (`ens4` + `ens5`): VLAN networks after the installation ([10-ovs-vlans.md](10-ovs-vlans.md)) |
+| `rhoso-ctlplane` | NAT, `192.168.122.0/24`, DHCP | Secondary NIC of the SNO (`ens6`, `192.168.122.10`) |
+| pool `images` | directory `/var/lib/libvirt/images` | VM disks, discovery ISOs |
+| pool `default` | directory `/var/lib/libvirt/default` | |
+
+`osp-trunk-network` needs Open vSwitch on the host:
 
 ```bash
+dnf install -y openvswitch && systemctl enable --now openvswitch
 terraform -chdir=terraform/network init
 terraform -chdir=terraform/network apply
 ```
-Creates `lab-net` (NAT, `10.17.3.0/24`, **no DHCP**: every node gets a static IP through nmstate)
-and the `images` pool. Skip it if you already have an equivalent network: set `LAB_NETWORK` and
-`LIBVIRT_POOL` in `config/lab.env`.
+
+The apply runs `terraform/network/setup-ovs.sh` first: it creates `ovsbr0`, a trunk port, one host
+port per VLAN with the IP `10.<vlan>.0.1/24`, and a flat port `external0` (`10.0.0.1/24`).
+[10-ovs-vlans.md](10-ovs-vlans.md) explains each command.
+
+The OVS database keeps the bridge and its ports across reboots, but not their IPs nor their link
+state: after a reboot the VLAN ports are `DOWN` without address. Run `setup-ovs.sh` again (it is
+idempotent), or install the systemd unit that does it at boot:
+
+```bash
+sed "s|@REPO@|$PWD|" terraform/network/lab-ovs.service > /etc/systemd/system/lab-ovs.service
+systemctl daemon-reload && systemctl enable --now lab-ovs.service
+```
+
+If the networks already exist on the host (created by hand or by another Terraform configuration),
+skip `terraform/network`: `scripts/preflight.sh` only checks that the networks of the topology
+(`LIBVIRT_NETWORKS` in `config/<topology>.env`) are active and that `ovsbr0` exists. Do not
+`terraform import` them: the libvirt provider 0.9.7 imports only their ID, and the next apply would
+recreate them. A host without Open vSwitch can use the single-NIC SNO of
+[`examples/sno-1nic`](../examples/sno-1nic/), which only needs `lab-net`.
+
+`terraform/network/cleanup-ovs.sh` removes what `setup-ovs.sh` created, after `terraform destroy`.
 
 ### Another disk for the VM disks
 

@@ -72,3 +72,23 @@ failed_validations() {
   jq -r '.[] | .requested_hostname as $h | (.validations_info // "{}") | fromjson | to_entries[] | .value[]
          | select(.status == "failure" or .status == "error") | "  KO \($h) \(.id): \(.message)"' <<<"$1"
 }
+
+# make_default_sc <storageclass>: makes it the default StorageClass, then checks that it stays so.
+# lvms-<deviceclass> goes through the LVMCluster (default: true on the device class): the LVM Storage
+# operator owns that class and drops an annotation set by hand. Other classes get the annotation.
+make_default_sc() {
+  local sc=$1 lvmc name idx
+  if [[ "$sc" == lvms-* ]]; then
+    lvmc=$(oc get lvmcluster -n openshift-storage -o json) || return 1
+    name=$(jq -r '.items[0].metadata.name // empty' <<<"$lvmc")
+    idx=$(jq -r --arg d "${sc#lvms-}" '.items[0].spec.storage.deviceClasses | map(.name) | index($d) // empty' <<<"$lvmc")
+    [ -n "$name" ] && [ -n "$idx" ] || { warn "no LVMCluster device class for $sc"; return 1; }
+    oc patch lvmcluster "$name" -n openshift-storage --type json \
+      -p "[{\"op\":\"add\",\"path\":\"/spec/storage/deviceClasses/$idx/default\",\"value\":true}]" >/dev/null || return 1
+  else
+    oc patch sc "$sc" -p '{"metadata":{"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}' >/dev/null || return 1
+  fi
+  sc_is_default() { [ "$(oc get sc "$sc" -o jsonpath='{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}')" = true ]; }
+  sleep 30   # an operator that owns the class would have reverted a change by now
+  wait_for 120 "StorageClass $sc is the default" sc_is_default
+}

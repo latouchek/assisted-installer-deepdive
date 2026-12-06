@@ -20,8 +20,14 @@ python3 -c 'import yaml' 2>/dev/null && ok "python3 yaml module" || ko "python3 
 [ -s "$SSH_PUB_KEY_FILE" ] && ok "SSH key $SSH_PUB_KEY_FILE" || ko "SSH public key missing: $SSH_PUB_KEY_FILE"
 
 # libvirt
-virsh -c "$LIBVIRT_URI" net-info "$LAB_NETWORK" 2>/dev/null | grep -q 'Active:.*yes' \
-  && ok "libvirt network $LAB_NETWORK active" || ko "libvirt network $LAB_NETWORK not active (terraform/network)"
+for net in ${LIBVIRT_NETWORKS:-$LAB_NETWORK}; do
+  virsh -c "$LIBVIRT_URI" net-info "$net" 2>/dev/null | grep -q 'Active:.*yes' \
+    && ok "libvirt network $net active" || ko "libvirt network $net not active (terraform/network, docs/00-lab-setup.md)"
+done
+# osp-trunk-network is an Open vSwitch bridge: the bridge must exist on the host
+if [[ " ${LIBVIRT_NETWORKS:-} " == *" osp-trunk-network "* ]]; then
+  ovs-vsctl br-exists ovsbr0 2>/dev/null && ok "Open vSwitch bridge ovsbr0" || ko "Open vSwitch bridge ovsbr0 missing (terraform/network/setup-ovs.sh)"
+fi
 virsh -c "$LIBVIRT_URI" pool-info "$LIBVIRT_POOL" 2>/dev/null | grep -q 'State:.*running' \
   && ok "libvirt pool $LIBVIRT_POOL running" || ko "libvirt pool $LIBVIRT_POOL not running (terraform/network)"
 

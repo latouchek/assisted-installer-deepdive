@@ -46,9 +46,13 @@ variable "mac" {
 }
 
 variable "extra_nics" {
-  description = "Additional NICs: [{ mac = \"..\", network = \"..\" }] (see examples/sno-hub-4nics)"
-  type        = list(object({ mac = string, network = string }))
-  default     = []
+  description = "NICs after the primary one, in order (ens4, ens5, ens6): must match nmstate/sno/<name>.yaml. [] for a single NIC (examples/sno-1nic). port_group: libvirt port group of the network (vlan-all = trunk of VLANs 20-25 on osp-trunk-network)"
+  type        = list(object({ mac = string, network = string, port_group = optional(string) }))
+  default = [
+    { mac = "ba:bb:cc:11:83:20", network = "osp-trunk-network", port_group = "vlan-all" }, # ens4, bond2 leg
+    { mac = "ba:bb:cc:11:84:20", network = "osp-trunk-network", port_group = "vlan-all" }, # ens5, bond2 leg
+    { mac = "ba:bb:cc:11:85:20", network = "rhoso-ctlplane" },                             # ens6, 192.168.122.10
+  ]
 }
 
 variable "vcpu" {
@@ -151,7 +155,7 @@ resource "libvirt_domain" "sno" {
       [for n in var.extra_nics : {
         mac    = { address = n.mac }
         model  = { type = "virtio" }
-        source = { network = { network = n.network } }
+        source = { network = { network = n.network, port_group = n.port_group } }
       }]
     )
 

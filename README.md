@@ -106,10 +106,10 @@ become `ready`.
 | Item | Value |
 | --- | --- |
 | Host | One Linux machine with KVM (written on Fedora 44), run as root. ~100 GiB RAM for an SNO |
-| Network | libvirt network `lab-net`, NAT, `10.17.3.0/24`, no DHCP: every node gets a static IP |
+| Networks | `lab-net`: NAT, `10.17.3.0/24`, no DHCP, every node gets a static IP. `osp-trunk-network`: Open vSwitch bridge carrying VLANs 20-25. `rhoso-ctlplane`: NAT, `192.168.122.0/24` |
 | Host services | Gateway, DNS (dnsmasq) and NTP (chronyd) for the lab on `10.17.3.1` |
 | Assisted Installer | podman pod on the host: API `http://10.17.3.1:8090`, UI `:8080`, image-service `:8888` |
-| Nodes | KVM VMs created by Terraform (provider `dmacvicar/libvirt` 0.9.x) |
+| Nodes | KVM VMs created by Terraform (provider `dmacvicar/libvirt` 0.9.x). The SNO has 4 NICs: one per network, two of them bonded on the trunk |
 | Base domain | `lab.test`; the SNO is `hub-cluster.lab.test`, node `sno-hub` = `10.17.3.10` |
 
 Setting it up, once ([docs/00-lab-setup.md](docs/00-lab-setup.md) explains each step):
@@ -119,7 +119,8 @@ git clone https://github.com/latouchek/assisted-installer-deepdive.git
 cd assisted-installer-deepdive
 cp ~/Downloads/pull-secret.txt pull-secret.json        # https://console.redhat.com/openshift/install/pull-secret
 
-terraform -chdir=terraform/network init && terraform -chdir=terraform/network apply   # lab-net + storage pool
+dnf install -y openvswitch && systemctl enable --now openvswitch                     # the trunk needs Open vSwitch
+terraform -chdir=terraform/network init && terraform -chdir=terraform/network apply   # 3 networks, ovsbr0, 2 pools
 cp config/dnsmasq-ocp.conf /etc/dnsmasq.d/ocp.conf && systemctl restart dnsmasq        # api, api-int, *.apps
 cat config/chrony-lab.conf >> /etc/chrony.conf && systemctl restart chronyd            # NTP for the lab
 
@@ -230,21 +231,35 @@ jq -n --rawfile c manifests/98-var-lib-containers.yaml \
 ### 4. Create the infra-env
 
 The infra-env describes the discovery ISO. The lab has no DHCP, so the network configuration of each
-machine goes into the ISO as an nmstate document, [`nmstate/sno/sno-hub.yaml`](nmstate/sno/sno-hub.yaml):
+machine goes into the ISO as an nmstate document. The SNO has 4 NICs,
+[`nmstate/sno/sno-hub.yaml`](nmstate/sno/sno-hub.yaml) (shortened here):
 
 ```yaml
 interfaces:
-  - name: ens3
+  - name: ens3                          # lab-net: node IP, default route
     type: ethernet
-    state: up
     identifier: mac-address
     mac-address: ba:bb:cc:11:82:20
-    ipv4:
-      enabled: true
-      dhcp: false
-      address:
-        - ip: 10.17.3.10
-          prefix-length: 24
+    ipv4: {enabled: true, dhcp: false, address: [{ip: 10.17.3.10, prefix-length: 24}]}
+  - name: ens6                          # rhoso-ctlplane: secondary network
+    type: ethernet
+    identifier: mac-address
+    mac-address: ba:bb:cc:11:85:20
+    ipv4: {enabled: true, dhcp: false, address: [{ip: 192.168.122.10, prefix-length: 24}]}
+  - name: ens4                          # osp-trunk-network, bond leg
+    type: ethernet
+    identifier: mac-address
+    mac-address: ba:bb:cc:11:83:20
+    ipv4: {enabled: false}
+  - name: ens5                          # osp-trunk-network, bond leg
+    type: ethernet
+    identifier: mac-address
+    mac-address: ba:bb:cc:11:84:20
+    ipv4: {enabled: false}
+  - name: bond2                         # active-backup, no IP: VLANs are added after the installation
+    type: bond
+    link-aggregation: {mode: active-backup, options: {miimon: "100"}, port: [ens4, ens5]}
+    ipv4: {enabled: false}
 dns-resolver:
   config:
     server: [10.17.3.1]
@@ -255,9 +270,11 @@ routes:
       next-hop-interface: ens3
 ```
 
-One ISO serves every machine of the cluster. Each nmstate document comes with a `mac_interface_map`:
+`identifier: mac-address` binds each block to a card by its MAC, whatever name the kernel gives it.
+One ISO serves every machine of the cluster, so each nmstate document comes with a `mac_interface_map`:
 when a machine boots, the agent looks for its own MAC addresses in these maps and applies the matching
-document. The MAC addresses must therefore match the VMs (or the real NICs):
+document. The MAC addresses must therefore match the VMs (or the real NICs). The bond has no MAC of
+its own and is not in the map:
 
 ```bash
 jq -n --arg name "${CLUSTER_NAME}_infra-env" --arg cid "$CLUSTER_ID" \
@@ -272,7 +289,12 @@ jq -n --arg name "${CLUSTER_NAME}_infra-env" --arg cid "$CLUSTER_ID" \
   ssh_authorized_key: ($ssh | rtrimstr("\n")),
   static_network_config: [{
     network_yaml: $yaml,
-    mac_interface_map: [{mac_address: "ba:bb:cc:11:82:20", logical_nic_name: "ens3"}]
+    mac_interface_map: [
+      {mac_address: "ba:bb:cc:11:82:20", logical_nic_name: "ens3"},
+      {mac_address: "ba:bb:cc:11:83:20", logical_nic_name: "ens4"},
+      {mac_address: "ba:bb:cc:11:84:20", logical_nic_name: "ens5"},
+      {mac_address: "ba:bb:cc:11:85:20", logical_nic_name: "ens6"}
+    ]
   }]
 }' > /tmp/infraenv.json
 
@@ -293,7 +315,8 @@ terraform -chdir=terraform/sno init
 terraform -chdir=terraform/sno apply -var iso_path=/var/lib/libvirt/images/discovery-hub-cluster.iso
 ```
 
-The VM has 24 vCPU, ~94 GiB of RAM and three empty disks, and boots from the ISO. On real servers,
+The VM has 24 vCPU, ~94 GiB of RAM, three empty disks and four NICs (`ens3` on `lab-net`, `ens4` and
+`ens5` on the Open vSwitch trunk, `ens6` on `rhoso-ctlplane`), and boots from the ISO. On real servers,
 this is where you attach the ISO through the BMC (virtual media) or a USB key.
 
 ### 6. Watch the host register
@@ -313,7 +336,8 @@ curl -s "$API/events?cluster_id=$CLUSTER_ID" | jq -r '.[] | "\(.event_time[11:19
 ```
 
 `ntp-synced` failing for the first minute is normal: the clock syncs right after boot. The host
-reports its full inventory. A summary:
+reports its full inventory. A summary (this run used the single-NIC variant,
+[`examples/sno-1nic`](examples/sno-1nic/); with 4 NICs, `nics` lists `ens3` to `ens6`):
 
 ```bash
 curl -s $API/infra-envs/$INFRAENV_ID/hosts | jq '.[] | {id, requested_hostname, role, status,
@@ -433,7 +457,8 @@ To start again: `scripts/destroy-cluster.sh sno` deletes the VM, the cluster and
 
 | Topic | Guide |
 | --- | --- |
-| Lab setup in detail | [00-lab-setup](docs/00-lab-setup.md) |
+| Lab setup in detail: networks, Open vSwitch, DNS, NTP, Assisted Installer pod | [00-lab-setup](docs/00-lab-setup.md) |
+| Open vSwitch trunk and simulated VLANs, VLAN networks on the SNO | [10-ovs-vlans](docs/10-ovs-vlans.md) |
 | More read calls: events, logs, generated install-config, validations | [01-api-basics](docs/01-api-basics.md) |
 | The SNO steps with every option | [02-sno](docs/02-sno.md) |
 | Compact cluster: 3 nodes, API and Ingress VIPs, bonded NICs, hosts matched by MAC | [03-compact](docs/03-compact.md) |
@@ -479,12 +504,12 @@ a time. Its [user guide](skills/assisted-installer-lab/README.md) explains how t
 | `assisted-installer/` | podman pod and its ConfigMap: UI, API, image-service, PostgreSQL |
 | `config/` | Lab and topology variables, dnsmasq and chrony snippets for the host |
 | `nmstate/` | Static network configuration, one file per node, NICs matched by MAC address |
-| `terraform/` | libvirt network and pool, VMs |
+| `terraform/` | `network`: libvirt networks, pools, Open vSwitch setup. `sno`, `compact`: the VMs |
 | `manifests/` | Extra install manifests and the post-install DataScienceCluster |
-| `scripts/` | Deploy, post-install, destroy, preflight, status, operator install, S3 storage, version updates |
+| `scripts/` | Deploy, post-install, destroy, preflight, status, operator install, image registry, S3 storage, version updates |
 | `docs/` | Step-by-step guides |
 | `skills/assisted-installer-lab/` | Agent skill |
-| `examples/` | Variants, such as an SNO with 4 NICs and a bond |
+| `examples/` | Variants, such as an SNO with a single NIC |
 | `legacy-2021/` | The 2021 version of this repository (OpenShift 4.8, API v1) |
 
 The 2021 version built the Assisted Installer from source, used API v1, DHCP with static leases and

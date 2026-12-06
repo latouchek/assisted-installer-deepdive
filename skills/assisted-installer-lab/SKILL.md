@@ -31,8 +31,8 @@ Run everything from `$REPO_DIR`, as root.
 | Item | Value |
 | --- | --- |
 | Assisted Installer | API `http://10.17.3.1:8090/api/assisted-install/v2`, UI `:8080`, image-service `:8888` |
-| Network | libvirt `lab-net` 10.17.3.0/24, no DHCP, host = gateway/DNS/NTP `10.17.3.1` |
-| SNO | `hub-cluster.lab.test`, VM `sno-hub` = `10.17.3.10`, 24 vCPU / ~94 GiB, default operators `lvm,nmstate` |
+| Networks | libvirt `lab-net` 10.17.3.0/24, no DHCP, host = gateway/DNS/NTP `10.17.3.1`; `osp-trunk-network` (Open vSwitch `ovsbr0`, VLANs 20-25, host = `10.<vlan>.0.1`); `rhoso-ctlplane` 192.168.122.0/24 (`terraform/network`, `docs/10-ovs-vlans.md`) |
+| SNO | `hub-cluster.lab.test`, VM `sno-hub` = `10.17.3.10`, 24 vCPU / ~94 GiB, 4 NICs (`ens3` lab-net, `ens4`+`ens5` = `bond2` on the trunk, `ens6` rhoso-ctlplane; single NIC: `examples/sno-1nic`), default operators `lvm,nmstate` |
 | SNO AI (`sno-ai`) | same cluster and VM as SNO, `lvm,openshift-ai`, S3 on day 2 |
 | Compact | `compact.lab.test`, API VIP `.20`, Ingress VIP `.21`, `compact-master0..2` = `.22-.24`, 3 × 8 vCPU / 24 GiB |
 | Compact AI (`compact-ai`) | same cluster and VMs as Compact, 3 × 12 vCPU / 36 GiB, `odf` (+ `lso`), OpenShift AI on day 2, no CNV |
@@ -56,7 +56,8 @@ pgrep -af 'deploy-cluster|day2.sh|mcg-s3-install'    # is it still running?
 ### 0. Preflight (always, before a deployment)
 `scripts/preflight.sh <sno|sno-ai|compact|compact-ai>`: tools, secrets, libvirt, DNS, NTP, free IPs, RAM, pool free space, Assisted
 Installer, no leftover cluster/VM. Exit code = number of KO. **Fix every KO first** (`docs/troubleshooting.md`).
-Missing DNS/NTP entries mean changing host files (`config/dnsmasq-ocp.conf`, `config/chrony-lab.conf`):
+After a host reboot, the Open vSwitch VLAN ports lose their IPs: `terraform/network/setup-ovs.sh` (ask first, it
+changes host networking) or `lab-ovs.service`. Missing DNS/NTP entries mean changing host files (`config/dnsmasq-ocp.conf`, `config/chrony-lab.conf`):
 ask before editing `/etc`.
 
 ### 1. Assisted Installer (if `curl -s -o /dev/null -w '%{http_code}' $AI_URL/ready` ≠ 200)
@@ -148,5 +149,6 @@ Delete temporary JSON files that contain the pull secret.
 - `docs/07-day2.md` day-2 steps by profile, with their manual commands
 - `docs/08-compact-odf-ai.md` compact cluster with full ODF and OpenShift AI: why day 2, sizing, steps
 - `docs/09-openshift-versions.md` choosing the OpenShift version, updating the versions and the Assisted Installer
+- `docs/10-ovs-vlans.md` Open vSwitch trunk, simulated VLANs, VLAN networks on the SNO bond
 - `docs/troubleshooting.md` problems already met and their fixes
 - `README.md` (this directory) user guide: install the skill, example prompts

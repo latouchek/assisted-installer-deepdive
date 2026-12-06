@@ -1,0 +1,17 @@
+# Re-applies the IPs and link state of the lab Open vSwitch ports at boot (setup-ovs.sh is idempotent).
+# Install (adjust the path to your clone):
+#   sed "s|@REPO@|$PWD|" terraform/network/lab-ovs.service > /etc/systemd/system/lab-ovs.service
+#   systemctl daemon-reload && systemctl enable --now lab-ovs.service
+[Unit]
+Description=Lab Open vSwitch bridge ovsbr0: VLAN and flat host ports
+After=openvswitch.service network-online.target
+Requires=openvswitch.service
+Before=libvirtd.service virtqemud.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=@REPO@/terraform/network/setup-ovs.sh
+
+[Install]
+WantedBy=multi-user.target

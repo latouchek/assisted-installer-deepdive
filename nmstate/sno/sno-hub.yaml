@@ -1,7 +1,15 @@
-# Static network of the SNO node (one NIC on lab-net).
-# `identifier: mac-address` binds the config to the MAC, whatever name udev gives the NIC.
-# The scripts build the infra-env `mac_interface_map` from the name/mac-address pairs below.
+# Static network of the SNO node, 4 NICs (terraform/sno):
+#   ens3          lab-net, 10.17.3.10/24, default route: machine network, API, Ingress
+#   ens4 + ens5   osp-trunk-network (Open vSwitch trunk), active-backup bond bond2 without IP:
+#                 VLAN networks added after the installation (NMState operator, localnet, UDN, RHOSO)
+#   ens6          rhoso-ctlplane, 192.168.122.10/24: secondary network
+# `identifier: mac-address` binds each block to a MAC, whatever name udev gives the NIC; the names are
+# labels used by the bond and the routes. The scripts build the infra-env mac_interface_map from the
+# name/mac-address pairs of this file.
 interfaces:
+  # ---------------------------------------------------------------------------
+  # ens3 — primary mgmt NIC (OCP API/Ingress, default gateway)
+  # ---------------------------------------------------------------------------
   - name: ens3
     type: ethernet
     state: up
@@ -16,13 +24,80 @@ interfaces:
           prefix-length: 24
     ipv6:
       enabled: false
+
+  # ---------------------------------------------------------------------------
+  # ens6 — secondary, isolated 192.168.122.0/24 (UDN / multus)
+  # ---------------------------------------------------------------------------
+  - name: ens6
+    type: ethernet
+    state: up
+    identifier: mac-address
+    mac-address: ba:bb:cc:11:85:20
+    mtu: 1500
+    ipv4:
+      enabled: true
+      dhcp: false
+      address:
+        - ip: 192.168.122.10
+          prefix-length: 24
+    ipv6:
+      enabled: false
+
+  # ---------------------------------------------------------------------------
+  # ens4 / ens5 — bond legs, no IP
+  # ---------------------------------------------------------------------------
+  - name: ens4
+    type: ethernet
+    state: up
+    identifier: mac-address
+    mac-address: ba:bb:cc:11:83:20
+    mtu: 1500
+    ipv4:
+      enabled: false
+    ipv6:
+      enabled: false
+
+  - name: ens5
+    type: ethernet
+    state: up
+    identifier: mac-address
+    mac-address: ba:bb:cc:11:84:20
+    mtu: 1500
+    ipv4:
+      enabled: false
+    ipv6:
+      enabled: false
+
+  # ---------------------------------------------------------------------------
+  # bond2 — active-backup over ens4+ens5
+  # ---------------------------------------------------------------------------
+  - name: bond2
+    type: bond
+    state: up
+    mtu: 1500
+    link-aggregation:
+      mode: active-backup
+      options:
+        miimon: "100"
+      port:
+        - ens4
+        - ens5
+    ipv4:
+      enabled: false
+    ipv6:
+      enabled: false
+
 dns-resolver:
   config:
     server:
       - 10.17.3.1
+
 routes:
   config:
     - destination: 0.0.0.0/0
       next-hop-address: 10.17.3.1
       next-hop-interface: ens3
       table-id: 254
+
+route-rules:
+  config: []

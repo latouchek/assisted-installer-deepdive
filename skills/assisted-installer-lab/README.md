@@ -23,6 +23,7 @@ it to run, watch and report; use the docs when you want to do or learn it yourse
 | Operators with the cluster | `OLM_OPERATORS=...`, `EXTRA_MANIFESTS=...` | [04-operators](../../docs/04-operators.md) | - |
 | Operators on a running cluster | `scripts/install-operator.sh <package>` | [04-operators](../../docs/04-operators.md) | 1-5 min |
 | Day 2 by profile (ODF, registry on PVC, OpenShift AI, operators, S3) | `scripts/day2.sh <sno\|sno-ai\|compact\|compact-ai>`, run by every deploy | [07-day2](../../docs/07-day2.md) | 2-8 min |
+| Internal image registry alone | `scripts/registry-setup.sh [auto\|odf\|lvm]` | [07-day2](../../docs/07-day2.md) | 1-3 min |
 | S3 storage alone (ODF MCG) | `scripts/mcg-s3-install.sh [project]` | [05-openshift-ai-s3](../../docs/05-openshift-ai-s3.md) | ~6 min |
 | Status | `scripts/status.sh <sno\|sno-ai\|compact\|compact-ai>` | [01-api-basics](../../docs/01-api-basics.md) | < 1 min |
 | Destroy | `scripts/destroy-cluster.sh <sno\|sno-ai\|compact\|compact-ai>` | [06-destroy](../../docs/06-destroy.md) | ~1 min |

@@ -1,7 +1,8 @@
 # 2. Single Node OpenShift, step by step with the API
 
 What `scripts/deploy-sno.sh` does, one curl at a time. One node (`sno-hub`, `10.17.3.10`) is both
-control plane and worker. No VIP: `api` and `*.apps` resolve to the node IP
+control plane and worker. It has 4 NICs: `ens3` on `lab-net`, `ens4` + `ens5` bonded (`bond2`) on the
+Open vSwitch trunk `osp-trunk-network`, `ens6` on `rhoso-ctlplane` (single NIC: `examples/sno-1nic`). No VIP: `api` and `*.apps` resolve to the node IP
 (`platform: none`, `user_managed_networking: true`).
 
 **With the script:** `scripts/deploy-sno.sh` (~33 min), `scripts/deploy-sno-ai.sh` for OpenShift AI (~40 min).
@@ -68,11 +69,15 @@ curl -s $API/clusters/$CLUSTER_ID/manifests | jq -r '.[] | "\(.folder)/\(.file_n
 ## Step 3: create the infra-env with a static network
 
 The nodes have no DHCP. Each node's network is an nmstate YAML (`nmstate/sno/sno-hub.yaml`) plus a
-`mac_interface_map` that tells the agent which file belongs to which machine (by MAC):
+`mac_interface_map` that tells the agent which file belongs to which machine (by MAC). It lists the
+NICs that have a MAC in the YAML; the bond has none:
 
 ```bash
 NODE=sno-hub
-MAP='[{"mac_address": "ba:bb:cc:11:82:20", "logical_nic_name": "ens3"}]'   # must match the YAML and terraform
+MAP='[{"mac_address": "ba:bb:cc:11:82:20", "logical_nic_name": "ens3"},
+      {"mac_address": "ba:bb:cc:11:83:20", "logical_nic_name": "ens4"},
+      {"mac_address": "ba:bb:cc:11:84:20", "logical_nic_name": "ens5"},
+      {"mac_address": "ba:bb:cc:11:85:20", "logical_nic_name": "ens6"}]'   # must match the YAML and terraform
 
 jq -n --arg name "${CLUSTER_NAME}_infra-env" --arg cid "$CLUSTER_ID" --arg version "$OCP_VERSION" \
       --rawfile ps "$PULL_SECRET_FILE" --rawfile ssh "$SSH_PUB_KEY_FILE" \

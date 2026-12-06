@@ -1,9 +1,17 @@
-# Lab network and storage pool (provider dmacvicar/libvirt v0.9.x).
-# Skip this if your host already has an equivalent network/pool: the scripts only need their names
-# (LAB_NETWORK and LIBVIRT_POOL in config/lab.env).
+# Lab networks and storage pools (provider dmacvicar/libvirt 0.9.x), created once per host.
 #
-# lab-net: NAT, 10.17.3.0/24, host = 10.17.3.1, NO DHCP (nodes use static IPs from nmstate).
-# DNS for the clusters is served by dnsmasq on the host (config/dnsmasq-ocp.conf), not by libvirt.
+#   lab-net            NAT, 10.17.3.0/24, no DHCP. OpenShift machine network: every node, API, Ingress.
+#                      The host (10.17.3.1) is the gateway, DNS (dnsmasq) and NTP (chronyd) of the lab.
+#   osp-trunk-network  Open vSwitch bridge ovsbr0. Port group vlan-native (default, untagged) or vlan-all
+#                      (trunk, VLANs 20-25). The SNO bonds two NICs on it (bond2): VLAN networks for
+#                      OVN-Kubernetes localnet / User Defined Networks, or OpenStack (RHOSO) networks.
+#                      setup-ovs.sh creates ovsbr0 and gives the host an IP on each VLAN (10.<vlan>.0.1/24).
+#   rhoso-ctlplane     NAT, 192.168.122.0/24, with DHCP. Secondary network of the SNO (ens6, 192.168.122.10).
+#
+#   pool images        /var/lib/libvirt/images: VM disks and discovery ISOs
+#   pool default       /var/lib/libvirt/default
+#
+# Host with these networks already defined: import them instead of creating them (docs/00-lab-setup.md).
 
 terraform {
   required_version = ">= 1.5"
@@ -11,6 +19,10 @@ terraform {
     libvirt = {
       source  = "dmacvicar/libvirt"
       version = "~> 0.9"
+    }
+    null = {
+      source  = "hashicorp/null"
+      version = "~> 3.2"
     }
   }
 }
@@ -36,10 +48,79 @@ resource "libvirt_network" "lab" {
   }
 }
 
+# Open vSwitch on the host: bridge ovsbr0, trunk port, one host interface per VLAN. Idempotent.
+resource "null_resource" "ovs" {
+  triggers = {
+    script = filesha256("${path.module}/setup-ovs.sh")
+  }
+  provisioner "local-exec" {
+    command = "${path.module}/setup-ovs.sh"
+  }
+}
+
+resource "libvirt_network" "osp_trunk" {
+  name      = "osp-trunk-network"
+  autostart = true
+  forward = {
+    mode = "bridge"
+  }
+  bridge = {
+    name = "ovsbr0"
+  }
+  virtual_port = {
+    params = {
+      open_v_switch = {}
+    }
+  }
+  port_groups = [
+    {
+      name    = "vlan-native"
+      default = "yes"
+      vlan = {
+        tags = [{ id = 1, native_mode = "untagged" }]
+      }
+    },
+    {
+      name = "vlan-all"
+      vlan = {
+        trunk = "yes"
+        tags = [
+          { id = 1, native_mode = "untagged" },
+          { id = 20 }, { id = 21 }, { id = 22 }, { id = 23 }, { id = 24 }, { id = 25 },
+        ]
+      }
+    },
+  ]
+  depends_on = [null_resource.ovs]
+}
+
+resource "libvirt_network" "rhoso_ctlplane" {
+  name      = "rhoso-ctlplane"
+  autostart = true
+  forward = {
+    mode = "nat"
+  }
+  ips = [{
+    address = "192.168.122.1"
+    netmask = "255.255.255.0"
+    dhcp = {
+      ranges = [{ start = "192.168.122.2", end = "192.168.122.254" }]
+    }
+  }]
+}
+
 resource "libvirt_pool" "images" {
   name = "images"
   type = "dir"
   target = {
     path = "/var/lib/libvirt/images"
+  }
+}
+
+resource "libvirt_pool" "default" {
+  name = "default"
+  type = "dir"
+  target = {
+    path = "/var/lib/libvirt/default"
   }
 }

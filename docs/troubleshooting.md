@@ -128,6 +128,18 @@ printed nothing. It now requires an answer from the API and the same result twic
 ClusterVersion can also keep `Failing=True` ("cluster operator console is degraded") for about 4 minutes
 after the operators are fine again; `day2.sh` waits for `Failing=False` before its verdict.
 
+### No default StorageClass with LVM Storage, and the annotation set by hand disappears
+
+Seen on 2026-12-06 (OpenShift 5.0.1, operators `lvm,nmstate`): `lvms-vg1` is not the default
+StorageClass (with the `openshift-ai` operator, the Assisted Installer makes it the default). Annotating
+the class by hand does not last: the LVM Storage operator owns it and removes the annotation. Set it on
+the LVMCluster device class instead; `scripts/registry-setup.sh` does it when the cluster has no default:
+```bash
+oc patch lvmcluster lvmcluster-sample -n openshift-storage --type json \
+  -p '[{"op":"add","path":"/spec/storage/deviceClasses/0/default","value":true}]'
+oc get sc                                     # lvms-vg1 (default)
+```
+
 ### `installed` but some operators are not ready yet
 - The Assisted Installer reports `installed` before ClusterVersion is `Available` and sometimes
   before every CSV is `Succeeded`. `deploy-cluster.sh` waits for the end of the rollout and `day2.sh` checks

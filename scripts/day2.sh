@@ -7,7 +7,8 @@
 #   1. all clusters:          clean up an image-pruner job that failed during the installation
 #   2. odf in OLM_OPERATORS:  wait for the StorageCluster, DAY2_ODF_PROFILE (lean|balanced|performance),
 #                             Ceph HEALTH_OK, ocs-storagecluster-ceph-rbd default StorageClass if none
-#   3. DAY2_REGISTRY:         internal image registry on a PVC: auto (ODF CephFS RWX, else LVM RWO), odf, lvm, no
+#   3. DAY2_REGISTRY:         internal image registry on a PVC (registry-setup.sh): auto (ODF CephFS RWX, else
+#                             LVM RWO), odf, lvm, no
 #                             DAY2_REGISTRY_SIZE (20Gi), DAY2_REGISTRY_ROUTE (true: external route)
 #   4. OpenShift AI:          openshift-ai in OLM_OPERATORS (Assisted Installer, SNO) or DAY2_OPENSHIFT_AI=yes
 #                             (rhods-operator installed here, channel DAY2_RHOAI_CHANNEL, default stable):
@@ -71,7 +72,7 @@ if [[ ",$OLM_OPERATORS," == *",odf,"* ]]; then
     # A default StorageClass for the PVCs that do not name one (workbenches, pipelines, model registry...)
     DEFAULT_SC=$(oc get sc -o json | jq -r '[.items[] | select(.metadata.annotations["storageclass.kubernetes.io/is-default-class"] == "true") | .metadata.name] | join(",")')
     if [ -z "$DEFAULT_SC" ]; then
-      oc patch sc ocs-storagecluster-ceph-rbd -p '{"metadata":{"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}' >/dev/null \
+      make_default_sc ocs-storagecluster-ceph-rbd \
         && log "Default StorageClass: ocs-storagecluster-ceph-rbd" || fail "could not make ocs-storagecluster-ceph-rbd the default StorageClass"
     else
       log "Default StorageClass: $DEFAULT_SC"
@@ -82,57 +83,22 @@ if [[ ",$OLM_OPERATORS," == *",odf,"* ]]; then
 fi
 
 #### 3. Internal image registry with persistent storage ####
-# Without storage, the registry stays Removed (no image builds, no image streams pushed in the cluster).
-# DAY2_REGISTRY=auto picks the storage from what the cluster has:
-#   ODF CephFS (ocs-storagecluster-cephfs): RWX PVC, 2 replicas, rolling updates
-#   LVM Storage (lvms-vg1, SNO or compact with lvm): RWO PVC, 1 replica, Recreate (one pod at a time)
-# DAY2_REGISTRY=odf|lvm forces one, DAY2_REGISTRY=no leaves the registry alone.
+# scripts/registry-setup.sh: PVC on ODF CephFS (RWX, 2 replicas) or LVM Storage (RWO, 1 replica, Recreate),
+# registry Managed, external route. DAY2_REGISTRY=auto|odf|lvm, or no to leave the registry alone.
 REG=${DAY2_REGISTRY:-auto}
-if [ "$REG" = auto ]; then
-  if oc get sc ocs-storagecluster-cephfs >/dev/null 2>&1; then REG=odf
-  elif oc get sc lvms-vg1 >/dev/null 2>&1; then REG=lvm
-  else REG=none
-  fi
-fi
 case "$REG" in
-  odf) REG_SC=ocs-storagecluster-cephfs; REG_MODE=ReadWriteMany; REG_PATCH='{"spec":{"replicas":2,"rolloutStrategy":"RollingUpdate"}}' ;;
-  lvm) REG_SC=lvms-vg1; REG_MODE=ReadWriteOnce; REG_PATCH='{"spec":{"replicas":1,"rolloutStrategy":"Recreate"}}' ;;
-  none) warn "image registry: no ODF CephFS nor LVM StorageClass, registry left as is" ;;
   no) ;;
+  auto|odf|lvm)
+    REG_ARGS=("$REG" -s "${DAY2_REGISTRY_SIZE:-20Gi}")
+    [ "${DAY2_REGISTRY_ROUTE:-true}" = true ] || REG_ARGS+=(--no-route)
+    bash "$SCRIPTS/registry-setup.sh" "${REG_ARGS[@]}"
+    case $? in
+      0) ;;
+      3) warn "image registry: no ODF CephFS nor LVM StorageClass, registry left as is" ;;
+      *) fail "image registry (registry-setup.sh) failed" ;;
+    esac ;;
   *) fail "DAY2_REGISTRY=$REG: expected auto, odf, lvm or no" ;;
 esac
-if [ -n "${REG_SC:-}" ]; then
-  log "Image registry: PVC ${DAY2_REGISTRY_SIZE:-20Gi} $REG_MODE on $REG_SC"
-  # A bound PVC cannot be changed: only create it if it does not exist
-  if ! oc get pvc image-registry-storage -n openshift-image-registry >/dev/null 2>&1; then
-    oc apply -f - >/dev/null <<EOF || fail "image registry PVC not created"
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: image-registry-storage
-  namespace: openshift-image-registry
-spec:
-  accessModes: [$REG_MODE]
-  resources:
-    requests:
-      storage: ${DAY2_REGISTRY_SIZE:-20Gi}
-  volumeMode: Filesystem
-  storageClassName: $REG_SC
-EOF
-  fi
-  REG_CFG=$(jq -nc --argjson route "${DAY2_REGISTRY_ROUTE:-true}" \
-    '{spec: {managementState: "Managed", storage: {pvc: {claim: "image-registry-storage"}}, defaultRoute: $route}}')
-  { oc patch configs.imageregistry.operator.openshift.io cluster --type merge -p "$REG_PATCH" >/dev/null &&
-    oc patch configs.imageregistry.operator.openshift.io cluster --type merge -p "$REG_CFG" >/dev/null; } \
-    || fail "image registry configuration failed"
-  registry_ready() {
-    [ "$(oc get co image-registry -o jsonpath='{.status.conditions[?(@.type=="Available")].status}')" = True ] &&
-    [ "$(oc get co image-registry -o jsonpath='{.status.conditions[?(@.type=="Progressing")].status}')" = False ] &&
-    [ "$(oc get deploy image-registry -n openshift-image-registry -o jsonpath='{.status.availableReplicas}')" -ge 1 ]
-  }
-  wait_for 600 "image registry deployed" registry_ready || fail "image registry not ready: oc get co image-registry; oc get pods -n openshift-image-registry"
-  [ "${DAY2_REGISTRY_ROUTE:-true}" = true ] && log "Registry route: $(route_host openshift-image-registry default-route)"
-fi
 
 #### 4. OpenShift AI ####
 # Two ways in:
