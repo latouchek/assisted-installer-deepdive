@@ -6,6 +6,9 @@ data:
   ASSISTED_SERVICE_HOST: 127.0.0.1:8090
   ASSISTED_SERVICE_SCHEME: http
   AUTH_TYPE: none
+  # PostgreSQL runs in the same pod and is reached on 127.0.0.1 only: pod.yml publishes ports 8080, 8090
+  # and 8888, never 5432. These are the credentials of the upstream podman example (assisted-service
+  # deploy/podman), not a secret. DB_* (assisted-service) and POSTGRESQL_* (database) must match.
   DB_HOST: 127.0.0.1
   DB_NAME: installer
   DB_PASS: admin
