@@ -19,3 +19,6 @@ crash.log
 *.iso
 *.qcow2
 *.log
+
+# Deployment lock (scripts/deploy-cluster.sh)
+.deploy-*.lock

@@ -24,7 +24,7 @@ locally in a podman pod. Nothing here needs console.redhat.com, except to downlo
 | Item | Value used in this repo |
 | --- | --- |
 | OS | Any recent Linux with KVM (written on Fedora 44), run as root |
-| CPU / RAM | SNO VM: 24 vCPU, ~94 GiB. Compact: 3 × 8 vCPU, 3 × 24 GiB. Compact with ODF + OpenShift AI: 3 × 12 vCPU, 3 × 36 GiB (Terraform variables) |
+| CPU / RAM | SNO VM: 24 vCPU, ~94 GiB. Compact: 3 × 8 vCPU, 3 × 24 GiB. Compact with ODF + OpenShift AI: 3 × 12 vCPU, 3 × 40 GiB (Terraform variables) |
 | Disk | ~400 GiB free in `/var/lib/libvirt/images` (qcow2 grow on demand) |
 | Packages | `libvirt qemu-kvm openvswitch podman terraform jq curl openssl python3-pyyaml bind-utils coreos-installer` + `oc` |
 | Secrets | `pull-secret.json` at the repo root ([download](https://console.redhat.com/openshift/install/pull-secret)), an SSH key `~/.ssh/id_ed25519.pub` |

@@ -20,6 +20,10 @@ source "$(dirname "$(readlink -f "$0")")/lib/common.sh"
 TOPO=${1:-}
 [ -n "$TOPO" ] || { sed -n '2,6p' "$0"; exit 2; }
 load_config "$TOPO"
+# One deployment per cluster at a time: a second run would fail on the existing cluster anyway, but
+# truncating or deleting the log of the first run hides what it does (seen with an agent).
+exec 9>"$REPO_DIR/.deploy-$CLUSTER_NAME.lock"
+flock -n 9 || die "a deployment of $CLUSTER_NAME is already running (lock $REPO_DIR/.deploy-$CLUSTER_NAME.lock)"
 NB_NODES=${#NODE_NAMES[@]}
 START=$(date +%s)
 

@@ -174,6 +174,13 @@ building the infra-env. The scripts now pick a `python3` that has PyYAML (`find_
 `scripts/lib/common.sh`: `$PYTHON`, then `python3`, `/usr/bin/python3`, `/usr/local/bin/python3`);
 preflight prints the one chosen.
 
+### An agent starts the deployment twice
+
+Seen twice on 2026-12-06 with Hermes: it starts the deploy script detached, then again in the foreground,
+both writing the same log; the second run deleted or truncated the log of the first. `deploy-cluster.sh`
+now takes a lock per cluster (`.deploy-<cluster>.lock`): a second run stops at once with
+`a deployment of <cluster> is already running`.
+
 ### Killing a run with `pkill -f <pattern>` also kills your own shell
 - If the shell's command line contains the pattern, it matches too. Find PIDs with
   `pgrep -af 'deploy-cluster|mcg-s3-install|terraform apply'` and kill them by PID.

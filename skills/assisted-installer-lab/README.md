@@ -19,7 +19,7 @@ it to run, watch and report; use the docs when you want to do or learn it yourse
 | SNO, default operators (`lvm,nmstate`) | `scripts/deploy-sno.sh` | [02-sno](../../docs/02-sno.md) | ~33 min |
 | SNO for OpenShift AI (`lvm,openshift-ai`, then KServe fix, registry, S3) | `scripts/deploy-sno-ai.sh` | [05-openshift-ai-s3](../../docs/05-openshift-ai-s3.md) | ~46 min |
 | Compact cluster, 3 nodes, VIPs, bonds | `scripts/deploy-compact.sh` | [03-compact](../../docs/03-compact.md) | ~45 min (day 2 waits ~10 min for the API servers to roll out) |
-| Compact cluster for OpenShift AI: full ODF (block, file, S3), RHOAI on day 2, no CNV | `scripts/deploy-compact-ai.sh` | [08-compact-odf-ai](../../docs/08-compact-odf-ai.md) | not measured yet |
+| Compact cluster for OpenShift AI: full ODF (block, file, S3), RHOAI on day 2, no CNV | `scripts/deploy-compact-ai.sh` | [08-compact-odf-ai](../../docs/08-compact-odf-ai.md) | ~92 min |
 | Operators with the cluster | `OLM_OPERATORS=...`, `EXTRA_MANIFESTS=...` | [04-operators](../../docs/04-operators.md) | - |
 | Operators on a running cluster | `scripts/install-operator.sh <package>` | [04-operators](../../docs/04-operators.md) | 1-5 min |
 | Day 2 by profile (ODF, registry on PVC, OpenShift AI, operators, S3) | `scripts/day2.sh <sno\|sno-ai\|compact\|compact-ai>`, run by every deploy | [07-day2](../../docs/07-day2.md) | 2-8 min |
