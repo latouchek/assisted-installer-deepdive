@@ -1,920 +1,768 @@
 # Assisted Installer on premise deep dive
 
-## Introduction
+This repository teaches how the OpenShift Assisted Installer works by using it, on premise, through
+its REST API. One Linux host runs everything: KVM virtual machines play the bare metal servers,
+the Assisted Installer runs in podman, and you drive it with `curl`. With real servers, only the way
+the machines boot changes.
 
-In this series of blog posts, we will demonstrate how Infrastructure as a code becomes a reality with OpenShift Assisted Installer onprem. This post will leverage kvm to show how to use Assisted Installer to deploy OpenShift, but the concepts here can extend to baremetal or vSphere deployments just as easily.
+You will install a Single Node OpenShift cluster call by call, then configure it after the
+installation. The scripts in [`scripts/`](scripts/) do the same in one command once you know the steps.
 
-## Lab Preparation
+## How to read this guide
 
-In this lab we will simulate Baremetal nodes with KVM VMs. Terraform will be used to orchestrate this virtual infrastructure.
-A minimum of 256Gb of Ram and 500Gb SSD drive is recommended. The scripts and install steps below are based around the use of a Centos 8 machine as your host machine.
-In order to have everything set and all the bits installed, run the following commands:
+The guide mixes two kinds of sections, and you can tell them apart by their title:
+
+- **Step N.** sections are actions. Each one says in a sentence what it does, gives the commands to
+  run, and shows what you should see. Run them in order, from Step 1 to Step 18.
+- **How it works** sections explain what the steps do and why. Read them to understand, skip them to
+  go fast: no command in them is needed for the installation.
+
+Commands run as root on the host, from the root of the repository.
+
+| Part | Steps | You get |
+| --- | --- | --- |
+| [1. Prepare the host](#1-prepare-the-host) | [1](#step-1-install-the-packages) Install the packages · [2](#step-2-get-the-repository-the-pull-secret-and-an-ssh-key) Repository, pull secret, SSH key · [3](#step-3-create-the-networks-and-the-storage-pools) Networks and pools · [4](#step-4-configure-dns-and-ntp) DNS and NTP · [5](#step-5-run-the-preflight-check) Preflight | A host ready to run VMs |
+| [2. What we are going to build](#2-what-we-are-going-to-build) | (explanation only) | The target in mind |
+| [3. The Assisted Installer](#3-the-assisted-installer) | [6](#step-6-start-the-assisted-installer) Start it · [7](#step-7-load-the-lab-variables-and-explore-the-api) Load the variables, explore the API | The installer running |
+| [4. Configure a cluster](#4-configure-a-cluster) | [8](#step-8-create-the-cluster) Create the cluster · [9](#step-9-add-an-extra-manifest-optional) Extra manifest · [10](#step-10-create-the-infra-env) Create the infra-env | A cluster waiting for its machine |
+| [5. Deploy the cluster](#5-deploy-the-cluster) | [11](#step-11-boot-the-machine) Boot the machine · [12](#step-12-wait-for-the-host-to-register) Wait for registration · [13](#step-13-set-the-name-role-and-installation-disk) Name, role, disk · [14](#step-14-start-the-installation) Install · [15](#step-15-get-the-credentials) Credentials | A running cluster |
+| [6. Day 2](#6-day-2-after-the-installation) | [16](#step-16-check-that-the-installation-is-over) Check · [17](#step-17-enable-the-internal-image-registry) Image registry · [18](#step-18-add-a-vlan-network-on-the-bond) VLAN network | A cluster ready to use |
+| [7. Further reading](#7-further-reading) | | |
+
+---
+
+## 1. Prepare the host
+
+The host plays the data center: it provides the networks the machines plug into, the DNS and time
+servers they need, and the disks of the virtual machines. This part is done once.
+
+### Step 1. Install the packages
+
+```bash
+dnf install -y libvirt qemu-kvm openvswitch podman jq curl openssl python3-pyyaml bind-utils coreos-installer
+dnf config-manager addrepo --from-repofile=https://rpm.releases.hashicorp.com/fedora/hashicorp.repo
+dnf install -y terraform
+systemctl enable --now libvirtd openvswitch
+```
+
+Terraform comes from the HashiCorp repository. Install the OpenShift client `oc` from the
+[mirror](https://mirror.openshift.com/pub/openshift-v4/x86_64/clients/ocp/stable/) into
+`/usr/local/bin`. Open vSwitch is only needed for the 4-NIC machine of this guide. Expected:
+`terraform version` and `oc version --client` print a version.
+
+The host needs about 32 cores, 128 GiB of RAM and 300 GiB free in `/var/lib/libvirt/images` for the
+lab as described. The installer's minimum for this cluster is lower (5 cores, 16 GiB): the VM size,
+24 vCPU and ~94 GiB, is a lab choice set in `terraform/sno`.
+
+### Step 2. Get the repository, the pull secret and an SSH key
 
 ```bash
 git clone https://github.com/latouchek/assisted-installer-deepdive.git
 cd assisted-installer-deepdive
-cp -r terraform /opt/
-cd scripts
-sh prepare-kvm-host.sh
+cp /path/to/pull-secret.txt pull-secret.json     # from https://console.redhat.com/openshift/install/pull-secret
+ls ~/.ssh/id_ed25519.pub || ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_ed25519
 ```
 
-The script creates a dedicated ocp network. It is mandatory to have a DNS and a static DHCP server on that network.
-A `dnsmasq.conf` template is provided in `assisted-installer-deepdive/config/` with mac adresses matching the OCP VMs that we will deploy later. It can be run on the host or on a dedicated VM/container.
+Expected: `jq -r '.auths | keys[]' pull-secret.json` lists registries such as `quay.io` and
+`registry.redhat.io`. The SSH key lets you log in to the nodes as `core`.
 
-## Part I : Deploying the OpenShift Assisted Installer service on premise
+### Step 3. Create the networks and the storage pools
 
-### 1. Get the bits and build the service
+> [!WARNING]
+> A stock libvirt installation has a network `default` on `192.168.122.0/24` and often a pool `default`
+> on `/var/lib/libvirt/images`. They collide with the lab. Check with `virsh net-list --all` and
+> `virsh pool-list --all --details`, and remove them if no VM uses them
+> ([docs/00](docs/00-lab-setup.md#1-networks-and-storage-pools)).
 
 ```bash
-sed -i 's/SELINUX=enforcing/SELINUX=disabled/g' /etc/sysconfig/selinux
-setenforce 0
-dnf install -y @container-tools
-dnf group install "Development Tools" -y
-dnf -y install python3-pip socat make tmux git jq crun
-git clone https://github.com/openshift/assisted-service
-cd assisted-service
-IP=192.167.124.1
-AI_URL=http://$IP:8090
+terraform -chdir=terraform/network init
+terraform -chdir=terraform/network apply
 ```
 
-Modify **onprem-environment** and **Makefile** to set proper URL and port forwarding
+Expected: `virsh net-list` shows `lab-net`, `osp-trunk-network` and `rhoso-ctlplane` active, and
+`ovs-vsctl show` shows the bridge `ovsbr0` with ports `trunk0`, `vlan20` to `vlan25` and `external0`.
+
+The host addresses on the VLAN ports are lost at each reboot. To have them back automatically:
 
 ```bash
-sed -i "s@SERVICE_BASE_URL=.*@SERVICE_BASE_URL=$AI_URL@" onprem-environment
-sed -i "s/5432,8000,8090,8080/5432:5432 -p 8000:8000 -p 8090:8090 -p 8080:8080/" Makefile
-make deploy-onprem
-.
-.
-.
+sed "s|@REPO@|$PWD|" terraform/network/lab-ovs.service > /etc/systemd/system/lab-ovs.service
+systemctl daemon-reload && systemctl enable --now lab-ovs.service
 ```
 
-If everything went well, we should see 4 containers running inside a pod
+### Step 4. Configure DNS and NTP
 
 ```bash
-[root@kvm-host ~]podman ps
-CONTAINER ID  IMAGE                                          COMMAND               CREATED             STATUS                 PORTS                                                                                           NAMES
-a940818185cb  k8s.gcr.io/pause:3.5                                                 3 minutes ago       Up 2 minutes ago       0.0.0.0:5432->5432/tcp, 0.0.0.0:8000->8000/tcp, 0.0.0.0:8080->8080/tcp, 0.0.0.0:8090->8090/tcp  59b56cb07140-infra
-d94a46c8b515  quay.io/ocpmetal/postgresql-12-centos7:latest  run-postgresql        2 minutes ago       Up 2 minutes ago       0.0.0.0:5432->5432/tcp, 0.0.0.0:8000->8000/tcp, 0.0.0.0:8080->8080/tcp, 0.0.0.0:8090->8090/tcp  db
-8c0e90d8c4fa  quay.io/ocpmetal/ocp-metal-ui:latest           /opt/bitnami/scri...  About a minute ago  Up About a minute ago  0.0.0.0:5432->5432/tcp, 0.0.0.0:8000->8000/tcp, 0.0.0.0:8080->8080/tcp, 0.0.0.0:8090->8090/tcp  ui
-e98627cdc5f8  quay.io/ocpmetal/assisted-service:latest       /assisted-service     42 seconds ago      Up 43 seconds ago      0.0.0.0:5432->5432/tcp, 0.0.0.0:8000->8000/tcp, 0.0.0.0:8080->8080/tcp, 0.0.0.0:8090->8090/tcp  installer
+cp config/dnsmasq-ocp.conf /etc/dnsmasq.d/ocp.conf && systemctl restart dnsmasq
+cat config/chrony-lab.conf >> /etc/chrony.conf && systemctl restart chronyd
 ```
+
+Expected: `dig +short @10.17.3.1 api.hub-cluster.lab.test` and
+`dig +short @10.17.3.1 test.apps.hub-cluster.lab.test` both answer `10.17.3.10`.
+
+### Step 5. Run the preflight check
 
 ```bash
-[root@kvm-host ~] podman pod ps
-POD ID        NAME                STATUS      CREATED        INFRA ID      # OF CONTAINERS
-59b56cb07140  assisted-installer  Running     4 minutes ago  a940818185cb  4
+scripts/preflight.sh sno
 ```
 
-API should be accessible at <http://192.167.124.1:8090> and GUI at <http://192.167.124.1:8080/>
+Expected: every line `OK`, except the lines about the Assisted Installer, which you start in Step 6.
+Each `KO` line says what to fix.
 
-API documentation can be found [here](https://generator.swagger.io/?url=https://raw.githubusercontent.com/openshift/assisted-service/master/swagger.yaml)
+### How it works: the lab networks
 
-### 2.  How does it work
+The VMs plug into three libvirt networks:
 
-In order to provision a cluster the following process must be followed:
+| Network | What it is | In this guide |
+| --- | --- | --- |
+| `lab-net` | NAT, `10.17.3.0/24`, no DHCP | The machine network: node address, API, applications |
+| `osp-trunk-network` | The Open vSwitch bridge `ovsbr0`, carrying VLANs 20 to 25 | Two bonded NICs of the node, for VLAN networks after the installation |
+| `rhoso-ctlplane` | NAT, `192.168.122.0/24` | A secondary NIC of the node |
 
-- Create a new OpenShift cluster definition in a json file
-- Register the new cluster by presenting the definition data to the API
-- Create a discovery boot media the nodes will boot from in order to be introspected and validated
-- Assign roles to introspected nodes and complete the cluster definition
-- Trigger the deployment
+A real server is wired to a switch that carries several VLANs on one cable (a trunk). A single host
+has no switch, so Open vSwitch plays it: `terraform/network/setup-ovs.sh`, run by Step 3, creates a
+trunk, one port per VLAN where the host has the address `10.<vlan>.0.1/24`, and a flat port
+`10.0.0.1/24`. [docs/10-ovs-vlans.md](docs/10-ovs-vlans.md) explains each command.
 
-## Part II : Using the Assisted Installer API
+OpenShift needs DNS names before it is installed: `api` and `api-int` for the Kubernetes API, `*.apps`
+for the application routes. dnsmasq on the host serves them. Every node must also have the right
+time, so chronyd on the host serves NTP to the lab.
 
-In this part we will show how to deploy a 5 nodes OCP cluster by following the steps we mentioned above.
-Even though this lab is purely cli based it is recommended to have the [UI](http://192.167.124.1:8080/) on sight to understand the whole process.
+Two KVM details matter. The VMs use the machine type `pc` (i440fx): with `q35`, the RHCOS 9.6 kernel
+leaves the virtio NICs powered off. With `pc`, ACPI must be enabled explicitly in Terraform. And the
+libvirt Terraform provider 0.9.x only starts a domain that has `running = true`.
 
-### 1. Deploy  our first cluster with AI  API
+---
 
-- Create a cluster definition file
+## 2. What we are going to build
 
-    ```bash
-    export CLUSTER_SSHKEY=$(cat ~/.ssh/id_ed25519.pub)
-    export PULL_SECRET=$(cat pull-secret.txt | jq -R .)
-    cat << EOF > ./deployment-multinodes.json
-    {
-      "kind": "Cluster",
-      "name": "ocpd",  
-      "openshift_version": "4.8",
-      "ocp_release_image": "quay.io/openshift-release-dev/ocp-release:4.8.5-x86_64",
-      "base_dns_domain": "lab.local",
-      "hyperthreading": "all",
-      "ingress_vip": "192.167.124.8",
-      "schedulable_masters": false,
-      "high_availability_mode": "Full",
-      "user_managed_networking": false,
-      "platform": {
-        "type": "baremetal"
-       },
-      "cluster_networks": [
-        {
-          "cidr": "10.128.0.0/14",
-          "host_prefix": 23
-        }
-      ],
-      "service_networks": [
-        {
-          "cidr": "172.31.0.0/16"
-        }
-      ],
-      "machine_networks": [
-        {
-          "cidr": "192.167.124.0/24"
-        }
-      ],
-      "network_type": "OVNKubernetes",
-      "additional_ntp_source": "ntp1.hetzner.de",
-      "vip_dhcp_allocation": false,      
-      "ssh_public_key": "$CLUSTER_SSHKEY",
-      "pull_secret": $PULL_SECRET
-    }
-    EOF
-   ```
+There is no step in this part: it describes the target.
 
-  **high_availability_mode** and **schedulable_masters** parameters let you decide what type of cluster you want to install. Here is how to set those parameters:
+A Single Node OpenShift (SNO) is one machine that is at the same time the control plane (the API and
+the cluster services) and the worker (the applications). It is the smallest OpenShift, and the
+installation steps are those of a larger cluster.
 
-  - 3 nodes clusters:  **"high_availability_mode": "Full"** and **"schedulable_masters": true**
-  - 3+ nodes clusters:   **"high_availability_mode": "Full"** and **"schedulable_masters": false**
-  - Single Node:   **"high_availability_mode": "None"**
+```
+                                  host (10.17.3.1: gateway, DNS, NTP)
+ ┌──────────────────────────────────────────────────────────────────────────────────┐
+ │  Assisted Installer (podman)   API :8090   UI :8080   image-service :8888        │
+ │                                                                                  │
+ │  lab-net 10.17.3.0/24 ─────────────── ens3   10.17.3.10    api, api-int, *.apps  │
+ │                                       ┌──────────────────┐                       │
+ │  osp-trunk-network (ovsbr0) ── ens4 ──┤ sno-hub          │                       │
+ │      VLANs 20-25            ── ens5 ──┤ bond2, no IP     │                       │
+ │                                       │ 24 vCPU, 94 GiB  │                       │
+ │  rhoso-ctlplane 192.168.122.0/24 ─────┤ ens6 .10         │                       │
+ │                                       │ 3 disks x 130 GiB│                       │
+ │                                       └──────────────────┘                       │
+ └──────────────────────────────────────────────────────────────────────────────────┘
+```
 
-   You can choose if you want to handle **loadbalancing** in house or leave it to OCP by setting **user_managed_networking** to **true**. In both case, DHCP and DNS server are mandatory (Only DNS in the case of a static IP deployment).
+| Item | Value | Why |
+| --- | --- | --- |
+| Cluster | `hub-cluster.lab.test` | The name comes from the original use of this lab: a hub cluster for management tools |
+| Node | `sno-hub`, `10.17.3.10` on `ens3` | Static address: the lab has no DHCP, so the network configuration is given to the installer |
+| `ens4` + `ens5` | Bonded as `bond2`, active-backup, no IP, on the VLAN trunk | Not used by the installation. VLAN networks are added on top of the bond after it (Step 18) |
+| `ens6` | `192.168.122.10` on `rhoso-ctlplane` | A second, separate network (named after an OpenStack on OpenShift use case) |
+| Disks | `vda` system, `vdb` LVM Storage (persistent volumes), `vdc` `/var/lib/containers` | |
 
-- Use  deployment-multinodes.json to register the new cluster
+A single-NIC variant, [`examples/sno-1nic`](examples/sno-1nic/), needs only `lab-net` and no Open
+vSwitch. A three-node cluster is described in [docs/03-compact.md](docs/03-compact.md).
 
-   ```bash
-   AI_URL='http://192.167.124.1:8090'
-   curl -s -X POST "$AI_URL/api/assisted-install/v1/clusters" \
-      -d @./deployment-multinodes.json --header "Content-Type: application/json" | jq .
-   ```
+---
 
-- Check cluster is registered
-  Once the cluster definition has been sent to an the API we should be able to retrieve its unique id
+## 3. The Assisted Installer
 
-  ```bash
-    CLUSTER_ID=$(curl -s -X GET "$AI_URL/api/assisted-install/v2/clusters?with_hosts=true" -H "accept: application/json" -H "get_unregistered_clusters: false"| jq -r '.[].id')
-    [root@kvm-host ~] echo $CLUSTER_ID
-    43b9c2f0-218e-4e76-8889-938fd52d6290
-  ```
+### How it works: discovery first, installation second
 
-- Check the new cluster status
+Other OpenShift installers generate an installation and run it. The Assisted Installer first
+discovers the machines. You boot each machine from a discovery ISO, and an agent on that ISO reports
+what the machine has: CPUs, memory, disks, network cards, which hosts it can reach, whether DNS and
+time are right. The service compares that with the cluster you described, and installs only when
+everything matches.
 
-  ```bash
-    [root@kvm-host ~] curl -s -X GET "$AI_URL/api/assisted-install/v2/clusters?with_hosts=true" -H "accept: application/json" -H "get_unregistered_clusters: false"| jq -r '.[].status'
-  pending-for-input
-  ```
+Three objects carry this:
 
-   When registering a cluster, the assisted installer runs a series of validation tests to assess if the cluster is ready to be  deployed.
-  'pending-for-input' tells us we need to take some actions. Let's take a look at validations_info:
+- the **cluster**: what you want (name, version, topology, networks), created in Step 8;
+- the **infra-env**: how the machines boot (the discovery ISO, with your SSH key and the network
+  configuration of each machine), created in Step 10;
+- the **host**: a machine that booted the ISO and registered, from Step 12.
 
-  ```bash
-   curl -s -X GET "$AI_URL/api/assisted-install/v2/clusters?with_hosts=true" -H "accept: application/json" -H "get_unregistered_clusters: false"| jq -r '.[].validations_info'|jq .
-  ```
+The **validations** measure the gap between the cluster and its hosts: enough CPU and memory, a usable
+disk, DNS names that resolve, a synchronized clock. When the gap is closed, the cluster is `ready`.
+Nothing is written to the disks before you start the installation: a machine can boot the ISO, be
+examined and be thrown away at no cost.
 
-   We can see below that the installer is waiting for the hosts . Before building the hosts, we need to create the Discovery ISO.
+```
+  you: curl, or the UI on :8080
+          │
+          ▼
+  ┌──────────────────── podman pod "assisted-installer" ────────────────────┐
+  │  assisted-service :8090   REST API, validations, installation logic     │
+  │  PostgreSQL               the clusters, infra-envs and hosts            │
+  │  image-service :8888      builds the discovery ISO of each infra-env    │
+  └──────────────▲───────────────────────────────────────┬──────────────────┘
+                 │ inventory, checks, progress           │ discovery ISO
+  ┌──────────────┴───────────────────────────────────────▼──────────────────┐
+  │  machine booted on the ISO: RHCOS live system + discovery agent         │
+  └─────────────────────────────────────────────────────────────────────────┘
+```
 
-  ```json
-    {
-      "id": "sufficient-masters-count",
-      "status": "failure",
-      "message": "Clusters must have exactly 3 dedicated masters. Please either add hosts, or disable the worker host"
-      }
-        ],
+The discovery ISO is a live RHCOS system (RHCOS: Red Hat Enterprise Linux CoreOS, the operating
+system of OpenShift nodes). The image-service builds one per infra-env by adding its settings to a
+generic RHCOS ISO, as an ignition file (the first-boot configuration format of RHCOS). When the
+installation starts, the same agent writes RHCOS to the disk and reboots the machine.
 
-    {
-      "id": "cluster-cidr-defined",
-      "status": "success",
-      "message": "The Cluster Network CIDR is defined."
-    },
-  ```
+Red Hat runs the Assisted Installer as a service on console.redhat.com; the same open source service
+runs here. The Agent-based Installer is that service embedded in the ISO, for sites without access to
+a central installer.
 
-- Build  the discovery boot ISO
-The discovery boot ISO is a live CoreOS image that the nodes will boot from. Once booted an introspection will be performed by the discovery agent and data sent to the assisted service. If the node passes the validation tests its **status_info** will be **"Host is ready to be installed"**.
-We need some extra parameters to be injected into the ISO . To do so, we create a data file as described bellow:
+### Step 6. Start the Assisted Installer
 
-  ```bash
-    cat << EOF > ./discovery-iso-params.json
-   {
-    "ssh_public_key": "$CLUSTER_SSHKEY",
-     "pull_secret": $PULL_SECRET,
-     "image_type": "full-iso"
-    }
-   EOF
-  ```
+```bash
+(cd assisted-installer && podman play kube --configmap configmap.yml pod.yml)
+```
 
-  ISO is now ready to be built! Let's make the API call! As you can see we use the data file so pull-secret and ssh public key are injected into the live ISO.
+The image-service downloads the RHCOS ISOs before it answers, which takes a few minutes. Expected,
+once it is done:
 
-  ```bash
-   curl -s -X POST "$AI_URL/api/assisted-install/v1/clusters/$CLUSTER_ID/downloads/image" \  
-  -d @discovery-iso-params.json \
-  --header "Content-Type: application/json" \
-  | jq '.'
-  ```
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8888/health    # 200
+curl -s -o /dev/null -w '%{http_code}\n' http://10.17.3.1:8090/ready     # 200
+scripts/preflight.sh sno                                                 # no KO left
+```
 
-  In real world we would need to present this ISO to our hosts so they can boot from it. Because we are using KVM, we are going to download the ISO in the libvirt images directory and later create the VMs
+Open the UI, `http://<host>:8080`, next to your terminal: every call of the next steps shows up there.
 
-  ```bash
-  curl \
-    -L "$AI_URL/api/assisted-install/v1/clusters/$CLUSTER_ID/downloads/image" \
-    -o /var/lib/libvirt/images/discovery_image_ocpd.iso
-  ```
+### Step 7. Load the lab variables and explore the API
 
-- Start the nodes and the discovery process
-   In this lab, BM nodes are virtual and need to be provisioned first. A Terraform file is provided and will build 3 Masters, 4 workers. All the VMS are using the previously generated ISO to boot. Run the following commands inside the Terraform folder
+The commands of the next steps use the variables of `config/`. Load them in every new shell:
 
-  ```bash
-  [root@kvm-host terraform-ocp4-cluster-ai] terraform init ; terraform apply -auto-approve
-   Apply complete! Resources: 24 added, 0 changed, 0 destroyed.
-  ```
+```bash
+source config/lab.env && source config/sno.env
+echo $API          # http://10.17.3.1:8090/api/assisted-install/v2
+```
 
-  ```bash
-  [root@kvm-host terraform-ocp4-cluster-ai] virsh list --all
-   Id   Name               State
-  -----------------------------------
-   59   ocp4-master3       running
-   60   ocp4-master1       running
-   61   ocp4-master2       running
-   -    ocp4-worker1       shut off
-   -    ocp4-worker1-ht    shut off
-   -    ocp4-worker2       shut off
-   -    ocp4-worker3       shut off
-  ```
+Ask the service what it can install:
 
-  Only the master nodes will start for now. Wait 1 mn for them to be discovered and check validations_info
+```bash
+curl -s $API/openshift-versions | jq -r 'to_entries[] | "\(.key)\(if .value.default then " (default)" else "" end)"'
+```
+```
+4.21.42 (default)
+4.22.22
+5.0.1
+```
 
-  ```bash
-   curl -s -X GET "$AI_URL/api/assisted-install/v2/clusters?with_hosts=true" \
-   -H "accept: application/json" \
-   -H "get_unregistered_clusters: false"| jq -r '.[].progress'
-  ```
+`OCP_VERSION` in `config/lab.env` picks the version (default `4.21`). The outputs of this guide come
+from a run with `export OCP_VERSION=5.0`. Two more questions you can ask:
 
-  ```json
-     ........
-     "hosts-data": [
-       {
-         "id": "all-hosts-are-ready-to-install",
-         "status": "success",
-         "message": "All hosts in the cluster are ready to install."
-       },
-       {
-         "id": "sufficient-masters-count",
-         "status": "success",
-         "message": "The cluster has a sufficient number of master candidates."
-       }
-       .........
-  ```
+```bash
+curl -s $API/supported-operators | jq -c .                 # operators it can install with the cluster
+curl -s "$API/support-levels/features?openshift_version=$OCP_VERSION&cpu_architecture=x86_64" | jq -c .features
+```
 
-  Our hosts have been validated and are ready to be installed. Let's take a closer look at the discovery data.
-- Retrieve the discovery hosts data with an API call
+### How it works: the Assisted Installer pod
 
-   ```bash
-   [root@kvm-host ~]curl -s -X GET "$AI_URL/api/assisted-install/v2/clusters?with_hosts=true" \
-   -H "accept: application/json" \
-   -H "get_unregistered_clusters: false"| jq -r '.[].hosts'
-   ```
+`assisted-installer/configmap.yml` configures the service. `OS_IMAGES` lists the RHCOS ISO of each
+OpenShift version; the image-service downloads all of them at startup, and one failed download stops
+it, so the list stays short. `RELEASE_IMAGES` lists the OpenShift releases that can be installed.
 
-    ```bash
-    {
-    "checked_in_at": "2021-09-15T22:57:25.484Z",
-    "cluster_id": "71db492e-207e-47eb-af7b-c7c716c7e09d",
-    "connectivity": "{\"remote_hosts\":[{\"host_id\":\"2121a000-d27e-4596-a408-6813d3114caf\",\"l2_connectivity\":[{\"outgoing_ip_address\":\"192.167.124.12\",\"outgoing_nic\":\"ens3\",\"remote_ip_address\":\"192.167.124.13\",\"remote_mac\":\"aa:bb:cc:11:42:11\",\"successful\":true}],\"l3_connectivity\":[{\"average_rtt_ms\":0.304,\"outgoing_nic\":\"ens3\",\"remote_ip_address\":\"192.167.124.13\",\"successful\":true}]},{\"host_id\":\"84083091-8c0c-470b-a157-d002dbeed785\",\"l2_connectivity\":[{\"outgoing_ip_address\":\"192.167.124.12\",\"outgoing_nic\":\"ens3\",\"remote_ip_address\":\"192.167.124.14\",\"remote_mac\":\"aa:bb:cc:11:42:12\",\"successful\":true}],\"l3_connectivity\":[{\"average_rtt_ms\":0.237,\"outgoing_nic\":\"ens3\",\"remote_ip_address\":\"192.167.124.14\",\"successful\":true}]}]}",
-    "created_at": "2021-09-15T19:23:23.614Z",
-    "discovery_agent_version": "latest",
-    "domain_name_resolutions": "{\"resolutions\":[{\"domain_name\":\"api.ocpd.lab.local\",\"ipv4_addresses\":[\"192.167.124.7\"],\"ipv6_addresses\":[]},{\"domain_name\":\"api-int.ocpd.lab.local\",\"ipv4_addresses\":[],\"ipv6_addresses\":[]},{\"domain_name\":\"console-openshift-console.apps.ocpd.lab.local\",\"ipv4_addresses\":[\"192.167.124.8\"],\"ipv6_addresses\":[]},{\"domain_name\":\"validateNoWildcardDNS.ocpd.lab.local\",\"ipv4_addresses\":[],\"ipv6_addresses\":[]}]}",
-    "href": "/api/assisted-install/v2/infra-envs/71db492e-207e-47eb-af7b-c7c716c7e09d/hosts/fa89d7cd-c2d9-4f26-bd78-155647a32b04",
-    "id": "fa89d7cd-c2d9-4f26-bd78-155647a32b04",
-    "infra_env_id": "71db492e-207e-47eb-af7b-c7c716c7e09d",
-    "installation_disk_id": "/dev/disk/by-path/pci-0000:00:05.0",
-    "installation_disk_path": "/dev/vda",
-    "inventory": "{\"bmc_address\":\"0.0.0.0\",\"bmc_v6address\":\"::/0\",\"boot\":{\"current_boot_mode\":\"bios\"},\"cpu\":{\"architecture\":\"x86_64\",\"count\":12,\"flags\":[\"fpu\",\"vme\",\"de\",\"pse\",\"tsc\",\"msr\",\"pae\",\"mce\",\"cx8\",\"apic\",\"sep\",\"mtrr\",\"pge\",\"mca\",\"cmov\",\"pat\",\"pse36\",\"clflush\",\"mmx\",\"fxsr\",\"sse\",\"sse2\",\"ss\",\"syscall\",\"nx\",\"pdpe1gb\",\"rdtscp\",\"lm\",\"constant_tsc\",\"arch_perfmon\",\"rep_good\",\"nopl\",\"xtopology\",\"cpuid\",\"tsc_known_freq\",\"pni\",\"pclmulqdq\",\"vmx\",\"ssse3\",\"fma\",\"cx16\",\"pdcm\",\"pcid\",\"sse4_1\",\"sse4_2\",\"x2apic\",\"movbe\",\"popcnt\",\"tsc_deadline_timer\",\"aes\",\"xsave\",\"avx\",\"f16c\",\"rdrand\",\"hypervisor\",\"lahf_lm\",\"abm\",\"cpuid_fault\",\"invpcid_single\",\"pti\",\"ssbd\",\"ibrs\",\"ibpb\",\"stibp\",\"tpr_shadow\",\"vnmi\",\"flexpriority\",\"ept\",\"vpid\",\"ept_ad\",\"fsgsbase\",\"tsc_adjust\",\"bmi1\",\"avx2\",\"smep\",\"bmi2\",\"erms\",\"invpcid\",\"xsaveopt\",\"arat\",\"umip\",\"md_clear\",\"arch_capabilities\"],\"frequency\":3491.914,\"model_name\":\"Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz\"},\"disks\":[
+The pod has no persistent volume, on purpose: the upstream images change often, and each start is a
+clean install that pulls the newest images. Stopping the pod forgets every cluster it holds (the VMs
+keep running). `scripts/update-ai-versions.sh` refreshes both lists to the latest releases
+([docs/09-openshift-versions.md](docs/09-openshift-versions.md)).
 
-      {\"bootable\":true,\"by_path\":\"/dev/disk/by-path/pci-0000:00:01.1-ata-1\",\"drive_type\":\"ODD\",\"hctl\":\"0:0:0:0\",\"id\":\"/dev/
-    
+---
 
-    "progress": {
-      "current_stage": "",
-    .
-    },
-    "progress_stages": null,
-    "role": "auto-assign",
-    
-    "user_name": "admin",
-    "validations_info": "{\"hardware\":[{\"id\":\"has-inventory\",\"status\":\"success\",\"message\":\"Valid inventory exists for the host\"},{\"id\":\"has-min-cpu-cores\",\"status\":\"success\",\"message\":\"Sufficient CPU cores\"},{\"id\":\"has-min-memory\",\"status\":\"success\",\"message\":\"Sufficient minimum RAM\"},{\"id\":\"has-min-valid-disks\",\"status\":\"success\",\"message\":\"Sufficient disk capacity\"},{\"id\":\"has-cpu-cores-for-role\",\"status\":\"success\",\"message\":\"Sufficient CPU cores for role auto-assign\"},{\"id\":\"has-memory-for-role\",\"status\":\"success\",\"message\":\"Sufficient RAM for role auto-assign\"},{\"id\":\"hostname-unique\",\"status\":\"success\",\"message\":\"Hostname ocp4-master0.ocpd.lab.local is unique in cluster\"},{\"id\":\"hostname-valid\",\"status\":\"success\",\"message\":\"Hostname ocp4-master0.ocpd.lab.local is allowed\"},{\"id\":\"valid-platform\",\"status\":\"success\",\"message\":\"Platform KVM is allowed\"},
-    .............................................................................
-    {\"id\":\"sufficient-installation-disk-speed\",\"status\":\"success\",\"message\":\"Speed of installation disk has not yet been measured\"},{\"id\":\"compatible-with-cluster-platform\",\"status\":\"success\",\"message\":\"Host is compatible with cluster platform \"message\":\"lso is disabled\"},{\"id\":\"ocs-requirements-satisfied\",\"status\":\"success\",\"message\":\"ocs is disabled\"}]}"
-   }
-   ```
+## 4. Configure a cluster
 
-   This is a truncated version of the full ouput as it contains quite a lot of informations. Basically the agent provides all hardware info to the assisted service so it can have a precise inventory of the host hardware and eventually validate the nodes.
-   To get more info about validation and hardware inventory, you can use these 2 one liners
+Configuring means describing the cluster and preparing the ISO the machine will boot from. Nothing
+runs on a machine yet.
 
-     ```bash
-     curl -s -X GET "$AI_URL/api/assisted-install/v2/clusters?with_hosts=true" -H "accept: application/json" \
-    -H "get_unregistered_clusters: false"| jq -r '.[].validations_info'|jq .
-     ```
+### Step 8. Create the cluster
 
-     ```bash
-     curl -s -X GET "$AI_URL/api/assisted-install/v2/clusters?with_hosts=true" -H "accept: application/json" \
-     -H "get_unregistered_clusters: false"| jq -r '.[].hosts[].inventory'|jq -r .
-     ```
+```bash
+jq -n --arg name "$CLUSTER_NAME" --arg version "$OCP_VERSION" --arg domain "$BASE_DOMAIN" \
+      --arg cidr "$MACHINE_CIDR" --arg ntp "$NTP_SOURCE" \
+      --rawfile ps "$PULL_SECRET_FILE" --rawfile ssh "$SSH_PUB_KEY_FILE" '
+{
+  name: $name,                                   # hub-cluster
+  openshift_version: $version,
+  base_dns_domain: $domain,                      # lab.test: the API is api.hub-cluster.lab.test
+  high_availability_mode: "None",                # these three lines make it a single node
+  control_plane_count: 1,
+  schedulable_masters: true,
+  platform: {type: "none"},                      # no virtual IPs: DNS points at the node
+  user_managed_networking: true,
+  network_type: "OVNKubernetes",
+  cluster_networks: [{cidr: "172.20.0.0/16", host_prefix: 23}],   # pod addresses
+  service_networks: [{cidr: "172.31.0.0/16"}],                    # service addresses
+  machine_networks: [{cidr: $cidr}],                              # node addresses: 10.17.3.0/24
+  additional_ntp_source: $ntp,                   # the host
+  olm_operators: [{name: "lvm"}, {name: "nmstate"}],             # LVM Storage, NMState
+  ssh_public_key: ($ssh | rtrimstr("\n")),
+  pull_secret: ($ps | rtrimstr("\n"))
+}' > /tmp/cluster.json
 
-   One important point to notice is that each hosts gets its own id after this process. We can extract these with the following call:
+CLUSTER_ID=$(curl -s -X POST $API/clusters -H 'Content-Type: application/json' -d @/tmp/cluster.json | jq -r .id)
+rm -f /tmp/cluster.json                          # it contains the pull secret
+echo $CLUSTER_ID
+```
 
-   ```bash
-   [root@kvm-host ~] curl -s -X GET "$AI_URL/api/assisted-install/v2/clusters?with_hosts=true"\
-   -H "accept: application/json" -H "get_unregistered_clusters: false"| jq -r '.[].hosts[].id'
+Expected: a UUID. `null` means the request failed: run the `curl` again without `| jq -r .id` to
+read the error. Then:
 
-   2121a000-d27e-4596-a408-6813d3114caf
-   84083091-8c0c-470b-a157-d002dbeed785
-   fa89d7cd-c2d9-4f26-bd78-155647a32b04
-   ```
+```bash
+curl -s $API/clusters/$CLUSTER_ID | jq -r '"status: \(.status)", (.validations_info | fromjson
+  | to_entries[] | .value[] | select(.status != "success") | "\(.status) \(.id): \(.message)")'
+```
+```
+status: insufficient
+failure sufficient-masters-count: Single-node clusters must have a single control plane node and no workers.
+```
 
-- Assign role to discovered Nodes
-  
-  After validation, each node gets the  'auto-assign' role. We can check with  this API call:
+`insufficient` is expected here: the cluster has no machine yet.
 
-    ```bash
-  [root@kvm-host ~]curl -s -X GET "$AI_URL/api/assisted-install/v2/clusters?with_hosts=true" -H "accept:    application/json" -H "get_unregistered_clusters: false"| jq -r '.[].hosts[].role'
-  auto-assign
-  auto-assign
-  auto-assign
-   ```
+### Step 9. Add an extra manifest (optional)
 
-  If you want something a bit more predictable, you  can assign roles based on nodes id. Since only our master nodes have been discovered, we will assign them the master role:
+This MachineConfig puts `/var/lib/containers`, where the container images live, on the disk `vdc`:
 
-  ```bash
-   for i in `curl -s -X GET "$AI_URL/api/assisted-install/v2/clusters?with_hosts=true"\
-     -H "accept: application/json" -H "get_unregistered_clusters: false"| jq -r '.[].hosts[].id'| awk 'NR>0' |awk '{print $1;}'`
-   do curl -X PATCH "$AI_URL/api/assisted-install/v1/clusters/$CLUSTER_ID" -H "accept: application/json" -H "Content-Type: application/json" -d "{ \"hosts_roles\": [ { \"id\": \"$i\", \"role\": \"master\" } ]}"
-   done
+```bash
+jq -n --rawfile c manifests/98-var-lib-containers.yaml \
+  '{folder: "openshift", file_name: "98-var-lib-containers.yaml", content: ($c | @base64)}' \
+| curl -s -X POST $API/clusters/$CLUSTER_ID/manifests -H 'Content-Type: application/json' -d @- | jq -r .file_name
+```
 
-  ```
+Expected: `98-var-lib-containers.yaml`.
 
-  Check the result:
+### Step 10. Create the infra-env
 
-  ```bash
-  [root@kvm-host ~]curl -s -X GET "$AI_URL/api/assisted-install/v2/clusters?with_hosts=true"\
-  -H "accept: application/json" \
-   -H "get_unregistered_clusters: false"| jq -r '.[].hosts[].role'
-  master
-  master
-  master
-  ```
+The infra-env carries the network configuration of the machine,
+[`nmstate/sno/sno-hub.yaml`](nmstate/sno/sno-hub.yaml), and the list of its MAC addresses:
 
-- Add workers, complete configuration and trigger the installation
+```bash
+jq -n --arg name "${CLUSTER_NAME}_infra-env" --arg cid "$CLUSTER_ID" --arg version "$OCP_VERSION" \
+      --rawfile ps "$PULL_SECRET_FILE" --rawfile ssh "$SSH_PUB_KEY_FILE" --rawfile yaml nmstate/sno/sno-hub.yaml '
+{
+  name: $name,
+  cluster_id: $cid,
+  openshift_version: $version,
+  cpu_architecture: "x86_64",
+  image_type: "full-iso",
+  pull_secret: ($ps | rtrimstr("\n")),
+  ssh_authorized_key: ($ssh | rtrimstr("\n")),
+  static_network_config: [{
+    network_yaml: $yaml,
+    mac_interface_map: [
+      {mac_address: "ba:bb:cc:11:82:20", logical_nic_name: "ens3"},
+      {mac_address: "ba:bb:cc:11:83:20", logical_nic_name: "ens4"},
+      {mac_address: "ba:bb:cc:11:84:20", logical_nic_name: "ens5"},
+      {mac_address: "ba:bb:cc:11:85:20", logical_nic_name: "ens6"}
+    ]
+  }]
+}' > /tmp/infraenv.json
 
-   It's now time to start our workers. The same discovery process will take place and the new nodes will get the **auto-assign** role. Because a cluster cannot have more than 3 masters, we are sure **auto-assign=worker** this time.
-  Because we set **vip_dhcp_allocation** to **false** in the cluster definition file, we need to set **api_vip** parameter before we can trigger the installation.
+INFRAENV_ID=$(curl -s -X POST $API/infra-envs -H 'Content-Type: application/json' -d @/tmp/infraenv.json | jq -r .id)
+rm -f /tmp/infraenv.json
+echo $INFRAENV_ID
+```
 
-  ```bash
-    curl -X PATCH "$AI_URL/api/assisted-install/v1/clusters/$CLUSTER_ID" \
-    -H "accept: application/json"\
-    -H "Content-Type: application/json" -d "{ \"api_vip\": \"192.167.124.7\"}"
-  ```
+Expected: a UUID. The UI now shows the cluster waiting for its host.
 
-   And finally start installation:
+### How it works: the cluster definition
 
-   ```bash
-     curl -X PATCH "$AI_URL/api/assisted-install/v1/clusters/$CLUSTER_ID" \
-     -H "accept: application/json" \
-     -H "Content-Type: application/json" -d "{ \"api_vip\": \"192.167.124.7\"}"
-    ```
+The `jq -n ... --rawfile` construction builds the JSON and reads the pull secret and the SSH key from
+their files, escaping them correctly; jq accepts the `#` comments inside the filter. The lab adds its
+networks, its NTP server and two operators to the required fields. The operators are installed with
+the cluster: LVM Storage turns the disk `vdb` into persistent volumes, and NMState lets you change the
+node network after the installation ([docs/04-operators.md](docs/04-operators.md)).
 
-   During the installation process, disks will be written and nodes will reboot. One of the masters will also play the bootstrap role until the control plane is ready then the installation will continue as usual.
+Four fields decide the topology. In the API, a control plane node has the role `master`:
 
-- Monitoring the installation progress
-We can closely monitor the nodes states during the installation process:
+| Topology | `high_availability_mode` | `control_plane_count` | `schedulable_masters` | `platform` |
+| --- | --- | --- | --- | --- |
+| Single node | `None` | 1 | `true` | `none`: DNS points at the node |
+| Compact, 3 nodes | `Full` | 3 | `true` | `baremetal`, with `api_vips` and `ingress_vips` ([docs/03](docs/03-compact.md)) |
+| 3 control plane nodes + workers | `Full` | 3 | `false` | `baremetal` with virtual IPs, or `none` with your own load balancer |
 
-  ```bash
-  [root@kvm-host ~]curl -s -X GET "$AI_URL/api/assisted-install/v2/clusters?with_hosts=true"\
-   -H "accept: application/json" \
-   -H "get_unregistered_clusters: false"| jq -r '.[].hosts[].progress'
-  {
-    "current_stage": "Writing image to disk",
-    "installation_percentage": 42,
-    "progress_info": "92%",
-    "stage_started_at": "2021-09-16T15:56:39.275Z",
-    "stage_updated_at": "2021-09-16T15:57:31.215Z"
+With `platform: baremetal`, the cluster holds two virtual IPs itself (keepalived), one for the API and
+one for the applications. With `platform: none`, you provide the load balancer and the DNS; for one
+node, DNS pointing at it is enough.
+
+### How it works: the network configuration in the ISO
+
+The lab has no DHCP, so the ISO must carry the network configuration of the machine, written for
+nmstate, the declarative network tool of RHCOS. The file of this machine, shortened:
+
+```yaml
+interfaces:
+  - name: ens3                          # lab-net: node address, default route
+    type: ethernet
+    identifier: mac-address
+    mac-address: ba:bb:cc:11:82:20
+    ipv4: {enabled: true, dhcp: false, address: [{ip: 10.17.3.10, prefix-length: 24}]}
+  - name: ens6                          # rhoso-ctlplane
+    type: ethernet
+    identifier: mac-address
+    mac-address: ba:bb:cc:11:85:20
+    ipv4: {enabled: true, dhcp: false, address: [{ip: 192.168.122.10, prefix-length: 24}]}
+  - name: ens4                          # trunk, bond member
+    type: ethernet
+    identifier: mac-address
+    mac-address: ba:bb:cc:11:83:20
+    ipv4: {enabled: false}
+  - name: ens5                          # trunk, bond member
+    type: ethernet
+    identifier: mac-address
+    mac-address: ba:bb:cc:11:84:20
+    ipv4: {enabled: false}
+  - name: bond2
+    type: bond
+    link-aggregation: {mode: active-backup, options: {miimon: "100"}, port: [ens4, ens5]}
+    ipv4: {enabled: false}
+dns-resolver:
+  config:
+    server: [10.17.3.1]
+routes:
+  config:
+    - destination: 0.0.0.0/0
+      next-hop-address: 10.17.3.1
+      next-hop-interface: ens3
+```
+
+`identifier: mac-address` ties each block to a network card by its MAC address, whatever name the
+kernel gives the card. One ISO serves every machine of a cluster, so each nmstate document comes with
+a `mac_interface_map`: at boot, the agent finds its own MAC addresses in a map and applies that
+document. The MAC addresses must match the VMs (`terraform/sno`) or the real cards. The bond has no
+MAC address of its own and is not in the map.
+
+`full-iso` contains the whole live system (about 1.2 GiB); `minimal-iso` is small and downloads the
+rest at boot. Each change to the infra-env (`PATCH`) rebuilds the ISO, so download it after the last
+change. To debug a machine that never shows up, add a console password to the ISO
+([docs/02, step 4](docs/02-sno.md)).
+
+---
+
+## 5. Deploy the cluster
+
+### Step 11. Boot the machine
+
+```bash
+ISO_URL=$(curl -s $API/infra-envs/$INFRAENV_ID/downloads/image-url | jq -r .url)
+curl -s "$ISO_URL" -o /var/lib/libvirt/images/discovery-hub-cluster.iso
+
+terraform -chdir=terraform/sno init
+terraform -chdir=terraform/sno apply -var iso_path=/var/lib/libvirt/images/discovery-hub-cluster.iso
+```
+
+Expected: `virsh list` shows `sno-hub` running. The VM boots from the ISO since its disks are empty.
+On real servers, this is where you attach the ISO through the BMC (virtual media).
+
+### Step 12. Wait for the host to register
+
+```bash
+watch -n10 "curl -s $API/infra-envs/$INFRAENV_ID/hosts | jq -r '.[] | \"\(.requested_hostname) \(.status)\"'"
+```
+
+Expected within about two minutes: `sno-hub.hub-cluster.lab.test known`. The host may show
+`insufficient` for a minute first, while its clock synchronizes. Leave `watch` with Ctrl-C.
+
+What happened, in the events of the cluster:
+
+```bash
+curl -s "$API/events?cluster_id=$CLUSTER_ID" | jq -r '.[] | "\(.event_time[11:19]) \(.message)"'
+```
+```
+11:14:10 Host 42e34e57-4c36-41d9-ae7e-959f71bdc23f: Successfully registered
+11:14:11 Host sno-hub.hub-cluster.lab.test: updated status from discovering to insufficient (Host cannot be installed due to following failing validation(s): Host couldn't synchronize with any NTP server ...
+11:14:14 Cluster validation 'sufficient-masters-count' is now fixed
+11:15:15 Host sno-hub: validation 'ntp-synced' is now fixed
+11:15:15 Host sno-hub: updated status from insufficient to known (Host is ready to be installed)
+11:15:17 Cluster validation 'all-hosts-are-ready-to-install' is now fixed
+```
+
+What the host reported about itself:
+
+```bash
+curl -s $API/infra-envs/$INFRAENV_ID/hosts | jq '.[] | {requested_hostname, role, status,
+  inventory: (.inventory | fromjson | {cpus: .cpu.count, memory_gib: (.memory.physical_bytes / 1073741824 | floor),
+    disks: [.disks[] | "\(.name) \(.size_bytes / 1e9 | floor) GB"],
+    nics: [.interfaces[] | "\(.name) \(.mac_address) \(.ipv4_addresses | join(","))"]})}'
+```
+```json
+{
+  "requested_hostname": "sno-hub.hub-cluster.lab.test",
+  "role": "auto-assign",
+  "status": "known",
+  "inventory": {
+    "cpus": 24,
+    "memory_gib": 93,
+    "disks": ["sr0 1 GB", "vda 139 GB", "vdb 139 GB", "vdc 139 GB"],
+    "nics": [
+      "ens3 ba:bb:cc:11:82:20 10.17.3.10/24",
+      "ens4 ba:bb:cc:11:83:20 ",
+      "ens5 ba:bb:cc:11:84:20 ",
+      "ens6 ba:bb:cc:11:85:20 192.168.122.10/24",
+      "bond2 ba:bb:cc:11:83:20 "
+    ]
   }
-  {
-    "current_stage": "Writing image to disk",
-    "installation_percentage": 42,
-    "progress_info": "93%",
-    "stage_started_at": "2021-09-16T15:56:38.290Z",
-    "stage_updated_at": "2021-09-16T15:57:31.217Z"
-  }
-  {
-    "current_stage": "Writing image to disk",
-    "installation_percentage": 30,
-    "progress_info": "92%",
-    "stage_started_at": "2021-09-16T15:56:38.698Z",
-    "stage_updated_at": "2021-09-16T15:57:31.218Z"
-  }
-  {
-    "current_stage": "Waiting for control plane",
-    "installation_percentage": 44,
-    "stage_started_at": "2021-09-16T15:56:32.053Z",
-    "stage_updated_at": "2021-09-16T15:56:32.053Z"
-  }
-  {
-    "current_stage": "Waiting for control plane",
-    "installation_percentage": 44,
-    "stage_started_at": "2021-09-16T15:56:42.398Z",
-    "stage_updated_at": "2021-09-16T15:56:42.398Z"
-  }
-  ```
-
-  To monitor the whole installation progress:
-
-   ```bash
-   [root@kvm-host ~]curl -s -X GET "$AI_URL/api/assisted-install/v2/clusters?with_hosts=true" \
-   -H "accept: application/json" \
-   -H "get_unregistered_clusters: false"| jq -r '.[].progress'
-  {
-    "finalizing_stage_percentage": 100,
-    "installing_stage_percentage": 100,
-    "preparing_for_installation_stage_percentage": 100,
-    "total_percentage": 100
-  }
-
-   ```
-
-- Retrieve kubeconfig and credentials
-
-  ```bash
-  [root@kvm-host ~] curl -X GET "$AI_URL/api/assisted-install/v1/clusters/$CLUSTER_ID/downloads/kubeconfig" \
-  -H "accept: application/octet-stream" > .kube/config
-  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current
-                                 Dload  Upload   Total   Spent    Left  Speed
-  100 12104  100 12104    0     0  2955k      0 --:--:-- --:--:-- --:--:-- 2955k
-  [root@kvm-host ~]oc get nodes
-  NAME                          STATUS   ROLES    AGE    VERSION
-  ocp4-master0.ocpd.lab.local   Ready    master   119m   v1.21.1+9807387
-  ocp4-master1.ocpd.lab.local   Ready    master   134m   v1.21.1+9807387
-  ocp4-master2.ocpd.lab.local   Ready    master   134m   v1.21.1+9807387
-  ocp4-worker0.ocpd.lab.local   Ready    worker   119m   v1.21.1+9807387
-  ocp4-worker1.ocpd.lab.local   Ready    worker   119m   v1.21.1+9807387
-  ```
-
-  ```bash
-  [root@kvm-host ~] curl -X GET "$AI_URL/api/assisted-install/v1/clusters/$CLUSTER_ID/credentials" \
-  -H "accept: application/json" |jq -r .
-    % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current
-                                   Dload  Upload   Total   Spent    Left  Speed
-  100   132  100   132    0     0  44000      0 --:--:-- --:--:-- --:--:-- 44000
-  {
-    "console_url": "https://console-openshift-console.apps.ocpd.lab.local",
-    "password": "8Tepe-uxF7Q-ztHg5-yoKPQ",
-    "username": "kubeadmin"
-  }
-  ```  
-
-## Part III : Day 2 Operations
-
-## Adding worker nodes
-
-In order to add extra workers to an existing cluster the following process must be followed:
-
-- Create a new 'AddHost cluster'
-
-   This creates a new OpenShift cluster definition for adding nodes to our existing OCP cluster.
-   We have to manually generate the new cluster id and name  and make sure the api_vip_dnsname matches the existing cluster.
-
-   ```bash
-  ###Generate id for addhost cluster####
-
-  NCLUSTER_ID=$(curl -s -X GET "$AI_URL/api/assisted-install/v2/clusters?with_hosts=true" -H "accept: application/json" -H "get_unregistered_clusters: false"| jq -r '.[].id'| tr b c)
-  ##### creating addhost cluster
-  echo $NCLUSTER_ID
-
-  curl -X POST "http://192.167.124.1:8090/api/assisted-install/v1/add_hosts_clusters" \
-     -H "accept: application/json" -H "Content-Type: application/json" \
-     -d "{ \"id\": \"$NCLUSTER_ID\", \"name\": \"ocp2\", \"api_vip_dnsname\": \"api.ocpd.lab.local\", \"openshift_version\": \"4.8\"}"
-
-  ```
-
-- Create a new discovery boot media the new nodes will boot from in order to be introspected and validated
-
-   ```bash
-   ####Patch new cluster to add pullsecret####
-
-   cat << EOF > ./new-params.json
-    {
-      "ssh_public_key": "$CLUSTER_SSHKEY",
-      "pull_secret": $PULL_SECRET
-    }
-    EOF
-    curl -s -X PATCH "$AI_URL/api/assisted-install/v1/clusters/$NCLUSTER_ID"   -d @new-params.json   --header "Content-Type: application/json"   | jq '.'
-
-    ####create and download new ISO ####
-    curl -s -X POST "$AI_URL/api/assisted-install/v1/clusters/$NCLUSTER_ID/downloads/image" \
-      -d @new-params.json --header "Content-Type: application/json" \
-      | jq '.'
-
-    curl -L "$AI_URL/api/assisted-install/v1/clusters/$NCLUSTER_ID/downloads/image" \
-    -o /var/lib/libvirt/images/default/discovery_image_ocpd2.iso
-   ```
-
-- Before starting the extra workers, make sure they boot from the new created ISO  
-
-  ```bash
-  virsh change-media --domain ocp4-worker1-ht hda \
-                     --current --update \
-                     --source /var/lib/libvirt/images/default/discovery_image_ocpd2.iso
-  virsh start --domain ocp4-worker1-ht
-  ```
-
-- Let's take a closer look at both clusters
-
-  ```bash
-  curl -s -X GET   -H "Content-Type: application/json"   "$AI_URL/api/assisted-install/v1/clusters"   | jq -r .[].id
-  ```
-
-  Output should look like this:
-
-  ```bash
-  58fb589e-2f8b-44ee-b056-08499ba7ddd5  <-- UUID of the existing cluster
-  58fc589e-2f8c-44ee-c056-08499ca7ddd5  <-- UUID of the AddHost cluster
-  ```
-
-  Use the API to get more details:
-
-  ```bash
-  [root@kvm-host ~] curl -s -X GET   --header "Content-Type: application/json"   \
-  "$AI_URL/api/assisted-install/v1/clusters/$NCLUSTER_ID"   | jq -r .kind
-  AddHostsCluster
-  [root@kvm-host ~] curl -s -X GET   --header "Content-Type: application/json"   \
-  "$AI_URL/api/assisted-install/v1/clusters/$CLUSTER_ID"   | jq -r .kind
-  Cluster
-  [root@kvm-host ~] curl -s -X GET   --header "Content-Type: application/json"   \
-  "$AI_URL/api/assisted-install/v1/clusters/$NCLUSTER_ID"   | jq -r .status
-  adding-hosts
-  [root@kvm-host ~] curl -s -X GET   --header "Content-Type: application/json"   \
-  "$AI_URL/api/assisted-install/v1/clusters/$CLUSTER_ID"   | jq -r .status
-  installed
-  ####Check nodes for each clusters####
-  [root@kvm-host ~] curl -s -X GET   --header "Content-Type: application/json"   \
-  "$AI_URL/api/assisted-install/v1/clusters/$CLUSTER_ID"   | jq -r .hosts[].requested_hostname
-  ocp4-master1.ocpd.lab.local
-  ocp4-master2.ocpd.lab.local
-  ocp4-worker0.ocpd.lab.local
-  ocp4-worker1.ocpd.lab.local
-  ocp4-master0.ocpd.lab.local
-  [root@kvm-host ~] curl -s -X GET   --header "Content-Type: application/json"   \
-  "$AI_URL/api/assisted-install/v1/clusters/$NCLUSTER_ID"   | jq -r .hosts[].requested_hostname
-  ocp4-worker1-ht.ocpd.lab.local
-  [root@kvm-host ~] curl -s -X GET   --header "Content-Type: application/json"   \
-  "$AI_URL/api/assisted-install/v1/clusters/$NCLUSTER_ID"   | jq -r .hosts[].role
-  auto-assign
-  ```
-
-  We see above that everything is working as expected:
-  - The new cluster is in  **adding-hosts** state
-  - The existing cluster is in  **installed** state
-  - The new worker has been discovered and has been given the right role
-
-- Start the new node installation:
-
-  ```bash
-  curl -X POST "$AI_URL/api/assisted-install/v1/clusters/$NCLUSTER_ID/actions/install_hosts" \
-  -H "accept: application/json" | jq '.'
-  ```
-
-  As soon the installation begin,the new node will get the worker roles
-
-  ```bash
-  [root@kvm-host ~] curl -s -X GET "$AI_URL/api/assisted-install/v2/clusters?with_hosts=true" -H "accept: application/json" -H "get_unregistered_clusters: false"| jq -r '.[].hosts[].role'
-  master
-  master
-  worker
-  worker
-  master
-  worker
-  ```
-
-- Wait for the new worker to reboot and check pending CSRs
-
-  ```bash
-  [root@kvm-host ~] oc get csr|grep Pending
-  csr-5jrm7 5m55s   kubernetes.io/kube-apiserver-client-kubelet   system:serviceaccount:openshift-machine-config-operator:node-bootstrapper         <none>              Pending
-
-  ###Approve all CSR###
-  [root@kvm-host ~] for csr in $(oc -n openshift-machine-api get csr | awk '/Pending/ {print $1}'); do oc adm certificate approve $csr;done
-  certificatesigningrequest.certificates.k8s.io/csr-5jrm7 approved
-  ```
-
-  We should now see the new node:
-
-  ```bash
-  [root@kvm-host ~] oc get nodes
-  NAME                             STATUS     ROLES    AGE   VERSION
-  ocp4-master0.ocpd.lab.local      Ready      master   59m   v1.22.0-rc.0+75ee307
-  ocp4-master1.ocpd.lab.local      Ready      master   40m   v1.22.0-rc.0+75ee307
-  ocp4-master2.ocpd.lab.local      Ready      master   59m   v1.22.0-rc.0+75ee307
-  ocp4-worker0.ocpd.lab.local      Ready      worker   42m   v1.22.0-rc.0+75ee307
-  ocp4-worker1-ht.ocpd.lab.local   NotReady   worker   48s   v1.22.0-rc.0+75ee307
-  ocp4-worker1.ocpd.lab.local      Ready      worker   42m   v1.22.0-rc.0+75ee307
-  ```
-
-  After a few minutes we should see:
-
-  ```bash
-  [root@kvm-host ~] oc get nodes
-  NAME                             STATUS   ROLES    AGE     VERSION
-  ocp4-master0.ocpd.lab.local      Ready    master   62m     v1.22.0-rc.0+75ee307
-  ocp4-master1.ocpd.lab.local      Ready    master   44m     v1.22.0-rc.0+75ee307
-  ocp4-master2.ocpd.lab.local      Ready    master   62m     v1.22.0-rc.0+75ee307
-  ocp4-worker0.ocpd.lab.local      Ready    worker   45m     v1.22.0-rc.0+75ee307
-  ocp4-worker1-ht.ocpd.lab.local   Ready    worker   3m54s   v1.22.0-rc.0+75ee307
-  ocp4-worker1.ocpd.lab.local      Ready    worker   45m     v1.22.0-rc.0+75ee307
-  ```
-
-- Check with AI API
-
-   ```bash
-  [root@kvm-host ~] curl -s -X GET "$AI_URL/api/assisted-install/v2/clusters?with_hosts=true" \
-  -H "accept: application/json" -H "get_unregistered_clusters: false"| jq -r .[].hosts[].status
-  installed
-  installed
-  installed
-  installed
-  installed
-  added-to-existing-cluster
-  ```
-
-  We succefully added an extra worker.
-
-## Part IV : Network Tweaks
-
-## Bond configuration
-
-In order to provision a cluster with bonded interfaces for Workers, we need to use the **static_network_config** parameter when building the Discovery ISO.
-
- ```json
-"static_network_config": [
-    {
-      "network_yaml": "Network state in json format for a specific node",
-      "mac_interface_map": [
-        {
-          "mac_address": "string",
-          "logical_nic_name": "string"
-        }
-      ]
-    }
-  ]
- ```
-
-- Let's take a look at the different values we need to provide:
-
-  - "network_yaml": "Network state in json format"
-    - Nodes network configuration is handled by [kubernetes-nmstate](https://github.com/nmstate/kubernetes-nmstate) and needs to be provided in JSON. For simplicity we will first write the desired network state in YAML format and JSON encode it for each nodes. Many examples are provided [here](https://nmstate.io/examples.html#interfaces-ethernet) and [here](https://github.com/openshift/assisted-service/blob/master/docs/user-guide/restful-api-guide.md).
-
-      The YAML below describes the bond definition we will write for each workers in our Lab.
-
-      In this example we create a bond with ens3 and ens4 as slaves and we assign a static ip to ens5. Each node needs its own nmstate file.
-
-      ```yaml
-          interfaces:
-          - name: bond0 
-            description: Bond 
-            type: bond 
-            state: up 
-            ipv4: 
-              enabled: true
-              dhcp: true
-              auto-dns: true
-              auto-gateway: true
-              auto-routes: true
-            link-aggregation:
-              mode: balance-rr
-              options:
-                miimon: '140' 
-              port: 
-                - ens3
-                - ens4
-          - name: ens3
-            state: up
-            type: ethernet
-          - name: ens4
-            state: up
-            type: ethernet
-          - name: ens5
-            state: up
-            type: ethernet
-            ipv4:
-              address:
-              - ip: 10.17.3.4
-                prefix-length: 24
-              enabled: true      
-              ```
-
-  - "mac_interface_map": []
-    - Because all nodes will boot from the same Discovery ISO, mac addresses and logical nic names need to be mapped as shown in example bellow:
-
-      ```json
-        {
-        "mac_interface_map": [
-          {
-            "mac_address": "aa:bb:cc:11:42:21",
-            "logical_nic_name": "ens3"
-          },
-          {
-            "mac_address": "aa:bb:cc:11:42:51",
-            "logical_nic_name": "ens4"
-          },
-          {
-            "mac_address": "aa:bb:cc:11:42:61",
-            "logical_nic_name": "ens5"
-          }
-        ]
-        }
-      ```
-
-      It is important to understand that with both nmstates and mac mapping, each node can be individually configured when booting from the same Discovery  ISO.  
-      Now we have described the logic, let's create the data file we'll present to the API.  We'll use jq to json encode and inject nmstate YAML into our final data file.
-
-- Prepare the environment:
-
-  In this lab workers node have 3 NICs connected to 2 different networks (See Terraform file provided for more details)
-  - nmstate files are provided in the git repo
-
-    ```bash
-    cd assisted-installer-deepdive
-    mkdir ~/bond
-    cp config/nmstate*   ~/bond/
-    ```
-
-  - Create the network data file
-
-      ```bash
-      export AI_URL='http://192.167.124.1:8090'
-      export CLUSTER_SSHKEY=$(cat ~/.ssh/id_ed25519.pub)
-      export PULL_SECRET=$(cat pull-secret.txt | jq -R .)
-      export NODE_SSH_KEY="$CLUSTER_SSHKEY"
-      cd /root/
-
-      jq -n  --arg SSH_KEY "$NODE_SSH_KEY" --arg NMSTATE_YAML1 "$(cat ~/bond/nmstate-bond-worker0.yaml)" --arg NMSTATE_YAML2 "$(cat ~/bond/nmstate-bond-worker1.yaml)" '{
-        "ssh_public_key": $CLUSTER_SSHKEY",
-        "image_type": "full-iso",
-        "static_network_config": [
-          {
-            "network_yaml": $NMSTATE_YAML1,
-            "mac_interface_map": [{"mac_address": "aa:bb:cc:11:42:20", "logical_nic_name": "ens3"}, {"mac_address": "aa:bb:cc:11:42:50", "logical_nic_name": "ens4"},{"mac_address": "aa:bb:cc:11:42:60", "logical_nic_name": "ens5"}]
-          },
-          {
-            "network_yaml": $NMSTATE_YAML2,
-            "mac_interface_map": [{"mac_address": "aa:bb:cc:11:42:21", "logical_nic_name": "ens3"}, {"mac_address": "aa:bb:cc:11:42:51", "logical_nic_name": "ens4"},{"mac_address": "aa:bb:cc:11:42:61", "logical_nic_name": "ens5"}]
-          }
-        ]
-      }' > bond-workers
-
-      ```
-
-  - Build the image
-
-      ```bash
-      curl -H "Content-Type: application/json" -X POST \
-          -d @bond-workers ${AI_URL}/api/assisted-install/v1/clusters/$CLUSTER_ID/downloads/image | jq .
-      ```
-
-- Deploy the cluster
-
-  **_For a fully automated deployment use the script full-deploy-ai-multinode-bond.sh provided in the git repo_**
-
-  ```bash  
-  ###Create infra ###
-
-  terraform  -chdir=/opt/terraform/ai-bond apply -auto-approve
-  
-  ####Assign master role to master VMs####
-
-  for i in `curl -s -X GET "$AI_URL/api/assisted-install/v2/clusters?with_hosts=true"\
-      -H "accept: application/json" -H "get_unregistered_clusters: false"| jq -r '.[].hosts[].id'| awk 'NR>0' |awk '{print $1;}'`
-  do curl -X PATCH "$AI_URL/api/assisted-install/v1/clusters/$CLUSTER_ID" -H "accept: application/json" -H "Content-Type: application/json" -d "{ \"hosts_roles\": [ { \"id\": \"$i\", \"role\": \"master\" } ]}"
-  done
-
-  ###set api IP###
-
-  curl -X PATCH "$AI_URL/api/assisted-install/v1/clusters/$CLUSTER_ID" -H "accept: application/json" -H "Content-Type: application/json" -d "{ \"api_vip\": \"192.167.124.7\"}"
-
-  ###Start workers####
-  for i in {0..1}
-  do virsh start ocp4-worker$i
-  done
-
-  sleep 180
-
-  ###Start installation###
-  curl -X POST \
-    "$AI_URL/api/assisted-install/v1/clusters/$CLUSTER_ID/actions/install" \
-    -H "accept: application/json" \
-    -H "Content-Type: application/json"
-
-  echo Wait for install to complete
-
-  while [[ $STATUS != 100 ]]
-  do
-  sleep 5
-  STATUS=$(curl -s -X GET "$AI_URL/api/assisted-install/v2/clusters?with_hosts=true" -H "accept: application/json" -H "get_unregistered_clusters: false"| jq -r '.[].progress.total_percentage')
-  done
-
-  echo Download kubeconfig
-  mkdir ~/.kube
-  curl -X GET "$AI_URL/api/assisted-install/v1/clusters/$CLUSTER_ID/downloads/kubeconfig" -H "accept: application/octet-stream" > .kube/config
-
-  ```
-
-- Check workers are configured as requested:
-  - After sshing into worker0 we can see all connections were created
-
-    ```bash
-    [root@ocp4-worker0 ~] ls -1  /etc/NetworkManager/system-connections/
-      bond0.nmconnection
-      br-ex.nmconnection
-      ens3-slave-ovs-clone.nmconnection
-      ens3.nmconnection
-      ens4-slave-ovs-clone.nmconnection
-      ens4.nmconnection
-      ens5.nmconnection
-      ovs-if-br-ex.nmconnection
-      ovs-if-phys0.nmconnection
-      ovs-port-br-ex.nmconnection
-      ovs-port-phys0.nmconnection
-      ```
-
-  - Check configuration for each NIC:
-
-    ```bash
-    cat  /etc/NetworkManager/system-connections/ens3.nmconnection 
-    [connection]
-    id=ens3
-    uuid=501c47c3-7c1d-4424-b131-f40dd89827a9
-    type=ethernet
-    interface-name=ens3
-    master=bond0
-    permissions=
-    slave-type=bond
-    autoconnect=true
-    autoconnect-priority=1
-
-    [ethernet]
-    mac-address-blacklist=
-    ```
-
-    ```bash
-    cat  /etc/NetworkManager/system-connections/ens4.nmconnection 
-    [connection]
-    id=ens4
-    uuid=6baa8165-0fa0-4eae-83cb-f89462aa6f18
-    type=ethernet
-    interface-name=ens4
-    master=bond0
-    permissions=
-    slave-type=bond
-    autoconnect=true
-    autoconnect-priority=1
-
-    [ethernet]
-    mac-address-blacklist=
-    ```
-
-    ```bash
-    cat  /etc/NetworkManager/system-connections/ens5.nmconnection 
-    [connection]
-    id=ens5
-    uuid=c04c3a19-c8d7-4c6b-a836-c64b573de270
-    type=ethernet
-    interface-name=ens5
-    permissions=
-    autoconnect=true
-    autoconnect-priority=1
-
-    [ethernet]
-    mac-address-blacklist=
-
-    [ipv4]
-    address1=10.17.3.3/24
-    dhcp-client-id=mac
-    dns-search=
-    method=manual
-
-    [ipv6]
-    addr-gen-mode=eui64
-    dhcp-duid=ll
-    dhcp-iaid=mac
-    dns-search=
-    method=disabled
-
-    [proxy]
-    ```
-
-
-### Thank you for reading
-
-## References
-
-- [Deploying Single Node OpenShift via Assisted Installer API](https://schmaustech.blogspot.com/2021/08/deploying-single-node-openshift-via.html)
-- [Cilium Installation with OpenShift Assisted Installer](https://cloudcult.dev/cilium-installation-openshift-assisted-installer/)
-- [https://generator.swagger.io/?url=https://raw.githubusercontent.com/openshift/assisted-service/master/swagger.yaml](https://generator.swagger.io/?url=https://raw.githubusercontent.com/openshift/assisted-service/master/swagger.yaml)
-- [https://github.com/sonofspike/assisted-service-onprem](https://github.com/sonofspike/assisted-service-onprem)
-- [https://github.com/karmab/assisted-installer-cli](https://github.com/karmab/assisted-installer-cli)
-- [https://github.com/rh-telco-tigers/Assisted-Installer-API](https://github.com/rh-telco-tigers/Assisted-Installer-API)
+}
+```
+
+If the host stays `insufficient`, list what fails, and see [When it goes wrong](#when-it-goes-wrong):
+
+```bash
+curl -s $API/infra-envs/$INFRAENV_ID/hosts | jq -r '.[].validations_info | fromjson | to_entries[] | .value[]
+  | select(.status != "success") | "\(.status) \(.id): \(.message)"'
+```
+
+### Step 13. Set the name, role and installation disk
+
+```bash
+HOST_ID=$(curl -s $API/infra-envs/$INFRAENV_ID/hosts | jq -r '.[0].id')
+DISK_ID=$(curl -s $API/infra-envs/$INFRAENV_ID/hosts | jq -r '.[0].inventory | fromjson | .disks[] | select(.name == "vda") | .id')
+
+jq -nc --arg d "$DISK_ID" '{host_name: "sno-hub", host_role: "master", disks_selected_config: [{id: $d, role: "install"}]}' \
+| curl -s -X PATCH $API/infra-envs/$INFRAENV_ID/hosts/$HOST_ID -H 'Content-Type: application/json' -d @- \
+| jq -r '"\(.requested_hostname) \(.role) \(.installation_disk_path)"'
+
+curl -s $API/clusters/$CLUSTER_ID | jq -r .status
+```
+```
+sno-hub master /dev/vda
+ready
+```
+
+A new host has the role `auto-assign`, and the service installs on the smallest eligible disk. This VM
+has three disks of the same size and boots from `vda`, so the step sets it.
+
+### Step 14. Start the installation
+
+```bash
+curl -s -X POST $API/clusters/$CLUSTER_ID/actions/install | jq -r .status      # preparing-for-installation
+
+while sleep 30; do
+  curl -s $API/clusters/$CLUSTER_ID | jq -r '"\(now | strftime("%T")) \(.status) \(.progress.total_percentage)% \(.status_info)"'
+done
+```
+
+Expected: `preparing-for-installation`, then `installing`, `finalizing`, and about 32 minutes later
+`installed 100%`. Leave the loop with Ctrl-C.
+
+### Step 15. Get the credentials
+
+```bash
+mkdir -p kube credentials
+curl -s "$API/clusters/$CLUSTER_ID/downloads/credentials?file_name=kubeconfig" -o kube/config-hub-cluster
+curl -s "$API/clusters/$CLUSTER_ID/downloads/credentials?file_name=kubeadmin-password" -o credentials/pwd-hub-cluster
+export KUBECONFIG=$PWD/kube/config-hub-cluster
+oc get nodes
+```
+```
+NAME      STATUS   ROLES                         AGE   VERSION
+sno-hub   Ready    control-plane,master,worker   33m   v1.36.5
+```
+
+The web console is `https://console-openshift-console.apps.hub-cluster.lab.test`, user `kubeadmin`,
+password in `credentials/pwd-hub-cluster`.
+
+### How it works: validations and states
+
+The validations are grouped by category:
+
+| Level | Category | Examples |
+| --- | --- | --- |
+| host | hardware | `has-min-cpu-cores`, `has-memory-for-role`, `has-min-valid-disks`, `sufficient-installation-disk-speed` |
+| host | network | `belongs-to-machine-cidr`, `api-domain-name-resolved-correctly`, `apps-domain-name-resolved-correctly`, `ntp-synced` |
+| host | operators | one per operator: `lvm-requirements-satisfied`, `nmstate-requirements-satisfied`... |
+| cluster | configuration, network, hosts | `pull-secret-set`, `no-cidrs-overlapping`, `sufficient-masters-count`, `all-hosts-are-ready-to-install` |
+
+A host goes `discovering` (registered, inventory being collected), then `insufficient` while a
+validation fails, then `known` when all pass. The cluster is `insufficient` until its hosts are known,
+then `ready`. The host name came from reverse DNS; Step 13 shortens it. The inventory in Step 12 shows
+that the network configuration of the ISO was applied before registration: the four cards and the
+bond have the addresses of the nmstate file. [docs/01-api-basics.md](docs/01-api-basics.md) lists every state.
+
+### How it works: the installation
+
+The installation has three phases:
+
+1. **Preparation**: the host pulls the release images. A registry or pull secret problem shows up
+   here, before anything is written.
+2. **Installation**: on a single node there is no separate bootstrap machine. The node runs a
+   temporary control plane from the live system (bootkube), writes RHCOS to `vda`, reboots on it and
+   becomes the final control plane ("bootstrap in place"). On a multi-node cluster, one control plane
+   node plays the bootstrap role until the two others are up, then joins them.
+3. **Finalizing**: the service waits for the cluster operators and the operators requested in the
+   definition. With OpenShift AI, this phase can stay at 80% for up to 25 minutes.
+
+From the events of a 5.0.1 run:
+
+```
+09:59:15 Host's disk /dev/disk/by-path/pci-0000:00:05.0 is slower than the supported speed, and may cause degraded cluster performance (fdatasync duration: 11 ms)
+09:59:49 Host: sno-hub, reached installation stage Starting installation: bootstrap
+10:00:47 Host: sno-hub, reached installation stage Waiting for bootkube
+10:04:02 Host: sno-hub, reached installation stage Writing image to disk
+10:04:09 Host: sno-hub, reached installation stage Writing image to disk: 100%
+```
+
+The disk speed warning is common on VMs and does not block. The node runs RHCOS 10.2 at the end: the
+installed system comes from the OpenShift release, not from the discovery ISO (RHCOS 9.8 for 5.0 at
+the time).
+
+### When it goes wrong
+
+| Symptom | Usual cause | See |
+| --- | --- | --- |
+| The host never registers | Network configuration not applied: the MAC addresses of the nmstate file differ from the VM | [troubleshooting](docs/troubleshooting.md#virtual-machines-libvirt-provider-v09x), console password ([docs/02](docs/02-sno.md)) |
+| `insufficient` on `ntp-synced` for more than a few minutes | The host does not serve NTP to the lab | [Step 4](#step-4-configure-dns-and-ntp) |
+| `api-domain-name-resolved-correctly` or `apps-...` fails | DNS records missing | [Step 4](#step-4-configure-dns-and-ntp) |
+| The image-service container exits at startup | One ISO of `OS_IMAGES` could not be downloaded | [troubleshooting](docs/troubleshooting.md#assisted-installer-pod) |
+| The machine boots the ISO again after the disk write | Boot order, or the installation disk is not the boot disk | [troubleshooting](docs/troubleshooting.md#installation) |
+
+To start again: `scripts/destroy-cluster.sh sno` removes the VM and its disks, the cluster and the
+infra-env in the service, the ISO and the kubeconfig. `scripts/deploy-sno.sh` runs Steps 8 to 17 in
+one command.
+
+---
+
+## 6. Day 2: after the installation
+
+The installer stops once OpenShift runs. What the cluster needs next (an image registry, networks,
+operators) is called day 2. `scripts/day2.sh` does Steps 16 and 17 for the profile of the cluster.
+
+### Step 16. Check that the installation is over
+
+```bash
+oc get clusterversion
+oc get co | awk 'NR==1 || $3!="True" || $4!="False" || $5!="False"'
+```
+
+Expected: the cluster version `AVAILABLE True`, `PROGRESSING False`, and only the header line for the
+cluster operators. If not, wait a few minutes and check again.
+
+> [!NOTE]
+> `installed` in the Assisted Installer comes a few minutes before the end of the rollout. If the
+> installation crossed midnight UTC, a failed image pruner job keeps `image-registry` `Degraded` for 24
+> hours: delete the job ([troubleshooting](docs/troubleshooting.md)). On a single node, a change of the
+> cluster configuration restarts the only API server, and `oc` gets `connection refused` for a minute.
+
+### Step 17. Enable the internal image registry
+
+```bash
+scripts/registry-setup.sh
+```
+
+Expected: `OK: image registry deployed` and the route of the registry. The manual commands are in
+[docs/07-day2.md, step 3](docs/07-day2.md#3-internal-image-registry-with-persistent-storage).
+
+On bare metal the image registry has no storage and is disabled, so builds and image pushes do not
+work. The script creates a 20 GiB volume on LVM Storage, makes `lvms-vg1` the default storage class if
+there is none, enables the registry with one replica (the volume can be mounted by only one pod) and
+exposes it with a route.
+
+### Step 18. Add a VLAN network on the bond
+
+```bash
+oc apply -f - <<EOF
+apiVersion: nmstate.io/v1
+kind: NodeNetworkConfigurationPolicy
+metadata:
+  name: bond2-vlan21
+spec:
+  desiredState:
+    interfaces:
+      - name: bond2.21
+        type: vlan
+        state: up
+        vlan: {base-iface: bond2, id: 21}
+        ipv4:
+          enabled: true
+          dhcp: false
+          address: [{ip: 10.21.0.10, prefix-length: 24}]
+EOF
+oc get nncp bond2-vlan21
+ping -c3 10.21.0.10
+```
+```
+NAME           STATUS      REASON
+bond2-vlan21   Available   SuccessfullyConfigured
+64 bytes from 10.21.0.10: icmp_seq=1 ttl=64 time=0.624 ms
+64 bytes from 10.21.0.10: icmp_seq=2 ttl=64 time=0.226 ms
+64 bytes from 10.21.0.10: icmp_seq=3 ttl=64 time=0.190 ms
+```
+
+The NMState operator, installed with the cluster, creates the interface `bond2.21` on the node. Its
+frames leave tagged with VLAN 21, cross the Open vSwitch trunk, and reach the host port of that VLAN,
+`10.21.0.1`. [docs/10-ovs-vlans.md](docs/10-ovs-vlans.md) shows the path, and how to use these VLANs
+for pods and virtual machines.
+
+### Going further after day 2
+
+| Topic | Guide |
+| --- | --- |
+| Install operators with the cluster, as manifests, or on a running cluster | [docs/04-operators.md](docs/04-operators.md) |
+| OpenShift AI on SNO, S3 object storage | [docs/05-openshift-ai-s3.md](docs/05-openshift-ai-s3.md) |
+| Every day-2 step by profile, with its manual commands | [docs/07-day2.md](docs/07-day2.md) |
+
+### How it works: automating it all
+
+The scripts make the calls of Steps 8 to 17. Each topology has a file in [`config/`](config/), and its
+name is the argument of the scripts:
+
+| Topology | Deploy script | What you get |
+| --- | --- | --- |
+| `sno` | `deploy-sno.sh` | This guide: SNO with LVM Storage and NMState |
+| `sno-ai` | `deploy-sno-ai.sh` | SNO with OpenShift AI and S3 storage |
+| `compact` | `deploy-compact.sh` | Three nodes with virtual IPs and bonded NICs |
+| `compact-ai` | `deploy-compact-ai.sh` | Three nodes with ODF, OpenShift AI and S3 storage |
+
+```bash
+scripts/preflight.sh sno && scripts/deploy-sno.sh && scripts/status.sh sno
+OCP_VERSION=4.22 OLM_OPERATORS=lvm,nmstate,metallb scripts/deploy-sno.sh     # any variable can be overridden
+```
+
+An AI agent that supports skills can run these scripts for you and report, or walk you through the
+calls: [`skills/assisted-installer-lab`](skills/assisted-installer-lab/README.md).
+
+---
+
+## 7. Further reading
+
+In the order of this guide:
+
+| Guide | Content |
+| --- | --- |
+| [00-lab-setup](docs/00-lab-setup.md) | The host in detail: networks, Open vSwitch, DNS, NTP, the Assisted Installer pod |
+| [10-ovs-vlans](docs/10-ovs-vlans.md) | The Open vSwitch trunk and the simulated VLANs |
+| [09-openshift-versions](docs/09-openshift-versions.md) | Choosing the OpenShift version, updating the Assisted Installer |
+| [01-api-basics](docs/01-api-basics.md) | More API calls: events, logs, generated install-config, every state |
+| [02-sno](docs/02-sno.md) | Steps 8 to 15 with every option |
+| [03-compact](docs/03-compact.md) | Three nodes: virtual IPs, bonds, several hosts matched by MAC address |
+| [04-operators](docs/04-operators.md) | Operators |
+| [05-openshift-ai-s3](docs/05-openshift-ai-s3.md), [08-compact-odf-ai](docs/08-compact-odf-ai.md) | OpenShift AI on SNO and on three nodes, S3 storage |
+| [07-day2](docs/07-day2.md) | Day 2 by profile |
+| [06-destroy](docs/06-destroy.md) | Deleting a cluster with the API |
+| [troubleshooting](docs/troubleshooting.md) | Problems met and their fixes |
+
+Repository layout:
+
+| Path | Content |
+| --- | --- |
+| `assisted-installer/` | The podman pod and its configuration |
+| `config/` | Lab and topology variables, DNS and NTP snippets for the host |
+| `nmstate/` | Network configuration of each node |
+| `terraform/` | `network`: libvirt networks, pools, Open vSwitch. `sno`, `compact`: the VMs |
+| `manifests/` | Extra installation manifests, day-2 manifests |
+| `scripts/` | Deploy, day 2, destroy, preflight, status, operators, registry, S3, versions |
+| `docs/` | The guides above |
+| `examples/` | Variants: SNO with a single NIC |
+| `skills/` | Agent skill |
+| `legacy-2021/` | The 2021 version (OpenShift 4.8, API v1), which also shows how to add workers to an installed cluster |
+
+References:
+
+- [assisted-service](https://github.com/openshift/assisted-service) and its [API definition](https://github.com/openshift/assisted-service/blob/master/swagger.yaml)
+- [Running the Assisted Installer with podman](https://github.com/openshift/assisted-service/tree/master/deploy/podman)
+- [nmstate](https://nmstate.io/), [Open vSwitch](https://www.openvswitch.org/), [libvirt Terraform provider](https://registry.terraform.io/providers/dmacvicar/libvirt/latest/docs)
+- [Installing OpenShift with the Assisted Installer](https://docs.redhat.com/en/documentation/openshift_container_platform/latest/html/installing_on-premise_with_assisted_installer/)

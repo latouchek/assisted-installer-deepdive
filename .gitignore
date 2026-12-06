@@ -1,0 +1,21 @@
+# Secrets: never commit
+pull-secret.json
+*.pull-secret*
+kube/
+credentials/
+*.pem
+*.key
+id_*
+
+# Terraform
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+
+# Images and logs
+*.iso
+*.qcow2
+*.log

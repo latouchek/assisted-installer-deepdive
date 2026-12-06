@@ -1,0 +1,43 @@
+# Assisted Installer in one pod. Images are ':latest' (upstream main) and imagePullPolicy: Always makes
+# every 'podman play kube' pull the newest build. No persistent volume: each start is a fresh install.
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    app: assisted-installer
+  name: assisted-installer
+spec:
+  containers:
+  - args:
+    - run-postgresql
+    image: quay.io/sclorg/postgresql-16-c9s:latest
+    imagePullPolicy: Always
+    name: db
+    envFrom:
+    - configMapRef:
+        name: config
+  - image: quay.io/edge-infrastructure/assisted-installer-ui:latest
+    imagePullPolicy: Always
+    name: ui
+    ports:
+    - hostPort: 8080
+    envFrom:
+    - configMapRef:
+        name: config
+  - image: quay.io/edge-infrastructure/assisted-image-service:latest
+    imagePullPolicy: Always
+    name: image-service
+    ports:
+    - hostPort: 8888
+    envFrom:
+    - configMapRef:
+        name: config
+  - image: quay.io/edge-infrastructure/assisted-service:latest
+    imagePullPolicy: Always
+    name: service
+    ports:
+    - hostPort: 8090
+    envFrom:
+    - configMapRef:
+        name: config
+  restartPolicy: Never
