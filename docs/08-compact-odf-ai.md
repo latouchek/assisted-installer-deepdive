@@ -34,7 +34,7 @@ success openshift-ai-gpu-requirements-satisfied: No GPU vendor selected - OpenSh
 ```
 
 The SNO is the only exception it makes. Two workers of 8 cores / 32 GiB (its worker requirement) next
-to 3 ODF nodes of 35 GiB need ~170 GiB: more than the host. So the Assisted Installer installs ODF only,
+to 3 ODF nodes of 40 GiB need ~180 GiB: more than the host. So the Assisted Installer installs ODF only,
 and `scripts/day2.sh` installs OpenShift AI with the choices the Assisted Installer makes on SNO
 ([05-openshift-ai-s3.md](05-openshift-ai-s3.md)): no Service Mesh, no Serverless, KServe in
 **RawDeployment**, channel `stable` (RHOAI 2.25, like the Assisted Installer).
@@ -43,20 +43,32 @@ The `openshift-ai` **bundle** is not used either: it adds Serverless, Service Me
 
 ## Sizing
 
-What the Assisted Installer requires per node for `odf` on a cluster without workers
-(`GET /v2/clusters/{id}/preflight-requirements`):
+What the Assisted Installer requires per node for `odf` on a cluster without workers:
 
 | | CPU cores | RAM | Other |
 | --- | --- | --- | --- |
 | OpenShift control plane | 4 | 16 GiB | 100 GB install disk |
 | `odf` (master-only cluster) | +6 | +19 GiB | at least 1 non-boot disk on 3 hosts |
-| **Minimum per node** | **10** | **35 GiB** | |
-| VMs of this profile (`terraform/compact/odf-ai.tfvars`) | 12 vCPU | 36 GiB | `vda` 120 GiB (RHCOS) + `vdb` 100 GiB (Ceph OSD) |
+| `odf`, per data disk | +2 | +5 GiB | |
+| **Minimum per node, one data disk** | **12** | **40 GiB** | |
+| VMs of this profile (`terraform/compact/odf-ai.tfvars`) | 12 vCPU | 40 GiB | `vda` 120 GiB (RHCOS) + `vdb` 100 GiB (Ceph OSD) |
 
-On the host (Ryzen AI Max+ 395, 16 cores / 32 threads, 128 GiB):
+`GET /v2/clusters/{id}/preflight-requirements` lists the per-disk cost only for workers, but the host
+validation applies it to control plane nodes too. With 36 GiB VMs, the hosts stayed `insufficient`
+(2026-12-06):
 
-- **RAM**: 3 × 36 = 108 GiB. The SNO (~94 GiB) cannot run at the same time; stop other VMs and
-  containers that hold memory. `DAY2_ODF_PROFILE=lean` (default) lowers what Ceph and NooBaa reserve.
+```
+has-memory-for-role: Require at least 40.00 GiB RAM for role master, found only 36.00 GiB
+```
+
+On the host (Ryzen AI Max+ 395, 16 cores / 32 threads, 128 GiB, ~123 GiB usable):
+
+- **RAM**: 3 × 40 = 120 GiB, for ~118 GiB available once the SNO is destroyed: the VMs overcommit the
+  memory. It works because KVM gives a VM memory only when the guest uses it, and the cluster uses less
+  than it reserves; if the guests do use it all, the host swaps or kills a process. During the run:
+  stop the other VMs, and anything that can load a large model in memory (a local LLM server such as
+  Ollama shares the RAM with the integrated GPU); watch `free -g` and `vmstat 5`.
+  `DAY2_ODF_PROFILE=lean` (default) lowers what Ceph and NooBaa reserve.
 - **CPU**: 36 vCPU on 32 threads, fine for a lab.
 - **Disk**: thin qcow2. Count ~40 GiB per OS disk once OpenShift AI images are pulled, plus every byte
   stored in Ceph written 3 times (once per node). `preflight.sh` wants 250 GiB free in the pool. If the
@@ -97,7 +109,7 @@ curl -s $API/clusters/$CLUSTER_ID | jq -r '.validations_info | fromjson | .opera
 curl -s $API/infra-envs/$INFRAENV_ID/hosts | jq -r '.[] | .requested_hostname as $h | .validations_info | fromjson
   | .operators[] | select(.status != "success") | "\($h) \(.id): \(.message)"'
 ```
-`odf-requirements-satisfied` fails until the 3 hosts are there, each with 10 cores, 35 GiB and an empty
+`odf-requirements-satisfied` fails until the 3 hosts are there, each with 12 cores, 40 GiB and an empty
 `vdb`. A disk with partitions or a file system is not eligible: the qcow2 files of terraform are new and empty.
 
 ## Day 2 (`scripts/day2.sh compact-ai`)
