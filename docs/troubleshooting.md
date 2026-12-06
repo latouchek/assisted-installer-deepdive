@@ -165,6 +165,15 @@ oc get sc                                     # lvms-vg1 (default)
 
 ## Scripts and agents
 
+### Under an agent: `python3 yaml module missing`, deployment fails at the infra-env
+
+Seen on 2026-12-06 with Hermes: its terminal tool puts its own Python first in the `PATH`
+(`~/.hermes/tools/python-3.14.../bin/python3`), without PyYAML. The scripts read the nmstate files and the
+ConfigMap with PyYAML, so preflight reported a missing module and a deployment would have failed while
+building the infra-env. The scripts now pick a `python3` that has PyYAML (`find_python` in
+`scripts/lib/common.sh`: `$PYTHON`, then `python3`, `/usr/bin/python3`, `/usr/local/bin/python3`);
+preflight prints the one chosen.
+
 ### Killing a run with `pkill -f <pattern>` also kills your own shell
 - If the shell's command line contains the pattern, it matches too. Find PIDs with
   `pgrep -af 'deploy-cluster|mcg-s3-install|terraform apply'` and kill them by PID.
