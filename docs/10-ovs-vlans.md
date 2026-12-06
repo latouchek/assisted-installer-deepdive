@@ -104,8 +104,17 @@ which gives, in the domain XML (`virsh dumpxml sno-hub`):
 <virtualport type='openvswitch'/>
 ```
 
-and on the bridge, one `vnetX` port per NIC, configured by libvirt from the port group
-(`ovs-vsctl list port vnetX`: fields `tag`, `trunks`, `vlan_mode`).
+and on the bridge, one `vnetX` port per NIC, configured by libvirt from the port group:
+
+```bash
+for p in $(ovs-vsctl list-ports ovsbr0 | grep vnet); do
+  echo "$p tag=$(ovs-vsctl get port $p tag) trunks=$(ovs-vsctl get port $p trunks) vlan_mode=$(ovs-vsctl get port $p vlan_mode)"
+done
+```
+```
+vnet3 tag=1 trunks=[1, 20, 21, 22, 23, 24, 25] vlan_mode=native-untagged
+vnet4 tag=1 trunks=[1, 20, 21, 22, 23, 24, 25] vlan_mode=native-untagged
+```
 
 ## The SNO side
 
@@ -150,15 +159,22 @@ spec:
             - ip: 10.21.0.10
               prefix-length: 24
 EOF
-oc get nncp bond2-vlan21                 # Available
+oc get nncp bond2-vlan21                 # Available, SuccessfullyConfigured
 ping -c3 10.21.0.10                      # from the host, through vlan21 (10.21.0.1)
+```
+
+On the VM port of `ens4`, the frames carry the VLAN tag both ways (`tcpdump -nei vnet3 vlan 21 and icmp`):
+
+```
+0e:b2:07:f1:a5:3e > ba:bb:cc:11:83:20, ethertype 802.1Q (0x8100), length 102: vlan 21, p 0, ethertype IPv4, 10.21.0.1 > 10.21.0.10: ICMP echo request
+ba:bb:cc:11:83:20 > 0e:b2:07:f1:a5:3e, ethertype 802.1Q (0x8100), length 102: vlan 21, p 0, ethertype IPv4, 10.21.0.10 > 10.21.0.1: ICMP echo reply
 ```
 
 The same VLAN can instead carry pods: an OVS bridge mapping and a `localnet` NetworkAttachmentDefinition
 or `ClusterUserDefinedNetwork` with `vlan` set, or a Linux bridge on `bond2.21` for VMs.
 
-> Status: the bridge, the libvirt network and the Terraform port group are those of the lab host. The
-> NNCP example above has not been run on the 4-NIC SNO of this repository yet.
+Tested on 2026-12-06 on the 4-NIC SNO (OpenShift 5.0.1): the policy is applied in a few seconds and
+the host reaches `10.21.0.10` through `vlan21`.
 
 ## Troubleshooting
 

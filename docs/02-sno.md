@@ -41,7 +41,7 @@ jq -n --arg name "$CLUSTER_NAME" --arg version "$OCP_VERSION" --arg domain "$BAS
 CLUSTER_ID=$(curl -s -X POST $API/clusters -H 'Content-Type: application/json' -d @/tmp/cluster.json | jq -r .id)
 rm -f /tmp/cluster.json                       # it contains the pull secret
 echo $CLUSTER_ID
-curl -s $API/clusters/$CLUSTER_ID | jq -r .status          # pending-for-input: no host yet
+curl -s $API/clusters/$CLUSTER_ID | jq -r .status          # insufficient: no host yet
 ```
 
 | Field | Why |

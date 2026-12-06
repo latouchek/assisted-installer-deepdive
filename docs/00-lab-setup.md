@@ -40,9 +40,19 @@ and the free space of the pool (`POOL_MIN_FREE_GIB`) the profile needs.
 | --- | --- | --- |
 | `lab-net` | NAT, `10.17.3.0/24`, no DHCP | Machine network of every cluster: node IPs, API, Ingress. Static IPs set by nmstate |
 | `osp-trunk-network` | Open vSwitch bridge `ovsbr0`, port groups `vlan-native` (untagged) and `vlan-all` (trunk of VLANs 20-25) | The SNO bond `bond2` (`ens4` + `ens5`): VLAN networks after the installation ([10-ovs-vlans.md](10-ovs-vlans.md)) |
-| `rhoso-ctlplane` | NAT, `192.168.122.0/24`, DHCP | Secondary NIC of the SNO (`ens6`, `192.168.122.10`) |
+| `rhoso-ctlplane` | NAT, `192.168.122.0/24`, DHCP from `.100` | Secondary NIC of the SNO (`ens6`, static `192.168.122.10`) |
 | pool `images` | directory `/var/lib/libvirt/images` | VM disks, discovery ISOs |
 | pool `default` | directory `/var/lib/libvirt/default` | |
+
+A stock libvirt installation already has a network `default` on `192.168.122.0/24` (bridge `virbr0`)
+and often a pool `default` on `/var/lib/libvirt/images`: they conflict with `rhoso-ctlplane` and the
+`images` pool. Check, and remove them if no VM uses them (undefining a pool does not delete its files):
+
+```bash
+virsh net-list --all; virsh pool-list --all --details
+virsh net-destroy default; virsh net-undefine default
+virsh pool-destroy default; virsh pool-undefine default
+```
 
 `osp-trunk-network` needs Open vSwitch on the host:
 

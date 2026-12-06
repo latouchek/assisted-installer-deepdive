@@ -6,12 +6,14 @@
 #                      (trunk, VLANs 20-25). The SNO bonds two NICs on it (bond2): VLAN networks for
 #                      OVN-Kubernetes localnet / User Defined Networks, or OpenStack (RHOSO) networks.
 #                      setup-ovs.sh creates ovsbr0 and gives the host an IP on each VLAN (10.<vlan>.0.1/24).
-#   rhoso-ctlplane     NAT, 192.168.122.0/24, with DHCP. Secondary network of the SNO (ens6, 192.168.122.10).
+#   rhoso-ctlplane     NAT, 192.168.122.0/24, DHCP from .100. Secondary network of the SNO (ens6, static 192.168.122.10).
 #
 #   pool images        /var/lib/libvirt/images: VM disks and discovery ISOs
 #   pool default       /var/lib/libvirt/default
 #
-# Host with these networks already defined: import them instead of creating them (docs/00-lab-setup.md).
+# Host with these networks already defined: skip this configuration (docs/00-lab-setup.md). A stock libvirt
+# install has a network 'default' on 192.168.122.0/24 and a pool 'default' on /var/lib/libvirt/images that
+# conflict with rhoso-ctlplane and the images pool: remove them first (docs/00-lab-setup.md).
 
 terraform {
   required_version = ">= 1.5"
@@ -104,7 +106,7 @@ resource "libvirt_network" "rhoso_ctlplane" {
     address = "192.168.122.1"
     netmask = "255.255.255.0"
     dhcp = {
-      ranges = [{ start = "192.168.122.2", end = "192.168.122.254" }]
+      ranges = [{ start = "192.168.122.100", end = "192.168.122.254" }] # below .100: static IPs (SNO ens6 = .10)
     }
   }]
 }
