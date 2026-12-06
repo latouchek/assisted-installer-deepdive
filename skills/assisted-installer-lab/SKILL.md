@@ -76,7 +76,7 @@ while one is installing. Cluster version: `OCP_VERSION=x.y scripts/deploy-...` (
 | SNO, default operators | `scripts/deploy-sno.sh` (~33 min) |
 | SNO for OpenShift AI | `scripts/deploy-sno-ai.sh` (`lvm,openshift-ai`; day 2: KServe RawDeployment, registry, S3 MCG; ~46 min) |
 | Compact 3 nodes | `scripts/deploy-compact.sh` |
-| Compact 3 nodes for OpenShift AI | `scripts/deploy-compact-ai.sh` (`odf`; day 2: ODF lean, registry on CephFS, `rhods-operator` + DSC KServe RawDeployment, S3 on the MCG of ODF). **Not validated by a run yet** (`docs/08-compact-odf-ai.md`): report every deviation |
+| Compact 3 nodes for OpenShift AI | `scripts/deploy-compact-ai.sh` (`odf`; day 2: ODF lean, registry on CephFS, `rhods-operator` + DSC KServe RawDeployment, S3 on the MCG of ODF). ~92 min; validated on 2026-12-06 (`docs/08-compact-odf-ai.md`). Host memory goes down to ~4 GiB available: stop local LLM servers first |
 | Other operators | `OLM_OPERATORS=lvm,nmstate,metallb scripts/deploy-sno.sh` (any `config/*.env` variable can be overridden) |
 | Extra manifests | `EXTRA_MANIFESTS="98-var-lib-containers.yaml examples/cert-manager-operator.yaml"` (files of `manifests/`) |
 | Day-2 options | `DAY2_OPERATORS=pkg[:channel[:ns]],...`, `DAY2_S3=yes\|no`, `DAY2_REGISTRY=auto\|odf\|lvm\|no`, `DAY2_OPENSHIFT_AI=yes`, `DAY2_RHOAI_CHANNEL`, `DAY2_ODF_PROFILE=lean\|balanced\|performance`, `SKIP_DAY2=1` |

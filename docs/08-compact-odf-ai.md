@@ -7,8 +7,19 @@ scripts/status.sh compact-ai
 scripts/destroy-cluster.sh compact-ai    # same VMs as 'compact': either name destroys them
 ```
 
-> **Status:** written on 2026-12-05 from the Assisted Installer API answers below, **not deployed yet**.
-> The first run validates it: report what differs here and in `docs/troubleshooting.md`.
+Validated on 2026-12-06, OpenShift 4.21.42, run by an agent (Hermes) with the skill of this repository:
+
+| Phase | Duration |
+| --- | --- |
+| Cluster, infra-env, ISO, VMs, host discovery | 3 min |
+| Installation (one preparation retried after an image pull failure on a node) | 51 min |
+| Day 2: ODF Ready (22 min), lean profile (4 min), registry, OpenShift AI (DSC Ready in 2 min), S3 | 38 min |
+| **Total** | **92 min** |
+
+Result: 3 nodes Ready, all ClusterOperators available, StorageCluster Ready with the `lean` profile,
+Ceph `HEALTH_OK`, `ocs-storagecluster-ceph-rbd` default, registry with 2 replicas on CephFS,
+rhods-operator 2.25.13, DataScienceCluster Ready with KServe RawDeployment, S3 PUT/GET/DELETE OK.
+On the host: available memory went down to 4 GiB (no swap used) and the VM disks used about 100 GiB.
 
 The 3 nodes of [03-compact.md](03-compact.md) (same names, IPs, VIPs, bonds, DNS records, cluster
 `compact.lab.test`), bigger, with **OpenShift Data Foundation in internal mode**: Ceph on one disk of
