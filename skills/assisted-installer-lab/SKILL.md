@@ -1,7 +1,7 @@
 ---
 name: assisted-installer-lab
 description: "Deploy, check and destroy OpenShift clusters on a local KVM lab with a podman Assisted Installer and its REST API: Single Node OpenShift or a compact 3-node cluster, operators at install time or day 2, OpenShift AI with S3 object storage (ODF MCG on SNO, full ODF on the compact cluster). Use when asked to deploy/redeploy/destroy an SNO or compact cluster, install an operator, set up OpenShift AI or S3, show or run the Assisted Installer API calls by hand, or debug an installation."
-version: 2.1.0
+version: 2.2.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -37,7 +37,7 @@ Run everything from `$REPO_DIR`, as root.
 | SNO hub (`sno-hub`) | same cluster and VM as SNO, OpenShift 5.0 (`HUB_OCP_VERSION`), 16 vCPU / 48 GiB, `lvm` only: the hub of the GitOps ZTP guide (github.com/latouchek/ztp-blog, `docs/12-sno-hub.md`) |
 | Compact | `compact.lab.test`, API VIP `.20`, Ingress VIP `.21`, `compact-master0..2` = `.22-.24`, 3 × 8 vCPU / 24 GiB |
 | Compact AI (`compact-ai`) | same cluster and VMs as Compact, 3 × 12 vCPU / 40 GiB (memory overcommit on this host), `odf` (+ `lso`), OpenShift AI on day 2, no CNV |
-| Credentials | `$REPO_DIR/kube/config-<cluster>`, `$REPO_DIR/credentials/pwd-<cluster>` (never print the password) |
+| Credentials | `$REPO_DIR/kube/config-<cluster>`, `$REPO_DIR/credentials/pwd-<cluster>` (never print the password). The same folders hold the credentials of the spoke clusters that the hub installs with GitOps ZTP (`kube/config-spoke03`...), written by `scripts/spoke-credentials.sh` of the ztp-blog repository (skill `ztp-lab`). `destroy-cluster.sh` only removes the files of its own cluster; the files of a spoke go with `scripts/spoke-credentials.sh <spoke> --remove` of ztp-blog |
 
 The host cannot run the SNO and the compact cluster at the same time (RAM). `compact` and `compact-ai` are
 the same VMs: one or the other.
