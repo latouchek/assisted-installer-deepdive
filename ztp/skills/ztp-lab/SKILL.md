@@ -68,12 +68,12 @@ Provisioning, PolicyGenerator plugin in Argo CD. Then `scripts/bootstrap-gitops.
    `apply -var-file=<spoke>.tfvars` (spoke01 = workspace `default`, no tfvars). Expected `shut off`.
    More NICs: `extra_nics` in the tfvars (`spoke03.tfvars`: trunk legs with `port_group = "vlan-all"`, a NIC
    on `rhoso-ctlplane`); `virsh domiflist <vm>` gives their order (= `ens3`, `ens4`... in the guest) and MACs,
-   which must match `nodeNetwork.interfaces` of the ClusterInstance.
+   which must match `interfaces` in `siteconfig/<spoke>/network.yaml`.
 2. BMC: `lab/setup-sushy.sh <vm-name>` (only the listed VMs are allowed: list every spoke VM that must stay
    drivable). DNS: `cp lab/dnsmasq-<spoke>.conf /etc/dnsmasq.d/ztp-<spoke>.conf && systemctl restart dnsmasq`
    (host file: ask first unless the user asked for the spoke).
 3. Secrets: `scripts/create-spoke-secrets.sh <spoke>`.
-4. Git: folder `siteconfig/<spoke>/` (namespace, ClusterInstance), release in `siteconfig/clusterimagesets.yaml`,
+4. Git: folder `siteconfig/<spoke>/` (namespace, ClusterInstance, network.yaml with the MACs and addresses), release in `siteconfig/clusterimagesets.yaml`,
    line in `siteconfig/kustomization.yaml`; profile label `ztp-profile` matching a generator of `policies/`.
    Render before committing: `oc kustomize siteconfig`.
 5. Commit and push **only with the user's agreement** (public repo, branch + PR, the user merges; author
@@ -105,7 +105,9 @@ After `ztp-done`, store the credentials: `scripts/spoke-credentials.sh <spoke>`,
   `ClusterGroupUpgrade` in `ztp-install` listing them (README part 12), and watch it.
 
 ### Network of a spoke (README part 9)
-Install-time network = `nodes[].nodeNetwork` of the ClusterInstance (name/MAC pairs + nmstate config), rendered
+Install-time network = `siteconfig/<spoke>/network.yaml`, a JSON patch (`/spec/nodes/0/nodeNetwork`) that
+kustomization.yaml adds to the ClusterInstance (name/MAC pairs + nmstate config; `oc kustomize siteconfig/<spoke>`
+shows the merged object), rendered
 into an NMStateConfig (`nmstate-label: <node>`) that the InfraEnv puts in the ISO. One default route, on the NIC
 of `machineNetwork`. Day-2 network = NodeNetworkConfigurationPolicies from a policy. Check on the spoke:
 `oc get nncp`, `oc get nns <node> -o json`, `/proc/net/bonding/bond2` (via `oc debug node`), ping `10.21.0.<n>`

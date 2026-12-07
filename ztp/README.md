@@ -316,9 +316,18 @@ siteconfig/
 ├── kustomization.yaml          clusterimagesets.yaml + one line per cluster
 ├── clusterimagesets.yaml       the OpenShift releases the clusters can use
 └── spoke01/
-    ├── kustomization.yaml
+    ├── kustomization.yaml      the three files below; network.yaml as a patch of the ClusterInstance
     ├── namespace.yaml          every hub object of the cluster lives in the namespace "spoke01"
-    └── clusterinstance.yaml    the cluster
+    ├── clusterinstance.yaml    the cluster and its node: release, networks of the cluster, BMC, disks, labels
+    └── network.yaml            the network of the node: NICs, addresses, bonds, routes, DNS
+```
+
+The network of the node has its own file because it is the part that changes the most from one server
+to the next, and the longest one (two lines per NIC in `interfaces`, a block per interface in `config`).
+Kustomize puts it back into the ClusterInstance; Argo CD applies the merged object. To see it:
+
+```bash
+oc kustomize siteconfig/spoke01            # the Namespace and the full ClusterInstance, nodeNetwork included
 ```
 
 ### How it works: the ClusterInstance, field by field
@@ -339,7 +348,59 @@ siteconfig/
 | `nodes[].bootMACAddress` | `ba:bb:cc:11:90:20` | How metal3 and the installer recognise the server |
 | `nodes[].bootMode` | `legacy` | The VM boots in BIOS mode (machine type `pc`) |
 | `nodes[].rootDeviceHints` | `deviceName: /dev/vda` | The system disk; `vdb` stays free for LVM Storage |
-| `nodes[].nodeNetwork` | static IP `10.17.3.30` on `ens3` | Rendered into an NMStateConfig, used by the discovery ISO and by the installed node. Part 9 details a node with four NICs, a bond and VLANs |
+| `nodes[].nodeNetwork` | static IP `10.17.3.30` on `ens3`, in [`network.yaml`](siteconfig/spoke01/network.yaml) | Rendered into an NMStateConfig, used by the discovery ISO and by the installed node. Part 9 details a node with four NICs, a bond and VLANs |
+
+### How it works: network.yaml, a patch of the ClusterInstance
+
+[`siteconfig/spoke01/network.yaml`](siteconfig/spoke01/network.yaml) is a JSON patch (RFC 6902) that adds
+the field `nodeNetwork` to the first node of the ClusterInstance:
+
+```yaml
+- op: add
+  path: /spec/nodes/0/nodeNetwork
+  value:
+    interfaces:
+      - name: ens3
+        macAddress: ba:bb:cc:11:90:20
+    config:
+      interfaces:
+        - name: ens3
+          type: ethernet
+          state: up
+          ipv4:
+            enabled: true
+            dhcp: false
+            address:
+              - ip: 10.17.3.30
+                prefix-length: 24
+          ipv6:
+            enabled: false
+      dns-resolver:
+        config:
+          server:
+            - 10.17.3.1
+      routes:
+        config:
+          - destination: 0.0.0.0/0
+            next-hop-address: 10.17.3.1
+            next-hop-interface: ens3
+```
+
+[`siteconfig/spoke01/kustomization.yaml`](siteconfig/spoke01/kustomization.yaml) applies it:
+
+```yaml
+patches:
+  - path: network.yaml
+    target:
+      kind: ClusterInstance
+      name: spoke01
+```
+
+A JSON patch rather than a partial ClusterInstance: kustomize merges the lists of a custom resource by
+replacing them, so a partial `nodes:` list would erase the other fields of the node. The path
+`/spec/nodes/0` names the node by its position: a cluster with three nodes has three patches (or three
+operations in the file), `/spec/nodes/0`, `/spec/nodes/1`, `/spec/nodes/2`, in the order of `nodes` in the
+ClusterInstance.
 
 Two choices worth knowing:
 
@@ -657,7 +718,7 @@ The files are already in the repository:
 | File | Content |
 | --- | --- |
 | [`siteconfig/clusterimagesets.yaml`](siteconfig/clusterimagesets.yaml) | A second ClusterImageSet, `img4.22.22-x86-64` |
-| [`siteconfig/spoke02/`](siteconfig/spoke02/) | The ClusterInstance of spoke01 with other names, IP `10.17.3.31`, MAC `ba:bb:cc:11:91:20`, release `img4.22.22-x86-64`, label `ztp-profile: sno-rhoai` |
+| [`siteconfig/spoke02/`](siteconfig/spoke02/) | The files of spoke01 with other names, release `img4.22.22-x86-64` and label `ztp-profile: sno-rhoai` in the ClusterInstance, IP `10.17.3.31` and MAC `ba:bb:cc:11:91:20` in `network.yaml` |
 | [`policies/sno-rhoai.yaml`](policies/sno-rhoai.yaml) | A second generator for the clusters labelled `ztp-profile=sno-rhoai` |
 
 Activate spoke02:
@@ -919,30 +980,31 @@ bond2 ba:bb:cc:11:93:20
 The bond takes the MAC address of its first leg. The network validations of the host
 (`.status.validationsInfo.network`: `belongs-to-machine-cidr`, `has-default-route`...) all succeed.
 
-### How it works: the network in the ClusterInstance
+### How it works: the network in Git
 
-[`siteconfig/spoke03/clusterinstance.yaml`](siteconfig/spoke03/clusterinstance.yaml) describes the network
-in three places:
+The network of spoke03 is described in three places, two in
+[`siteconfig/spoke03/clusterinstance.yaml`](siteconfig/spoke03/clusterinstance.yaml) and the node network
+in [`siteconfig/spoke03/network.yaml`](siteconfig/spoke03/network.yaml):
 
 - **`spec.machineNetwork`** (`10.17.3.0/24`): the subnet of the cluster. The node address that is in it
   becomes the address of the node in Kubernetes (`InternalIP`), the API and the ingress listen on it, and
   OVN-Kubernetes builds its bridge `br-ex` on the NIC that holds it and the default route. Only one NIC
   can play this role: `ens3` here.
 - **`nodes[].bootMACAddress`**: the NIC metal3 boots from and that identifies the server (`ens3`).
-- **`nodes[].nodeNetwork`**: the full network of the node, in two parts.
+- **`nodes[].nodeNetwork`**, in `network.yaml`: the full network of the node, in two parts.
 
-`nodeNetwork.interfaces` gives a name to each MAC address:
+`interfaces` gives a name to each MAC address:
 
 ```yaml
-        interfaces:
-          - name: ens3
-            macAddress: ba:bb:cc:11:92:20
-          - name: ens4
-            macAddress: ba:bb:cc:11:93:20
-          - name: ens5
-            macAddress: ba:bb:cc:11:94:20
-          - name: ens6
-            macAddress: ba:bb:cc:11:95:20
+    interfaces:
+      - name: ens3
+        macAddress: ba:bb:cc:11:92:20
+      - name: ens4
+        macAddress: ba:bb:cc:11:93:20
+      - name: ens5
+        macAddress: ba:bb:cc:11:94:20
+      - name: ens6
+        macAddress: ba:bb:cc:11:95:20
 ```
 
 The names are labels for the configuration that follows: the discovery ISO finds each NIC by its MAC
@@ -950,36 +1012,36 @@ address and gives it that name before applying the configuration, whatever name 
 configuration can then say "bond `ens4` and `ens5`" and be right on every server, even when two models of
 servers name their NICs differently. This is the `mac_interface_map` of the deepdive guide.
 
-`nodeNetwork.config` is the desired state of the node in [nmstate](https://nmstate.io) format, the same
+`config` is the desired state of the node in [nmstate](https://nmstate.io) format, the same
 format as the NMState operator and the `static_network_config` of the Assisted Installer API:
 
 ```yaml
+    config:
+      interfaces:
+        - name: ens3            # machine network
+          type: ethernet
+          ipv4: {enabled: true, dhcp: false, address: [{ip: 10.17.3.32, prefix-length: 24}]}
+        - name: ens6            # secondary network: an address, no route
+          type: ethernet
+          ipv4: {enabled: true, dhcp: false, address: [{ip: 192.168.122.32, prefix-length: 24}]}
+        - name: ens4            # bond legs: up, no address
+          type: ethernet
+          ipv4: {enabled: false}
+        - name: ens5
+          type: ethernet
+          ipv4: {enabled: false}
+        - name: bond2
+          type: bond
+          link-aggregation:
+            mode: active-backup
+            options: {miimon: "100"}
+            port: [ens4, ens5]
+          ipv4: {enabled: false}
+      dns-resolver:
+        config: {server: [10.17.3.1]}
+      routes:
         config:
-          interfaces:
-            - name: ens3            # machine network
-              type: ethernet
-              ipv4: {enabled: true, dhcp: false, address: [{ip: 10.17.3.32, prefix-length: 24}]}
-            - name: ens6            # secondary network: an address, no route
-              type: ethernet
-              ipv4: {enabled: true, dhcp: false, address: [{ip: 192.168.122.32, prefix-length: 24}]}
-            - name: ens4            # bond legs: up, no address
-              type: ethernet
-              ipv4: {enabled: false}
-            - name: ens5
-              type: ethernet
-              ipv4: {enabled: false}
-            - name: bond2
-              type: bond
-              link-aggregation:
-                mode: active-backup
-                options: {miimon: "100"}
-                port: [ens4, ens5]
-              ipv4: {enabled: false}
-          dns-resolver:
-            config: {server: [10.17.3.1]}
-          routes:
-            config:
-              - {destination: 0.0.0.0/0, next-hop-address: 10.17.3.1, next-hop-interface: ens3, table-id: 254}
+          - {destination: 0.0.0.0/0, next-hop-address: 10.17.3.1, next-hop-interface: ens3, table-id: 254}
 ```
 
 (shortened: the file also sets `state: up`, the MTU and `ipv6: {enabled: false}` on each interface)
@@ -1000,7 +1062,8 @@ Choices worth knowing:
 
 ### How it works: from the ClusterInstance to the node
 
-1. The SiteConfig operator renders `nodeNetwork` into an **NMStateConfig** in the namespace of the cluster,
+1. Kustomize adds `network.yaml` to the ClusterInstance (Argo CD runs it), and the SiteConfig operator
+   renders `nodeNetwork` into an **NMStateConfig** in the namespace of the cluster,
    labelled with the name of the node:
 
    ```bash
@@ -1421,7 +1484,7 @@ Everything goes through commits; Argo CD and TALM do the rest.
 
 | You want to | Change in Git | What the hub does |
 | --- | --- | --- |
-| Add a cluster | Copy a folder of `siteconfig/`, change names, IP, MAC and BMC, and list it in `siteconfig/kustomization.yaml`. Before the commit: its VM, BMC entry, DNS records and secrets (Steps 3 to 6, or Step 12) | Installs it, then TALM applies the policies that match its labels |
+| Add a cluster | Copy a folder of `siteconfig/`, change the names, release, BMC and labels in `clusterinstance.yaml`, the MACs and addresses in `network.yaml`, and list it in `siteconfig/kustomization.yaml`. Before the commit: its VM, BMC entry, DNS records and secrets (Steps 3 to 6, or Step 12) | Installs it, then TALM applies the policies that match its labels |
 | Change the configuration of a kind of cluster | Edit `policies/sno-odh.yaml` or its `source-crs/` | The `inform` policies report the drift; to enforce it, create a `ClusterGroupUpgrade` (below) |
 | Give a cluster another configuration | Change its `ztp-profile` label in its ClusterInstance and add a generator for that profile | The placements follow the labels |
 | Remove a cluster | Remove its line from `siteconfig/kustomization.yaml` | Argo CD deletes the ClusterInstance and the namespace (prune); the hub detaches the cluster and deletes its objects, but leaves the server running (part 8) |
@@ -1462,7 +1525,7 @@ spec:
 | `admission webhook "connection-notebook.opendatahub.io" denied the request: ... expected 'namespace/name'` | The annotation `opendatahub.io/connections` of a Notebook holds only the name of the Secret | `<project>/<secret>` |
 | An ObjectBucketClaim stays `Pending` although the StorageCluster is `Ready` | The default backing store of NooBaa is still `Creating` (a few minutes after the StorageCluster) | Wait until `oc -n openshift-storage get backingstore` shows `Ready` |
 | The URL `data-science-gateway.apps...` answers 301 | OpenShift AI 3.x redirects it to the public name of the dashboard | Use `https://rh-ai.apps.<cluster>.<domain>` |
-| The host never registers, the BareMetalHost stays `provisioning` | Static network of the discovery ISO wrong: MAC address not matching the VM, typo in an interface name used by the bond or the route | `virsh console <vm>`, then `ip -br addr` and `nmcli con`; compare `virsh domiflist <vm>` with `nodeNetwork.interfaces` |
+| The host never registers, the BareMetalHost stays `provisioning` | Static network of the discovery ISO wrong: MAC address not matching the VM, typo in an interface name used by the bond or the route | `virsh console <vm>`, then `ip -br addr` and `nmcli con`; compare `virsh domiflist <vm>` with `interfaces` in `siteconfig/<cluster>/network.yaml` |
 | The node address is on the wrong NIC, or the installation stops in `Waiting for control plane` | `machineNetwork` does not contain the address of the NIC with the default route | One NIC in `machineNetwork`, the default route on it |
 | A VLAN on the bond does not answer | VLAN ports of the host without address after a reboot, or the legs not on the trunk port group | `setup-ovs.sh` of the deepdive guide; `port_group = "vlan-all"` in the tfvars; `oc get nncp` and `nnce` on the spoke |
 | Policies stay `inform` and never apply | No ClusterGroupUpgrade: the cluster already has `ztp-done`, or the policies are not in a `ztp*` namespace | Create a ClusterGroupUpgrade (part 12) |

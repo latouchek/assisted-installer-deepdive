@@ -22,7 +22,7 @@ which deploys the SNO used as the hub (`scripts/deploy-sno-hub.sh`).
 | Point Argo CD at the repository or a branch | `scripts/bootstrap-gitops.sh <branch>` | part 7 | < 1 min |
 | Add a spoke: VM, BMC, DNS, secrets, ClusterInstance | terraform, `lab/setup-sushy.sh`, `scripts/create-spoke-secrets.sh`, a commit | parts 4, 5, 8 | ~45 min install + ~10 min policies |
 | Remove or replace a spoke | a commit, then terraform and host cleanup | part 8 | ~2 min on the hub |
-| A spoke with several NICs: bond, VLANs on a trunk, secondary network; check it | terraform `extra_nics`, `nodeNetwork` of the ClusterInstance, policies `bond2-trunk` | part 9 | as a spoke |
+| A spoke with several NICs: bond, VLANs on a trunk, secondary network; check it | terraform `extra_nics`, `siteconfig/<spoke>/network.yaml`, policies `bond2-trunk` | part 9 | as a spoke |
 | Follow an installation | `scripts/status.sh <spoke>` | parts 7, 11 | - |
 | Store the credentials of a spoke next to those of the hub (`kube/config-<spoke>`, `credentials/pwd-<spoke>`) | `scripts/spoke-credentials.sh <spoke>` | parts 7, 8 | < 1 min |
 | Debug a stalled installation, layer by layer | `oc`, `journalctl`, `virsh`, the Assisted Installer events and logs | parts 11, 13 | - |

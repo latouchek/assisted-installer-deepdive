@@ -47,30 +47,4 @@ spec:
       templateRefs:
         - name: ai-node-templates-v1
           namespace: open-cluster-management
-      # Static network, rendered into an NMStateConfig: applied by the discovery ISO and by the installed node.
-      nodeNetwork:
-        interfaces:
-          - name: ens3
-            macAddress: ba:bb:cc:11:90:20
-        config:
-          interfaces:
-            - name: ens3
-              type: ethernet
-              state: up
-              ipv4:
-                enabled: true
-                dhcp: false
-                address:
-                  - ip: 10.17.3.30
-                    prefix-length: 24
-              ipv6:
-                enabled: false
-          dns-resolver:
-            config:
-              server:
-                - 10.17.3.1
-          routes:
-            config:
-              - destination: 0.0.0.0/0
-                next-hop-address: 10.17.3.1
-                next-hop-interface: ens3
+      # Network of the node: network.yaml (added to this node by kustomization.yaml)
