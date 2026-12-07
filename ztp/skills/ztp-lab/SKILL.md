@@ -1,6 +1,6 @@
 ---
 name: ztp-lab
-description: "Install, replace, watch, debug and remove OpenShift spoke clusters with GitOps Zero Touch Provisioning on the local KVM lab: a SNO hub (ACM, MCE, SiteConfig, TALM, OpenShift GitOps) installs spokes described in Git (ClusterInstance) on libvirt VMs whose BMC is emulated by sushy-tools, then applies their configuration with PolicyGenerator policies in TALM waves (LVM Storage, OpenShift AI or Open Data Hub, S3 object storage). Use when asked to prepare the ZTP hub, add/replace/remove a spoke, change a spoke's version or configuration, follow or debug a ZTP installation, check policies, or create OpenShift AI projects, connections and workbenches on a spoke through the API."
+description: "Install, replace, watch, debug and remove OpenShift spoke clusters, their configuration and their workloads with GitOps Zero Touch Provisioning on the local KVM lab: a SNO hub (ACM, MCE, SiteConfig, TALM, OpenShift GitOps) installs spokes described in Git (ClusterInstance) on libvirt VMs whose BMC is emulated by sushy-tools, then applies their configuration with PolicyGenerator policies in TALM waves (LVM Storage, OpenShift AI or Open Data Hub, S3 object storage). Use when asked to prepare the ZTP hub, add/replace/remove a spoke, change a spoke's version or configuration, follow or debug a ZTP installation, check policies, or create OpenShift AI projects, connections and workbenches on a spoke through the API."
 version: 1.0.0
 author: ztp-blog
 platforms: [linux]
@@ -125,8 +125,20 @@ and `192.168.122.<n>` from the host. VLAN dead after a host reboot: the host VLA
 | TALM / policies | `oc -n ztp-install get cgu <spoke> -o json | jq .status`; `.status.details` of the policy in the namespace `<spoke>`; `configurationpolicies` and `config-policy-controller` logs on the spoke |
 Known problems: README part 13.
 
-### 6. OpenShift AI on a spoke through the API
-`scripts/rhoai-project.sh <spoke> [project]` (README part 10): data science project, bucket (ObjectBucketClaim)
+### 6. Workloads from Git (README part 10)
+`workloads/rhoai-demo` (project, bucket, S3 connection Job, model upload Job, workbench, pipeline server,
+ServingRuntime OVMS, InferenceService `mnist` KServe RawDeployment) is deployed by Argo CD of the hub on every
+spoke labelled `ztp-workloads=rhoai-demo` (label in `extraLabels` of the ClusterInstance). Chain: Placement
+`rhoai-demo` (openshift-gitops) -> GitOpsCluster (cluster Secret through cluster-proxy, token of the
+ManagedServiceAccount `argocd-application-manager`) + Policy `argocd-access-rhoai-demo` (creates the
+ManagedServiceAccount and the ClusterPermission `argocd-workloads` per spoke) -> ApplicationSet -> Application
+`rhoai-demo-<spoke>` (new spokes after up to 180 s). Check: `oc -n openshift-gitops get applications.argoproj.io`,
+then on the spoke `oc -n rhoai-demo get job,notebook,dspa,isvc,pods`; test:
+`curl -sk https://mnist-rhoai-demo.apps.<spoke>.lab.test/v2/models/mnist` then an `infer` (README step 21).
+Single node: watch the CPU requests (`oc describe node`), one data science project at a time.
+
+### 7. OpenShift AI on a spoke through the API
+`scripts/rhoai-project.sh <spoke> [project]` (README part 10, step 22): data science project, bucket (ObjectBucketClaim)
 and S3 connection, workbench (Notebook + PVC), pipeline server, with server-side apply calls to the
 Kubernetes API of the spoke, then an S3 PUT/GET from the workbench. Connection annotation on a Notebook:
 `<project>/<secret>`. Dashboard: `https://rh-ai.apps.<spoke>.lab.test`. Needs the profile `sno-rhoai` compliant (DSC Ready, StorageCluster Ready).
@@ -145,5 +157,5 @@ Kubernetes API of the spoke, then an S3 PUT/GET from the workbench. Connection a
 - `README.md` parts 1-2 (concepts, lab), 3 (hub), 4-5 (bare metal, ClusterInstance), 6 (policies, TALM),
   7 (first spoke), 8 (replace a spoke, S3 object storage), 9 (spoke with the network of the hub: bond, VLAN,
   secondary NIC), 10 (OpenShift AI through the API), 11 (monitor and debug), 12 (living with Git),
-  13 (troubleshooting), 14 (this skill)
+  13 (troubleshooting), 14 (this skill); workloads/ = the third layer (part 10)
 - `skills/ztp-lab/README.md` user guide of this skill
