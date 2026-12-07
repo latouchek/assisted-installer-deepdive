@@ -23,6 +23,7 @@ which deploys the SNO used as the hub (`scripts/deploy-sno-hub.sh`).
 | Add a spoke: VM, BMC, DNS, secrets, ClusterInstance | terraform, `lab/setup-sushy.sh`, `scripts/create-spoke-secrets.sh`, a commit | parts 4, 5, 8 | ~45 min install + ~10 min policies |
 | Remove or replace a spoke | a commit, then terraform and host cleanup | part 8 | ~2 min on the hub |
 | Follow an installation | `scripts/status.sh <spoke>` | parts 7, 10 | - |
+| Store the credentials of a spoke next to those of the hub (`kube/config-<spoke>`, `credentials/pwd-<spoke>`) | `scripts/spoke-credentials.sh <spoke>` | parts 7, 8 | < 1 min |
 | Debug a stalled installation, layer by layer | `oc`, `journalctl`, `virsh`, the Assisted Installer events and logs | parts 10, 12 | - |
 | Apply a policy change to an installed spoke | a `ClusterGroupUpgrade` | part 11 | minutes |
 | OpenShift AI on a spoke: project, S3 connection, workbench, pipeline server | `scripts/rhoai-project.sh <spoke> [project]` | part 9 | ~1 min |
@@ -69,6 +70,6 @@ The agent is told to separate what it checked from what it assumes. For a spoke,
 on the spoke itself, not only on the hub:
 
 ```bash
-oc -n <spoke> extract secret/<spoke>-admin-kubeconfig --keys=kubeconfig --to=- > /tmp/<spoke>.kubeconfig
-oc --kubeconfig /tmp/<spoke>.kubeconfig get nodes,clusterversion,datasciencecluster
+scripts/spoke-credentials.sh <spoke>      # kube/config-<spoke> and credentials/pwd-<spoke>, next to those of the hub
+oc --kubeconfig /opt/assisted-installer-deepdive/kube/config-<spoke> get nodes,clusterversion,datasciencecluster
 ```

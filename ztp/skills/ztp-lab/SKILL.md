@@ -35,7 +35,7 @@ Run everything from `$REPO_DIR`, as root.
 | Spokes | `spoke01` = `10.17.3.30`, MAC `ba:bb:cc:11:90:20`, OpenShift 5.0.1, profile `sno-odh` (removed, folder kept, line commented); `spoke02` = `10.17.3.31`, MAC `ba:bb:cc:11:91:20`, OpenShift 4.22.22, profile `sno-rhoai`. VMs `<spoke>-node0`, 16 vCPU / 48 GiB, disks vda 120 GiB + vdb 100 GiB (LVM) |
 | BMC | sushy-tools (service `sushy-tools`, Quadlet), `http://10.17.3.1:8100`, user `admin`, password `/etc/sushy/bmc-password` (never print it). Address in Git: `redfish-virtualmedia+http://10.17.3.1:8100/redfish/v1/Systems/<vm-name>` |
 | Git | Argo CD Applications `clusters` (`siteconfig/`) and `policies` (`policies/`), repo and branch shown by `oc -n openshift-gitops get applications.argoproj.io -o custom-columns=APP:.metadata.name,REV:.spec.source.targetRevision` |
-| Spoke credentials | on the hub: Secrets `<spoke>-admin-kubeconfig` and `<spoke>-admin-password` in the namespace `<spoke>` |
+| Credentials | hub: `/opt/assisted-installer-deepdive/kube/config-hub-cluster`, `.../credentials/pwd-hub-cluster`; spokes, same place and names: `kube/config-<spoke>`, `credentials/pwd-<spoke>`, written by `scripts/spoke-credentials.sh <spoke>` from the Secrets `<spoke>-admin-kubeconfig` / `<spoke>-admin-password` of the hub (run it after each install, `--remove` after a removal). Never print the passwords |
 | Memory | hub + one spoke = 96 GiB of 128: **one spoke at a time**; stop Ollama (`systemctl stop ollama`) before installing a spoke, after asking |
 
 ## Long steps: detached, polled
@@ -80,10 +80,14 @@ Provisioning, PolicyGenerator plugin in Argo CD. Then `scripts/bootstrap-gitops.
 ### 3. Remove or replace a spoke (README part 8)
 1. Comment its line in `siteconfig/kustomization.yaml`, commit, push (with agreement), refresh Argo CD.
    The hub deletes the ClusterInstance, the namespace and all its objects and detaches the cluster in ~2 min.
+   Delete its stored credentials: `scripts/spoke-credentials.sh <spoke> --remove`.
 2. The VM keeps running (detached BareMetalHost): `terraform -chdir=lab/terraform/spoke workspace select <ws>`
    then `destroy`; remove `/etc/dnsmasq.d/ztp-<spoke>.conf`; delete the ISO copy
    `virsh vol-list default | grep boot-` (name ends with the UUID of the VM). Ask before destroying unless asked.
 3. Replacing = removal commit, then add the new spoke (procedure 2). One spoke at a time (memory).
+
+After `ztp-done`, store the credentials: `scripts/spoke-credentials.sh <spoke>`, then check the spoke itself with
+`oc --kubeconfig /opt/assisted-installer-deepdive/kube/config-<spoke> get nodes,clusterversion,datasciencecluster`.
 
 ### 4. Configuration (policies)
 - Generators: `policies/sno-odh.yaml` (OpenShift 5.0: LVMS `stable-5.0`, Open Data Hub 2.35 from the 4.22

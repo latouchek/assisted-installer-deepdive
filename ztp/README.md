@@ -114,6 +114,7 @@ does not have. This version follows the current way:
 | Second spoke | SNO `spoke02.lab.test`, VM `spoke02-node0`, `10.17.3.31`, same size, OpenShift 4.22.22, OpenShift AI 3.5.4, S3 object storage (ODF 4.22 Multicloud Object Gateway) |
 | BMC | sushy-tools on the host, `http://10.17.3.1:8100`, one Redfish system per allowed VM |
 | Git | This repository on GitHub, read by Argo CD over HTTPS |
+| Credentials | Next to each other in the deepdive repository (folders ignored by Git): hub `kube/config-hub-cluster` and `credentials/pwd-hub-cluster`, each spoke `kube/config-<spoke>` and `credentials/pwd-<spoke>` (`scripts/spoke-credentials.sh`) |
 
 The hub and one spoke use 96 GiB of the 128: stop memory-hungry services on the host (a local LLM
 server, for example) while the lab runs. The two spokes never run at the same time: spoke02 replaces
@@ -127,7 +128,8 @@ lab/          the fake bare metal: spoke VM (terraform), Redfish emulator, DNS r
 siteconfig/   day 1, read by Argo CD: which clusters exist (ClusterImageSet + one folder per cluster)
 policies/     day 2, read by Argo CD: the configuration of the clusters (PolicyGenerator)
 deployment/   the Argo CD objects that connect the hub to siteconfig/ and policies/
-scripts/      prepare-hub.sh, create-spoke-secrets.sh, bootstrap-gitops.sh, status.sh, rhoai-project.sh
+scripts/      prepare-hub.sh, create-spoke-secrets.sh, bootstrap-gitops.sh, status.sh, spoke-credentials.sh,
+              rhoai-project.sh
 skills/       ztp-lab, a skill that lets an AI agent drive this lab
 ```
 
@@ -493,9 +495,11 @@ journalctl -u sushy-tools | grep -E 'POST|PATCH'
 ### Step 9. Check the spoke
 
 ```bash
-oc -n spoke01 extract secret/spoke01-admin-kubeconfig --keys=kubeconfig --to=- > /tmp/spoke01.kubeconfig
-oc --kubeconfig /tmp/spoke01.kubeconfig get nodes,clusterversion
-oc --kubeconfig /tmp/spoke01.kubeconfig get storageclass,datasciencecluster
+scripts/spoke-credentials.sh spoke01
+export KUBECONFIG=/opt/assisted-installer-deepdive/kube/config-spoke01
+oc get nodes,clusterversion
+oc get storageclass,datasciencecluster
+export KUBECONFIG=/opt/assisted-installer-deepdive/kube/config-hub-cluster        # back to the hub
 ```
 
 Expected:
@@ -535,7 +539,19 @@ ztp-policies.sno-odh-odh-operator   inform               Compliant          49m
 The Open Data Hub dashboard is at `https://odh-dashboard-opendatahub.apps.spoke01.lab.test` (log in with
 kubeadmin of the spoke).
 
-The kubeadmin password is in the Secret `spoke01-admin-password` of the same namespace.
+### How it works: where the credentials of a spoke are
+
+The hub keeps the credentials of every cluster it installs, in two Secrets of the namespace of the
+cluster: `spoke01-admin-kubeconfig` and `spoke01-admin-password`. `scripts/spoke-credentials.sh` copies them
+next to the credentials of the hub, with the same names, readable by root only:
+
+```text
+/opt/assisted-installer-deepdive/kube/config-hub-cluster         /opt/assisted-installer-deepdive/credentials/pwd-hub-cluster
+/opt/assisted-installer-deepdive/kube/config-spoke01             /opt/assisted-installer-deepdive/credentials/pwd-spoke01
+```
+
+Both folders are ignored by Git in the deepdive repository. The console of the spoke is
+`https://console-openshift-console.apps.spoke01.lab.test` (user kubeadmin, password in `pwd-spoke01`).
 
 ---
 
@@ -581,6 +597,7 @@ VM is still running, with its IP address and its DNS records: the next step remo
 terraform -chdir=lab/terraform/spoke workspace select default      # the state of spoke01
 terraform -chdir=lab/terraform/spoke destroy
 rm /etc/dnsmasq.d/ztp-spoke01.conf && systemctl restart dnsmasq
+scripts/spoke-credentials.sh spoke01 --remove      # kube/config-spoke01 and credentials/pwd-spoke01
 virsh vol-list default | grep boot-         # the ISO copied by sushy-tools when the hub inserted it
 virsh vol-delete --pool default <boot-...-iso-<uuid of spoke01>.img>
 ```
@@ -718,10 +735,10 @@ Reference run (2026-12-07), from the commit of Step 13 (08:15:33):
 | +49 min | ClusterGroupUpgrade `Completed`, label `ztp-done` |
 
 ```bash
-oc -n spoke02 extract secret/spoke02-admin-kubeconfig --keys=kubeconfig --to=- > /tmp/spoke02.kubeconfig
-oc --kubeconfig /tmp/spoke02.kubeconfig get nodes,clusterversion
-oc --kubeconfig /tmp/spoke02.kubeconfig get storageclass,datasciencecluster
-oc --kubeconfig /tmp/spoke02.kubeconfig get csv -n redhat-ods-operator
+scripts/spoke-credentials.sh spoke02
+oc --kubeconfig /opt/assisted-installer-deepdive/kube/config-spoke02 get nodes,clusterversion
+oc --kubeconfig /opt/assisted-installer-deepdive/kube/config-spoke02 get storageclass,datasciencecluster
+oc --kubeconfig /opt/assisted-installer-deepdive/kube/config-spoke02 get csv -n redhat-ods-operator
 ```
 
 Expected:
@@ -757,8 +774,17 @@ ztp-policies.sno-rhoai-odf-operator     inform               Compliant
 ztp-policies.sno-rhoai-operator         inform               Compliant
 ```
 
-The dashboard of OpenShift AI is at `https://rh-ai.apps.spoke02.lab.test` (user kubeadmin, password in the
-Secret `spoke02-admin-password` of the namespace `spoke02` on the hub).
+`scripts/spoke-credentials.sh spoke02` prints where it stored the credentials:
+
+```text
+kubeconfig: /opt/assisted-installer-deepdive/kube/config-spoke02 (https://api.spoke02.lab.test:6443)
+password:   /opt/assisted-installer-deepdive/credentials/pwd-spoke02 (user kubeadmin)
+console:    https://console-openshift-console.apps.spoke02.lab.test
+Use it:     export KUBECONFIG=/opt/assisted-installer-deepdive/kube/config-spoke02
+```
+
+The dashboard of OpenShift AI is at `https://rh-ai.apps.spoke02.lab.test` (user kubeadmin, password in
+`/opt/assisted-installer-deepdive/credentials/pwd-spoke02`).
 
 ---
 
@@ -1007,8 +1033,8 @@ while the object exists but has not reached the expected status, or
 On the spoke, the configuration policy controller reports the same in more detail:
 
 ```bash
-oc --kubeconfig /tmp/spoke02.kubeconfig get configurationpolicies -A
-oc --kubeconfig /tmp/spoke02.kubeconfig -n open-cluster-management-agent-addon logs deploy/config-policy-controller --tail=100
+oc --kubeconfig /opt/assisted-installer-deepdive/kube/config-spoke02 get configurationpolicies -A
+oc --kubeconfig /opt/assisted-installer-deepdive/kube/config-spoke02 -n open-cluster-management-agent-addon logs deploy/config-policy-controller --tail=100
 ```
 
 A policy with a `status` check that never becomes compliant is often an operator that is installed but
@@ -1020,7 +1046,7 @@ For a support case, `must-gather` with the ACM image collects the hub side, and 
 
 ```bash
 oc adm must-gather --image=registry.redhat.io/rhacm2/acm-must-gather-rhel9:v5.0 --dest-dir=hub-must-gather
-oc --kubeconfig /tmp/spoke02.kubeconfig adm must-gather --dest-dir=spoke02-must-gather
+oc --kubeconfig /opt/assisted-installer-deepdive/kube/config-spoke02 adm must-gather --dest-dir=spoke02-must-gather
 ```
 
 ---
