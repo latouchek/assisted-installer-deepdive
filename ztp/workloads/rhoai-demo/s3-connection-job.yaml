@@ -1,7 +1,8 @@
 # The S3 connection of the project, in the format of the OpenShift AI dashboard. Its keys are generated on the
 # spoke by NooBaa when the bucket is created, so they cannot be in Git: this Job, which is in Git, builds the
 # connection on the spoke from the Secret and the ConfigMap of the ObjectBucketClaim.
-# It is an Argo CD hook: it runs at each sync, after the bucket (wave 1), before the workbench (wave 4).
+# Wave 2: after the bucket (wave 1), before the workbench (wave 4), whose webhook wants the connection to exist.
+# Argo CD waits for the Job to complete before the next wave.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -42,8 +43,8 @@ kind: Job
 metadata:
   name: s3-connection
   annotations:
-    argocd.argoproj.io/hook: Sync
-    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    # A Job cannot be changed once created: Argo CD deletes and re-creates it when Git changes, which runs it again
+    argocd.argoproj.io/sync-options: Replace=true
     argocd.argoproj.io/sync-wave: "2"
 spec:
   backoffLimit: 6

@@ -1,14 +1,14 @@
 # The model: MNIST (handwritten digits, 28x28 grey image in, 10 scores out), in ONNX format, from the public
 # ONNX model zoo, copied into the bucket where the inference service reads it. OpenVINO Model Server wants a
 # version directory: models/mnist/1/model.onnx.
-# An Argo CD hook as well (wave 3, after the connection); it uses the keys of the bucket directly.
+# Wave 3, after the connection; it uses the keys of the bucket directly.
 apiVersion: batch/v1
 kind: Job
 metadata:
   name: model-upload
   annotations:
-    argocd.argoproj.io/hook: Sync
-    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    # A Job cannot be changed once created: Argo CD deletes and re-creates it when Git changes, which runs it again
+    argocd.argoproj.io/sync-options: Replace=true
     argocd.argoproj.io/sync-wave: "3"
 spec:
   backoffLimit: 6
