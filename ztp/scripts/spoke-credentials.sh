@@ -5,12 +5,12 @@
 # <dir> is the assisted-installer-deepdive repository, where the hub keeps kube/config-hub-cluster and
 # credentials/pwd-hub-cluster; both folders are ignored by Git there. Files are readable by root only.
 #
-# Usage: scripts/spoke-credentials.sh [spoke]            default: spoke02
+# Usage: scripts/spoke-credentials.sh [spoke]            default: spoke03
 #        scripts/spoke-credentials.sh <spoke> --remove   delete the files of a removed spoke
 # Variable: CREDS_DIR (default /opt/assisted-installer-deepdive). Needs oc logged in to the hub, except
 # with --remove.
 set -euo pipefail
-SPOKE=${1:-spoke02}
+SPOKE=${1:-spoke03}
 ACTION=${2:-}
 DIR=${CREDS_DIR:-/opt/assisted-installer-deepdive}
 KUBE=$DIR/kube/config-$SPOKE
