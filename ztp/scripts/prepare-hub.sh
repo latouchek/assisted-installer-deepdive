@@ -23,8 +23,9 @@ wait_for() {
   log "OK: $what"
 }
 csv_ok() {   # csv_ok <namespace> <package>: the CSV of the package's Subscription has succeeded
+  # (full resource name: once ACM is installed, "subscription" alone means the ACM Subscription kind)
   local csv
-  csv=$(oc -n "$1" get subscription "$2" -o jsonpath='{.status.installedCSV}' 2>/dev/null) || return 1
+  csv=$(oc -n "$1" get subscriptions.operators.coreos.com "$2" -o jsonpath='{.status.installedCSV}' 2>/dev/null) || return 1
   [ -n "$csv" ] && [ "$(oc -n "$1" get csv "$csv" -o jsonpath='{.status.phase}' 2>/dev/null)" = Succeeded ]
 }
 
@@ -58,7 +59,7 @@ oc apply -f hub/provisioning.yaml >/dev/null
 wait_for 900 "metal3 (Ironic, bare metal operator)" oc -n openshift-machine-api rollout status deployment/metal3 --timeout=10s
 
 log "5. PolicyGenerator plugin in Argo CD"
-acm=$(oc -n open-cluster-management get subscription advanced-cluster-management -o jsonpath='{.status.installedCSV}')
+acm=$(oc -n open-cluster-management get subscriptions.operators.coreos.com advanced-cluster-management -o jsonpath='{.status.installedCSV}')
 tag=v$(echo "$acm" | sed -E 's/.*\.v([0-9]+\.[0-9]+).*/\1/')       # advanced-cluster-management.v2.16.1 -> v2.16
 wait_for 600 "Argo CD instance openshift-gitops" oc -n openshift-gitops get argocd openshift-gitops
 oc -n openshift-gitops patch argocd openshift-gitops --type merge \

@@ -12,11 +12,12 @@ REV=${1:-main}
 REPO=${GIT_REPO:-https://github.com/latouchek/ztp-blog.git}
 oc whoami >/dev/null
 
-oc apply -k deployment/ >/dev/null
-for app in clusters policies; do
-  oc -n openshift-gitops patch application "$app" --type merge \
-    -p "{\"spec\":{\"source\":{\"repoURL\":\"$REPO\",\"targetRevision\":\"$REV\"}}}" >/dev/null
-done
+# Repository and branch are set before the Applications are created: with automated sync, Argo CD
+# would otherwise start syncing main right away.
+oc kustomize deployment/ \
+  | sed -e "s|repoURL: https://github.com/latouchek/ztp-blog.git|repoURL: $REPO|" \
+        -e "s|targetRevision: main|targetRevision: $REV|" \
+  | oc apply -f - >/dev/null
 echo "Argo CD follows $REPO, branch $REV:"
 oc -n openshift-gitops get applications.argoproj.io clusters policies \
   -o custom-columns=APP:.metadata.name,PATH:.spec.source.path,REVISION:.spec.source.targetRevision,SYNC:.status.sync.status,HEALTH:.status.health.status
