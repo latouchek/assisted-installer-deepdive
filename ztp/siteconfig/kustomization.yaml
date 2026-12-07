@@ -4,4 +4,4 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - clusterimagesets.yaml
-  - spoke01
+  # - spoke01            # removed on 2026-12-07: Argo CD prunes its ClusterInstance
