@@ -14,10 +14,10 @@
 # Every object is written with server-side apply (PATCH, Content-Type application/apply-patch+yaml): the
 # same call creates or updates, so the script can be run again.
 #
-# Usage: scripts/rhoai-project.sh [spoke] [project]       defaults: spoke02 demo-ai
+# Usage: scripts/rhoai-project.sh [spoke] [project]       defaults: spoke03 demo-ai
 # Needs oc logged in to the hub (KUBECONFIG), the spoke with the profile sno-rhoai compliant.
 set -euo pipefail
-SPOKE=${1:-spoke02}
+SPOKE=${1:-spoke03}
 P=${2:-demo-ai}
 WB=${WB:-workbench}                         # name of the workbench
 IMAGE_STREAM=${IMAGE_STREAM:-s2i-generic-data-science-notebook}
