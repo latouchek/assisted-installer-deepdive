@@ -10,7 +10,7 @@ metadata:
   hermes:
     tags: [OpenShift, SNO, AssistedInstaller, KVM, libvirt, Terraform, OLM, Operators, OpenShiftAI, RHOAI, ODF, NooBaa, S3]
     category: devops
-    related_skills: []
+    related_skills: [ztp-lab]
 ---
 
 # Assisted Installer lab (KVM + Terraform + REST API)
