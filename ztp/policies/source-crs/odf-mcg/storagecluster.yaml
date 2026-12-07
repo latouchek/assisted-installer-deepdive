@@ -1,0 +1,19 @@
+# Multicloud Object Gateway in standalone mode: NooBaa alone, its database on LVM Storage (lvms-vg1), a
+# PV pool as default backing store. Result: the StorageClass openshift-storage.noobaa.io for
+# ObjectBucketClaims, and the S3 endpoint http://s3.openshift-storage.svc (route s3 from outside).
+apiVersion: ocs.openshift.io/v1
+kind: StorageCluster
+metadata:
+  name: ocs-storagecluster
+  namespace: openshift-storage
+  annotations:
+    uninstall.ocs.openshift.io/cleanup-policy: delete
+    uninstall.ocs.openshift.io/mode: graceful
+spec:
+  resourceProfile: lean
+  multiCloudGateway:
+    dbStorageClassName: lvms-vg1
+    reconcileStrategy: standalone
+    disableLoadBalancerService: true
+status:
+  phase: Ready                     # check: compliant once NooBaa and its backing store are ready

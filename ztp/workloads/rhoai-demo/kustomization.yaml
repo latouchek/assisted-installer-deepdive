@@ -1,0 +1,18 @@
+# Workload rhoai-demo: an OpenShift AI data science project with a workbench, a pipeline server and an
+# inference service, deployed by Argo CD of the hub on every spoke labelled ztp-workloads=rhoai-demo
+# (deployment/workloads-appset.yaml). The annotation argocd.argoproj.io/sync-wave of each object orders the
+# sync: Argo CD applies a wave, waits for it to be healthy, then goes to the next one.
+#   0 project  1 bucket, remote LLM  2 S3 connection  3 model  4 workbench, pipeline server, runtime  5 inference service
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: rhoai-demo
+resources:
+  - project.yaml
+  - bucket.yaml
+  - remote-llm.yaml
+  - s3-connection-job.yaml
+  - model-upload-job.yaml
+  - workbench.yaml
+  - pipeline-server.yaml
+  - serving-runtime.yaml
+  - inference-service.yaml

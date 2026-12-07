@@ -1,0 +1,159 @@
+# Third layer of ZTP, the workloads: Argo CD of the hub deploys workloads/ on the spokes (push model).
+# This file registers the spokes in Argo CD and gives it rights on them:
+#   1. Placement rhoai-demo: the spokes whose ManagedCluster has the label ztp-workloads=rhoai-demo (set by
+#      extraLabels in their ClusterInstance)
+#   2. GitOpsCluster: ACM creates an Argo CD cluster Secret for each of them, reached through the
+#      cluster-proxy add-on, with the token of the ManagedServiceAccount argocd-application-manager
+#   3. a Policy, evaluated on the hub, that creates for each of them that ManagedServiceAccount (a service
+#      account on the spoke, token rotated by ACM) and a ClusterPermission (its RBAC on the spoke)
+---
+# The Placements of openshift-gitops see the clusters of the cluster set "global"
+apiVersion: cluster.open-cluster-management.io/v1beta2
+kind: ManagedClusterSetBinding
+metadata:
+  name: global
+  namespace: openshift-gitops
+spec:
+  clusterSet: global
+---
+apiVersion: cluster.open-cluster-management.io/v1beta1
+kind: Placement
+metadata:
+  name: rhoai-demo
+  namespace: openshift-gitops
+spec:
+  predicates:
+    - requiredClusterSelector:
+        labelSelector:
+          matchLabels:
+            ztp-workloads: rhoai-demo
+  tolerations:
+    - key: cluster.open-cluster-management.io/unreachable
+      operator: Exists
+    - key: cluster.open-cluster-management.io/unavailable
+      operator: Exists
+---
+apiVersion: apps.open-cluster-management.io/v1beta1
+kind: GitOpsCluster
+metadata:
+  name: rhoai-demo
+  namespace: openshift-gitops
+spec:
+  argoServer:
+    argoNamespace: openshift-gitops
+  placementRef:
+    apiVersion: cluster.open-cluster-management.io/v1beta1
+    kind: Placement
+    name: rhoai-demo
+  managedServiceAccountRef: argocd-application-manager
+  # The policy template ACM can generate creates an empty ClusterPermission (no rights): the Policy below
+  # replaces it.
+  createPolicyTemplate: false
+---
+# For each spoke of the Placement: the service account of Argo CD and its rights. The template runs on the
+# hub ({{ }} is evaluated where the policy is enforced: the hub, local-cluster) and loops over the
+# PlacementDecisions of the Placement rhoai-demo.
+#
+# Rights on the spoke: read everything (Argo CD watches every kind of resource of a cluster it manages),
+# write only the kinds that workloads/ deploys. Creating a Role needs the rights the Role grants, hence
+# secrets and configmaps in the write list.
+apiVersion: policy.open-cluster-management.io/v1
+kind: Policy
+metadata:
+  name: argocd-access-rhoai-demo
+  namespace: openshift-gitops
+  annotations:
+    policy.open-cluster-management.io/description: Service account and RBAC of Argo CD on the spokes of the Placement rhoai-demo
+spec:
+  remediationAction: enforce
+  disabled: false
+  policy-templates:
+    - objectDefinition:
+        apiVersion: policy.open-cluster-management.io/v1
+        kind: ConfigurationPolicy
+        metadata:
+          name: argocd-access-rhoai-demo
+        spec:
+          remediationAction: enforce
+          severity: medium
+          pruneObjectBehavior: DeleteIfCreated
+          object-templates-raw: |
+            {{- range $pd := (lookup "cluster.open-cluster-management.io/v1beta1" "PlacementDecision" "openshift-gitops" "" "cluster.open-cluster-management.io/placement=rhoai-demo").items }}
+            {{- range $d := $pd.status.decisions }}
+            - complianceType: musthave
+              objectDefinition:
+                apiVersion: authentication.open-cluster-management.io/v1beta1
+                kind: ManagedServiceAccount
+                metadata:
+                  name: argocd-application-manager
+                  namespace: {{ $d.clusterName }}
+                spec:
+                  rotation: {}
+            - complianceType: musthave
+              objectDefinition:
+                apiVersion: rbac.open-cluster-management.io/v1alpha1
+                kind: ClusterPermission
+                metadata:
+                  name: argocd-workloads
+                  namespace: {{ $d.clusterName }}
+                spec:
+                  clusterRole:
+                    rules:
+                      - apiGroups: ["*"]
+                        resources: ["*"]
+                        verbs: ["get", "list", "watch"]
+                      - apiGroups: [""]
+                        resources: ["namespaces", "serviceaccounts", "persistentvolumeclaims", "secrets", "configmaps", "services"]
+                        verbs: ["create", "update", "patch", "delete"]
+                      - apiGroups: ["batch"]
+                        resources: ["jobs"]
+                        verbs: ["create", "update", "patch", "delete"]
+                      - apiGroups: ["rbac.authorization.k8s.io"]
+                        resources: ["roles", "rolebindings"]
+                        verbs: ["create", "update", "patch", "delete"]
+                      - apiGroups: ["objectbucket.io"]
+                        resources: ["objectbucketclaims"]
+                        verbs: ["create", "update", "patch", "delete"]
+                      - apiGroups: ["kubeflow.org"]
+                        resources: ["notebooks"]
+                        verbs: ["create", "update", "patch", "delete"]
+                      - apiGroups: ["datasciencepipelinesapplications.opendatahub.io"]
+                        resources: ["datasciencepipelinesapplications"]
+                        verbs: ["create", "update", "patch", "delete"]
+                      - apiGroups: ["serving.kserve.io"]
+                        resources: ["servingruntimes", "inferenceservices"]
+                        verbs: ["create", "update", "patch", "delete"]
+                  clusterRoleBinding:
+                    subject:
+                      kind: ServiceAccount
+                      name: argocd-application-manager
+                      namespace: open-cluster-management-agent-addon
+            {{- end }}
+            {{- end }}
+---
+# The policy is enforced on the hub itself (local-cluster)
+apiVersion: cluster.open-cluster-management.io/v1beta1
+kind: Placement
+metadata:
+  name: argocd-access-hub
+  namespace: openshift-gitops
+spec:
+  predicates:
+    - requiredClusterSelector:
+        labelSelector:
+          matchLabels:
+            local-cluster: "true"
+---
+apiVersion: policy.open-cluster-management.io/v1
+kind: PlacementBinding
+metadata:
+  name: argocd-access-rhoai-demo
+  namespace: openshift-gitops
+placementRef:
+  apiGroup: cluster.open-cluster-management.io
+  kind: Placement
+  name: argocd-access-hub
+subjects:
+  - apiGroup: policy.open-cluster-management.io
+    kind: Policy
+    name: argocd-access-rhoai-demo

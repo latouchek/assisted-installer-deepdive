@@ -8,3 +8,6 @@ resources:
   - policies-app-project.yaml
   - clusters-app.yaml
   - policies-app.yaml
+  # Workloads: Argo CD pushes workloads/ to the spokes selected by their label ztp-workloads
+  - workloads-access.yaml
+  - workloads-appset.yaml

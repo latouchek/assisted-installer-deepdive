@@ -1,0 +1,46 @@
+# The model: MNIST (handwritten digits, 28x28 grey image in, 10 scores out), in ONNX format, from the public
+# ONNX model zoo, copied into the bucket where the inference service reads it. OpenVINO Model Server wants a
+# version directory: models/mnist/1/model.onnx.
+# Wave 3, after the connection; it uses the keys of the bucket directly.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: model-upload
+  annotations:
+    # A Job cannot be changed once created: Argo CD deletes and re-creates it (Force + Replace) when Git
+    # changes, which runs it again
+    argocd.argoproj.io/sync-options: Force=true,Replace=true
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: upload
+          image: registry.redhat.io/ubi9/python-312:latest
+          env:
+            - name: MODEL_URL
+              value: https://github.com/onnx/models/raw/main/validated/vision/classification/mnist/model/mnist-12.onnx
+            - name: MODEL_KEY
+              value: models/mnist/1/model.onnx
+          envFrom:
+            - secretRef:
+                name: rhoai-demo-bucket            # AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+            - configMapRef:
+                name: rhoai-demo-bucket            # BUCKET_NAME, BUCKET_HOST, BUCKET_PORT
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              pip install --quiet --no-cache-dir boto3
+              python3 - <<'PY'
+              import os, urllib.request, boto3
+              s3 = boto3.client("s3", endpoint_url="http://s3.openshift-storage.svc", region_name="us-east-1")
+              bucket, key = os.environ["BUCKET_NAME"], os.environ["MODEL_KEY"]
+              data = urllib.request.urlopen(os.environ["MODEL_URL"], timeout=60).read()
+              s3.put_object(Bucket=bucket, Key=key, Body=data)
+              size = s3.head_object(Bucket=bucket, Key=key)["ContentLength"]
+              print(f"s3://{bucket}/{key}: {size} bytes")
+              PY

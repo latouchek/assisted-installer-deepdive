@@ -7,4 +7,5 @@ resources:
   - namespaces.yaml
 generators:
   - sno-odh.yaml   # OpenShift 5.0 clusters: LVM Storage + Open Data Hub
-  - sno-rhoai.yaml # OpenShift 4.22 clusters: LVM Storage + OpenShift AI
+  - sno-rhoai.yaml # OpenShift 4.22 clusters: LVM Storage + OpenShift AI + S3
+  - bond2-trunk.yaml # clusters with bond2 on the trunk: NMState + VLAN 21 (label ztp-network)

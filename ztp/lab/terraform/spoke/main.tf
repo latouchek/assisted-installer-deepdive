@@ -43,8 +43,15 @@ variable "network" {
 }
 
 variable "mac" {
-  type    = string
-  default = "ba:bb:cc:11:90:20"
+  type        = string
+  default     = "ba:bb:cc:11:90:20"
+  description = "first NIC (ens3), on var.network: the machine network of the cluster"
+}
+
+variable "extra_nics" {
+  type        = list(object({ mac = string, network = string, port_group = optional(string) }))
+  default     = []
+  description = "more NICs, in order (ens4, ens5...); port_group = a port group of an Open vSwitch network (vlan-all = trunk)"
 }
 
 variable "vcpu" {
@@ -126,11 +133,18 @@ resource "libvirt_domain" "spoke" {
       },
     ]
 
-    interfaces = [{
-      mac    = { address = var.mac }
-      model  = { type = "virtio" }
-      source = { network = { network = var.network } }
-    }]
+    interfaces = concat(
+      [{
+        mac    = { address = var.mac }
+        model  = { type = "virtio" }
+        source = { network = { network = var.network } }
+      }],
+      [for n in var.extra_nics : {
+        mac    = { address = n.mac }
+        model  = { type = "virtio" }
+        source = { network = { network = n.network, port_group = n.port_group } }
+      }]
+    )
 
     graphics = [{ vnc = { listen = "0.0.0.0", auto_port = true } }]
     serials  = [{ target = { type = "isa-serial", port = 0 } }]

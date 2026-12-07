@@ -1,0 +1,40 @@
+# Model server: OpenVINO Model Server, from the template kserve-ovms that OpenShift AI 3.5 provides in
+# redhat-ods-applications (oc -n redhat-ods-applications get template kserve-ovms -o yaml). It serves the
+# formats below over the KServe v2 protocol, REST on port 8888.
+apiVersion: serving.kserve.io/v1alpha1
+kind: ServingRuntime
+metadata:
+  name: kserve-ovms
+  labels:
+    opendatahub.io/dashboard: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+    openshift.io/display-name: OpenVINO Model Server
+    opendatahub.io/runtime-version: v2026.1.0
+    opendatahub.io/template-name: kserve-ovms
+    opendatahub.io/apiProtocol: REST
+spec:
+  annotations:
+    opendatahub.io/kserve-runtime: ovms
+    prometheus.io/path: /metrics
+    prometheus.io/port: "8888"
+  multiModel: false
+  protocolVersions: [v2, grpc-v2]
+  supportedModelFormats:
+    - {name: openvino_ir, version: opset13, autoSelect: true}
+    - {name: onnx, version: "1"}
+    - {name: tensorflow, version: "2", autoSelect: true}
+    - {name: pytorch, version: "2", autoSelect: true}
+  containers:
+    - name: kserve-container
+      image: registry.redhat.io/rhoai/odh-openvino-model-server-rhel9@sha256:d2e40c07901f48324fae651d757345b44ce6602cec041c64aee2b699a95e4185
+      args:
+        - --model_name={{.Name}}
+        - --port=8001
+        - --rest_port=8888
+        - --model_path=/mnt/models
+        - --file_system_poll_wait_seconds=0
+        - --metrics_enable
+      ports:
+        - containerPort: 8888
+          protocol: TCP

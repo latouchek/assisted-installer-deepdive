@@ -1,0 +1,10 @@
+# Starts the NMState handler on the nodes and creates the APIs NodeNetworkConfigurationPolicy (desired
+# state) and NodeNetworkState (actual state of each node). Only one, named nmstate.
+apiVersion: nmstate.io/v1
+kind: NMState
+metadata:
+  name: nmstate
+status:
+  conditions:
+    - type: Available
+      status: "True"
