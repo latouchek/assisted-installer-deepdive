@@ -1,0 +1,51 @@
+# Policies for the clusters labelled ztp-profile=sno-rhoai (spoke02): OpenShift 4.22 with LVM Storage and
+# Red Hat OpenShift AI 3.5. Same rules as sno-odh.yaml: "inform" policies, applied in enforce mode by TALM
+# wave after wave, with "status" fields as checks.
+apiVersion: policy.open-cluster-management.io/v1
+kind: PolicyGenerator
+metadata:
+  name: sno-rhoai
+placementBindingDefaults:
+  name: sno-rhoai-placement-binding
+policyDefaults:
+  namespace: ztp-policies
+  placement:
+    name: sno-rhoai-placement
+    labelSelector:
+      ztp-profile: sno-rhoai
+  remediationAction: inform
+  severity: medium
+  complianceType: musthave
+  evaluationInterval:
+    compliant: 10m
+    noncompliant: 10s
+policies:
+  - name: sno-rhoai-lvm-operator
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "10"
+    manifests:
+      - path: source-crs/lvm/operator.yaml
+        # Same manifests as the OpenShift 5.0 clusters, with the channel of the 4.22 catalog
+        patches:
+          - apiVersion: operators.coreos.com/v1alpha1
+            kind: Subscription
+            metadata:
+              name: lvms-operator
+              namespace: openshift-lvm-storage
+            spec:
+              channel: stable-4.22
+  - name: sno-rhoai-lvm-storage
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "20"
+    manifests:
+      - path: source-crs/lvm/lvmcluster.yaml
+  - name: sno-rhoai-operator
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "30"
+    manifests:
+      - path: source-crs/rhoai/operator.yaml
+  - name: sno-rhoai-config
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "40"
+    manifests:
+      - path: source-crs/rhoai/datasciencecluster.yaml
