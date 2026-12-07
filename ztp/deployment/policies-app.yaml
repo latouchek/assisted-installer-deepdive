@@ -8,6 +8,7 @@ spec:
   project: ztp-policies
   destination:
     server: https://kubernetes.default.svc
+    namespace: ztp-policies        # default namespace; the AppProject only allows ztp-*
   source:
     repoURL: https://github.com/latouchek/ztp-blog.git
     targetRevision: main
