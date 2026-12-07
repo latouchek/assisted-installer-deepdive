@@ -17,6 +17,10 @@ spec:
   predictor:
     minReplicas: 1
     maxReplicas: 1
+    # One node with little CPU left: stop the old pod before starting the new one on an update (the default
+    # rolling update would wait for room for both)
+    deploymentStrategy:
+      type: Recreate
     model:
       runtime: kserve-ovms
       modelFormat:
