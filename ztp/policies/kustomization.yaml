@@ -1,0 +1,9 @@
+# Day 2: the configuration the clusters must have, as ACM policies. Argo CD runs kustomize with the
+# PolicyGenerator plugin (hub/argocd-policy-generator-patch.yaml): each generator file below becomes
+# Policy, Placement and PlacementBinding objects in the namespace ztp-policies.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespaces.yaml
+generators:
+  - sno-ai.yaml

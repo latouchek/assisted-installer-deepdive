@@ -1,0 +1,49 @@
+# Policies for the clusters labelled ztp-profile=sno-ai (siteconfig/<cluster>/clusterinstance.yaml,
+# extraLabels): LVM Storage, then Open Data Hub, the upstream of OpenShift AI.
+#
+# GitOps ZTP rules:
+# - every policy is "inform": on its own it only reports. When a new cluster joins, TALM copies the
+#   policies bound to it into enforce mode, one at a time, in the order of the ztp-deploy-wave
+#   annotation (low first), and waits for each one to be compliant before the next. Then it labels
+#   the cluster ztp-done.
+# - a "status" field in a manifest is a check: the policy is compliant only when the object reaches
+#   that status (operator installed, LVMCluster Ready...). This is what makes the waves wait.
+apiVersion: policy.open-cluster-management.io/v1
+kind: PolicyGenerator
+metadata:
+  name: sno-ai
+placementBindingDefaults:
+  name: sno-ai-placement-binding
+policyDefaults:
+  namespace: ztp-policies
+  placement:
+    name: sno-ai-placement         # one Placement shared by all the policies of this file
+    labelSelector:
+      ztp-profile: sno-ai
+  remediationAction: inform
+  severity: medium
+  complianceType: musthave
+  evaluationInterval:
+    compliant: 10m
+    noncompliant: 10s
+policies:
+  - name: sno-ai-lvm-operator
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "10"
+    manifests:
+      - path: source-crs/lvm/operator.yaml
+  - name: sno-ai-lvm-storage
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "20"
+    manifests:
+      - path: source-crs/lvm/lvmcluster.yaml
+  - name: sno-ai-odh-operator
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "30"
+    manifests:
+      - path: source-crs/odh/operator.yaml
+  - name: sno-ai-odh-config
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "40"
+    manifests:
+      - path: source-crs/odh/datasciencecluster.yaml

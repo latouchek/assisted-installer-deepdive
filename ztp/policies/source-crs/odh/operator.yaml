@@ -1,0 +1,55 @@
+# Open Data Hub, the upstream of OpenShift AI. OpenShift AI (rhods-operator) is not published for
+# OpenShift 5.0 yet (December 2026), and neither is opendatahub-operator in the 5.0 community catalog:
+# the public community index of 4.22 is added as a second catalog. Channel fast = ODH 2.35, the
+# generation of OpenShift AI 2.25 (DataScienceCluster v1, KServe RawDeployment).
+apiVersion: operators.coreos.com/v1alpha1
+kind: CatalogSource
+metadata:
+  name: community-operators-v422
+  namespace: openshift-marketplace
+spec:
+  sourceType: grpc
+  image: registry.access.redhat.com/redhat/community-operator-index:v4.22
+  displayName: Community Operators (4.22 index)
+  publisher: Red Hat
+  updateStrategy:
+    registryPoll:
+      interval: 60m
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: opendatahub-operator
+  namespace: openshift-operators
+spec:
+  name: opendatahub-operator
+  channel: fast
+  source: community-operators-v422
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Automatic
+status:
+  state: AtLatestKnown
+---
+# The model-registry-ui container of the dashboard reads the TLS profile of the cluster APIServer, which
+# the ODH 2.35 manifests do not allow: read-only access for the dashboard service account.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: odh-dashboard-read-apiserver
+rules:
+  - apiGroups: ["config.openshift.io"]
+    resources: ["apiservers"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: odh-dashboard-read-apiserver
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: odh-dashboard-read-apiserver
+subjects:
+  - kind: ServiceAccount
+    name: odh-dashboard
+    namespace: opendatahub

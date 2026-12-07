@@ -1,7 +1,7 @@
+# Day 1: the clusters that must exist. One folder per cluster; comment a line out (or delete the folder)
+# and Argo CD deprovisions that cluster (prune).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-resources: 
-  #- compact-spoke
-      - spoke01-siteconfig
-    # - spoke02-siteconfig
-    # - spoke03-siteconfig
+resources:
+  - clusterimagesets.yaml
+  - spoke01

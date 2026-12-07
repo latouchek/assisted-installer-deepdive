@@ -1,0 +1,75 @@
+# Single Node OpenShift "spoke01", installed by the hub through the Assisted Installer of MCE.
+# The SiteConfig operator renders this object with the templates named in templateRefs.
+apiVersion: siteconfig.open-cluster-management.io/v1alpha1
+kind: ClusterInstance
+metadata:
+  name: spoke01
+  namespace: spoke01
+spec:
+  clusterName: spoke01
+  baseDomain: lab.test                       # API: api.spoke01.lab.test, apps: *.apps.spoke01.lab.test
+  clusterImageSetNameRef: img5.0.1-x86-64    # siteconfig/clusterimagesets.yaml
+  pullSecretRef:
+    name: pull-secret                        # created by scripts/create-spoke-secrets.sh
+  sshPublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEJFM7Q2m/hir2zgnmkkCYZZE0o2LCv43cmIhUO9bU9i"
+  networkType: OVNKubernetes
+  machineNetwork:
+    - cidr: 10.17.3.0/24
+  clusterNetwork:
+    - cidr: 10.128.0.0/14
+      hostPrefix: 23
+  serviceNetwork:
+    - cidr: 172.30.0.0/16
+  additionalNTPSources:
+    - 10.17.3.1                              # chronyd of the lab host
+  # Labels of the ManagedCluster: the policies of policies/ select clusters with them.
+  extraLabels:
+    ManagedCluster:
+      sites: lab
+      ztp-profile: sno-ai
+  templateRefs:
+    - name: ai-cluster-templates-v1
+      namespace: open-cluster-management
+  nodes:
+    - hostName: spoke01-node0
+      role: master                           # SNO: one node, control plane and worker
+      # Redfish BMC emulated by sushy-tools on the host (lab/setup-sushy.sh). The VM name gives a stable
+      # address; sushy-tools redirects it to the UUID of the VM.
+      bmcAddress: redfish-virtualmedia+http://10.17.3.1:8100/redfish/v1/Systems/spoke01-node0
+      bmcCredentialsName:
+        name: spoke01-bmc                    # created by scripts/create-spoke-secrets.sh
+      bootMACAddress: ba:bb:cc:11:90:20      # = mac of lab/terraform/spoke
+      bootMode: legacy                       # the VM boots in BIOS mode (machine type pc)
+      automatedCleaningMode: disabled
+      rootDeviceHints:
+        deviceName: /dev/vda                 # vdb is left to LVM Storage
+      templateRefs:
+        - name: ai-node-templates-v1
+          namespace: open-cluster-management
+      # Static network, rendered into an NMStateConfig: applied by the discovery ISO and by the installed node.
+      nodeNetwork:
+        interfaces:
+          - name: ens3
+            macAddress: ba:bb:cc:11:90:20
+        config:
+          interfaces:
+            - name: ens3
+              type: ethernet
+              state: up
+              ipv4:
+                enabled: true
+                dhcp: false
+                address:
+                  - ip: 10.17.3.30
+                    prefix-length: 24
+              ipv6:
+                enabled: false
+          dns-resolver:
+            config:
+              server:
+                - 10.17.3.1
+          routes:
+            config:
+              - destination: 0.0.0.0/0
+                next-hop-address: 10.17.3.1
+                next-hop-interface: ens3
