@@ -5,4 +5,4 @@ kind: Kustomization
 resources:
   - clusterimagesets.yaml
   # - spoke01            # OpenShift 5.0 + Open Data Hub: first cluster of the guide (part 7), removed in part 8
-  - spoke02              # OpenShift 4.22 + OpenShift AI: replaces spoke01 (part 8)
+  # - spoke02            # OpenShift 4.22 + OpenShift AI: replaces spoke01 (part 8), removed in part 9
