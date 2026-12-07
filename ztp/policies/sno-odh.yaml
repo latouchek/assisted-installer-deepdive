@@ -1,4 +1,4 @@
-# Policies for the clusters labelled ztp-profile=sno-ai (siteconfig/<cluster>/clusterinstance.yaml,
+# Policies for the clusters labelled ztp-profile=sno-odh (siteconfig/<cluster>/clusterinstance.yaml,
 # extraLabels): LVM Storage, then Open Data Hub, the upstream of OpenShift AI.
 #
 # GitOps ZTP rules:
@@ -11,15 +11,15 @@
 apiVersion: policy.open-cluster-management.io/v1
 kind: PolicyGenerator
 metadata:
-  name: sno-ai
+  name: sno-odh
 placementBindingDefaults:
-  name: sno-ai-placement-binding
+  name: sno-odh-placement-binding
 policyDefaults:
   namespace: ztp-policies
   placement:
-    name: sno-ai-placement         # one Placement shared by all the policies of this file
+    name: sno-odh-placement         # one Placement shared by all the policies of this file
     labelSelector:
-      ztp-profile: sno-ai
+      ztp-profile: sno-odh
   remediationAction: inform
   severity: medium
   complianceType: musthave
@@ -27,22 +27,22 @@ policyDefaults:
     compliant: 10m
     noncompliant: 10s
 policies:
-  - name: sno-ai-lvm-operator
+  - name: sno-odh-lvm-operator
     policyAnnotations:
       ran.openshift.io/ztp-deploy-wave: "10"
     manifests:
       - path: source-crs/lvm/operator.yaml
-  - name: sno-ai-lvm-storage
+  - name: sno-odh-lvm-storage
     policyAnnotations:
       ran.openshift.io/ztp-deploy-wave: "20"
     manifests:
       - path: source-crs/lvm/lvmcluster.yaml
-  - name: sno-ai-odh-operator
+  - name: sno-odh-odh-operator
     policyAnnotations:
       ran.openshift.io/ztp-deploy-wave: "30"
     manifests:
       - path: source-crs/odh/operator.yaml
-  - name: sno-ai-odh-config
+  - name: sno-odh-odh-config
     policyAnnotations:
       ran.openshift.io/ztp-deploy-wave: "40"
     manifests:

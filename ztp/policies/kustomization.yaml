@@ -6,4 +6,5 @@ kind: Kustomization
 resources:
   - namespaces.yaml
 generators:
-  - sno-ai.yaml
+  - sno-odh.yaml   # OpenShift 5.0 clusters: LVM Storage + Open Data Hub
+  - sno-rhoai.yaml # OpenShift 4.22 clusters: LVM Storage + OpenShift AI

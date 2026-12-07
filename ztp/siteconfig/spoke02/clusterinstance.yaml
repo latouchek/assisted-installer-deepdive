@@ -1,14 +1,14 @@
-# Single Node OpenShift "spoke01", installed by the hub through the Assisted Installer of MCE.
+# Single Node OpenShift "spoke02", installed by the hub through the Assisted Installer of MCE.
 # The SiteConfig operator renders this object with the templates named in templateRefs.
 apiVersion: siteconfig.open-cluster-management.io/v1alpha1
 kind: ClusterInstance
 metadata:
-  name: spoke01
-  namespace: spoke01
+  name: spoke02
+  namespace: spoke02
 spec:
-  clusterName: spoke01
-  baseDomain: lab.test                       # API: api.spoke01.lab.test, apps: *.apps.spoke01.lab.test
-  clusterImageSetNameRef: img5.0.1-x86-64    # siteconfig/clusterimagesets.yaml
+  clusterName: spoke02
+  baseDomain: lab.test                       # API: api.spoke02.lab.test, apps: *.apps.spoke02.lab.test
+  clusterImageSetNameRef: img4.22.22-x86-64  # siteconfig/clusterimagesets.yaml
   pullSecretRef:
     name: pull-secret                        # created by scripts/create-spoke-secrets.sh
   sshPublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEJFM7Q2m/hir2zgnmkkCYZZE0o2LCv43cmIhUO9bU9i"
@@ -26,19 +26,19 @@ spec:
   extraLabels:
     ManagedCluster:
       sites: lab
-      ztp-profile: sno-ai
+      ztp-profile: sno-rhoai
   templateRefs:
     - name: ai-cluster-templates-v1
       namespace: open-cluster-management
   nodes:
-    - hostName: spoke01-node0
+    - hostName: spoke02-node0
       role: master                           # SNO: one node, control plane and worker
       # Redfish BMC emulated by sushy-tools on the host (lab/setup-sushy.sh). The VM name gives a stable
       # address; sushy-tools redirects it to the UUID of the VM.
-      bmcAddress: redfish-virtualmedia+http://10.17.3.1:8100/redfish/v1/Systems/spoke01-node0
+      bmcAddress: redfish-virtualmedia+http://10.17.3.1:8100/redfish/v1/Systems/spoke02-node0
       bmcCredentialsName:
-        name: spoke01-bmc                    # created by scripts/create-spoke-secrets.sh
-      bootMACAddress: ba:bb:cc:11:90:20      # = mac of lab/terraform/spoke
+        name: spoke02-bmc                    # created by scripts/create-spoke-secrets.sh
+      bootMACAddress: ba:bb:cc:11:91:20      # = mac of lab/terraform/spoke/spoke02.tfvars
       bootMode: legacy                       # the VM boots in BIOS mode (machine type pc)
       automatedCleaningMode: disabled
       rootDeviceHints:
@@ -50,7 +50,7 @@ spec:
       nodeNetwork:
         interfaces:
           - name: ens3
-            macAddress: ba:bb:cc:11:90:20
+            macAddress: ba:bb:cc:11:91:20
         config:
           interfaces:
             - name: ens3
@@ -60,7 +60,7 @@ spec:
                 enabled: true
                 dhcp: false
                 address:
-                  - ip: 10.17.3.30
+                  - ip: 10.17.3.31
                     prefix-length: 24
               ipv6:
                 enabled: false
