@@ -1,0 +1,22 @@
+# ODF runs its pods on the nodes labelled cluster.ocs.openshift.io/openshift-storage. The node names differ
+# from one cluster to the next, so this is a ConfigurationPolicy with a template, evaluated on the managed
+# cluster: it loops over the nodes it finds there. PolicyGenerator puts a ConfigurationPolicy manifest in
+# the policy as it is.
+apiVersion: policy.open-cluster-management.io/v1
+kind: ConfigurationPolicy
+metadata:
+  name: odf-storage-node-label
+spec:
+  remediationAction: inform
+  severity: medium
+  object-templates-raw: |
+    {{- range (lookup "v1" "Node" "" "").items }}
+    - complianceType: musthave
+      objectDefinition:
+        apiVersion: v1
+        kind: Node
+        metadata:
+          name: {{ .metadata.name }}
+          labels:
+            cluster.ocs.openshift.io/openshift-storage: ""
+    {{- end }}
