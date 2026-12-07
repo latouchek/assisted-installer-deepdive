@@ -1,0 +1,23 @@
+# sushy-tools: a Redfish BMC emulator for the libvirt VMs of the lab (Quadlet unit, service sushy-tools).
+# Installed by lab/setup-sushy.sh into /etc/containers/systemd/. Configuration: /etc/sushy/.
+# The hub talks to it like to the BMC of a physical server: power, boot device, virtual media.
+[Unit]
+Description=Redfish BMC emulator for the libvirt VMs (sushy-tools)
+Wants=network-online.target libvirtd.service
+After=network-online.target libvirtd.service
+
+[Container]
+Image=quay.io/metal3-io/sushy-tools:latest
+ContainerName=sushy-tools
+Network=host
+Volume=/etc/sushy:/etc/sushy:ro
+Volume=/var/run/libvirt:/var/run/libvirt
+# The libvirt socket of the host is not labelled for containers
+SecurityLabelDisable=true
+Exec=sushy-emulator --config /etc/sushy/sushy-emulator.conf
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

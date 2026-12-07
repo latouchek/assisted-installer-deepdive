@@ -1,0 +1,13 @@
+# Red Hat Advanced Cluster Management hub. It installs the multicluster engine (MCE), which brings the
+# Assisted Installer service, Hive and the SiteConfig operator.
+apiVersion: operator.open-cluster-management.io/v1
+kind: MultiClusterHub
+metadata:
+  name: multiclusterhub
+  namespace: open-cluster-management
+spec:
+  availabilityConfig: Basic        # one replica of each component: the hub is a single node
+  overrides:
+    components:
+      - name: siteconfig           # the ClusterInstance API, off by default
+        enabled: true

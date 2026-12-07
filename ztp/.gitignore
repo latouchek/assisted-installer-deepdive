@@ -1,0 +1,9 @@
+# Terraform state and providers
+lab/terraform/**/.terraform/
+lab/terraform/**/.terraform.lock.hcl
+lab/terraform/**/terraform.tfstate*
+# Secrets: never in Git
+*pull-secret*.json
+*.kubeconfig
+kubeconfig*
+kubeadmin-password*

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Points Argo CD of the hub at this repository: creates the AppProjects, the RBAC and the two
+# Applications of deployment/ ("clusters" -> siteconfig/, "policies" -> policies/).
+# From then on, a commit in Git is enough to add, change or remove a cluster or a policy.
+#
+# Usage: scripts/bootstrap-gitops.sh [branch]      default: main
+#   A branch other than main lets you test changes before merging them.
+# Variable: GIT_REPO (default https://github.com/latouchek/ztp-blog.git) for a fork.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+REV=${1:-main}
+REPO=${GIT_REPO:-https://github.com/latouchek/ztp-blog.git}
+oc whoami >/dev/null
+
+# Repository and branch are set before the Applications are created: with automated sync, Argo CD
+# would otherwise start syncing main right away.
+oc kustomize deployment/ \
+  | sed -e "s|repoURL: https://github.com/latouchek/ztp-blog.git|repoURL: $REPO|" \
+        -e "s|targetRevision: main|targetRevision: $REV|" \
+  | oc apply -f - >/dev/null
+echo "Argo CD follows $REPO, branch $REV:"
+oc -n openshift-gitops get applications.argoproj.io clusters policies \
+  -o custom-columns=APP:.metadata.name,PATH:.spec.source.path,REVISION:.spec.source.targetRevision,SYNC:.status.sync.status,HEALTH:.status.health.status

@@ -1,507 +1,572 @@
-# **Deploying OpenShift At Scale with Zero Touch Provisioning (ZTP)** 
+# GitOps Zero Touch Provisioning on a single KVM host
 
-> **Goal →** Build **production‑ready OpenShift clusters** the GitOps way—no ISO juggling, no console cables, just declarative YAML in Git.
+Zero Touch Provisioning (ZTP) installs and configures OpenShift clusters from Git. You describe a cluster
+in a YAML file, commit it, and a management cluster, the **hub**, does the rest: it powers on the server
+through its BMC, boots it on a discovery image, installs OpenShift, adds the new cluster to its fleet and
+applies its configuration. Delete the file and the hub removes the cluster.
+
+This guide builds the whole chain on one Linux host. KVM virtual machines play the servers, a Redfish
+emulator plays their BMCs, and the hub is a Single Node OpenShift installed with the companion guide
+[assisted-installer-deepdive](https://github.com/latouchek/assisted-installer-deepdive). At the end, a
+second cluster, **spoke01**, is installed and configured without a single command run on it.
+
+## How to read this guide
+
+- **Step N.** sections are actions: what the step does in one sentence, the commands, what you should
+  see. Run them in order.
+- **How it works** sections explain. No command in them is needed for the installation.
+
+Commands run as root on the host, from the root of this repository, with `oc` logged in to the hub
+(`export KUBECONFIG=/opt/assisted-installer-deepdive/kube/config-hub-cluster`).
+
+| Part | Steps | You get |
+| --- | --- | --- |
+| [1. What ZTP does](#1-what-ztp-does) | (explanation only) | The chain from Git to a configured cluster |
+| [2. The lab](#2-the-lab) | (explanation only) | Addresses, sizes, versions |
+| [3. The hub](#3-the-hub) | [1](#step-1-deploy-the-hub-cluster) Deploy the hub · [2](#step-2-turn-it-into-a-ztp-hub) Turn it into a ZTP hub | A hub ready to install clusters |
+| [4. The bare metal](#4-the-bare-metal) | [3](#step-3-create-the-spoke-machine) Spoke machine · [4](#step-4-give-it-a-bmc) A BMC for it · [5](#step-5-add-the-dns-records) DNS | A powered-off server the hub can drive |
+| [5. The cluster in Git](#5-the-cluster-in-git) | [6](#step-6-create-the-secrets) Secrets | The description of spoke01 |
+| [6. The configuration in Git](#6-the-configuration-in-git) | (explanation only) | Policies applied wave by wave |
+| [7. Start it](#7-start-it) | [7](#step-7-point-argo-cd-at-the-repository) Point Argo CD at Git · [8](#step-8-watch-the-installation) Watch · [9](#step-9-check-the-spoke) Check the spoke | spoke01 installed and configured |
+| [8. Living with Git](#8-living-with-git) | | Change, add, remove clusters |
+| [9. Troubleshooting](#9-troubleshooting) | | |
 
 ---
 
-## Why should I care?
-
-When you manage **dozens—or hundreds—of clusters** in data centers, telco edges, or factory floors, *manual* installs simply don’t scale.  
-**Zero Touch Provisioning (ZTP)** turns Day‑1 install **and** Day‑2 config into a single automated pipeline driven from Git:
-
-* **Repeatable** – New clusters are born from the same manifests.  
-* **Consistent** – Policies and upgrades follow the same Git flow as application code.  
-* **Auditable** – RHACM dashboards provide fleet‑wide compliance at a glance.
-
-ZTP shifts the question from **“How do I install this server?”** to **“What should my cluster look like?”**
-
-This hands‑on guide gives you copy‑paste YAML, explains every manifest, and shows best practices for Day 1 *and* Day 2— all inside one GitOps pipeline.
-
----
-
-  
-## Hub‑and‑Spoke Topology  
-
-| Role   | Runs Where                           | Responsibilities                                                   |  
-|:------:|:-------------------------------------|:-------------------------------------------------------------------|  
-| **Hub**   | Central management OpenShift cluster | Hosts MCE, RHACM, and Argo CD; orchestrates provisioning and policy enforcement.  |  
-| **Spoke** | Each provisioned OpenShift cluster    | Runs customer workloads; reports health and compliance back to the hub.         |  
+## 1. What ZTP does
 
 ```mermaid
 graph LR
-  subgraph Hub [Management Cluster]
-    MCE[MCE + SiteConfig Operator]
-    RHACM[RHACM]
-    GITOPS[Argo CD]
+  GIT[Git repository] --> ARGO[Argo CD]
+  subgraph Hub [Hub cluster]
+    ARGO -- siteconfig/ --> SC[SiteConfig operator]
+    ARGO -- policies/ --> POL[ACM policies]
+    SC --> AI[Assisted Installer service]
+    SC --> M3[metal3 / Ironic]
+    TALM[TALM] --> POL
   end
-
-  subgraph Spokes
-    S1[edge‑01]
-    S2[edge‑02]
-    S3[dc‑prod]
-  end
-
-  GITOPS -- manifests --> MCE
-  GITOPS -- policies --> RHACM
-  MCE --> S1
-  MCE --> S2
-  MCE --> S3
-  RHACM --> S1
-  RHACM --> S2
-  RHACM --> S3
+  M3 -- Redfish --> BMC[BMC of the server]
+  BMC -- power, virtual media --> SPOKE[Spoke cluster]
+  AI -- discovery, install --> SPOKE
+  POL -- configuration --> SPOKE
 ```
 
-The **hub**, manage provision, configure, and governs **spoke** clusters. Key components:  
+Each box of the hub has one job:
 
-1. **Git** holds the *single source of truth*.  
-2. **Argo CD** watches Git and applies manifests to the hub.  
-3. **MCE & SiteConfig Operator** create the spoke cluster.  
-4. **RHACM** applies Day‑2 policies (operators, storage, SR‑IOV, …). 
+| Component | Comes from | Job |
+| --- | --- | --- |
+| Argo CD | OpenShift GitOps | Applies the content of Git to the hub and keeps it identical |
+| SiteConfig operator | ACM (MultiClusterHub component) | Turns a `ClusterInstance`, one file per cluster, into the objects below |
+| Assisted Installer service | multicluster engine (MCE) | The installer of the deepdive guide, driven by Kubernetes objects instead of REST calls |
+| metal3 (Ironic) | OpenShift | Talks to the BMC of the server: power, boot device, virtual media |
+| ACM policies | Red Hat Advanced Cluster Management | Describe the configuration a cluster must have, and report or enforce it |
+| TALM | Topology Aware Lifecycle Manager | Applies the policies of a new cluster in order, one wave at a time |
+
+### How it works: from one file to many objects
+
+The `ClusterInstance` of a cluster is short (about 80 lines here). The SiteConfig operator renders it
+with templates into the objects the installer and metal3 understand:
+
+| Object | Read by | Role |
+| --- | --- | --- |
+| `ClusterDeployment` | Hive | The cluster: name, domain, pull secret |
+| `AgentClusterInstall` | Assisted Installer | Version, networks, number of nodes |
+| `InfraEnv` | Assisted Installer | The discovery ISO: SSH key, NTP, static network |
+| `NMStateConfig` | Assisted Installer | The static network of each node |
+| `BareMetalHost` + Secret | metal3 | The server: BMC address and credentials, boot MAC, root disk |
+| `ManagedCluster`, `KlusterletAddonConfig` | ACM | The cluster in the fleet, with its labels |
+
+In the deepdive guide you made the same choices with `curl` calls: create the cluster, create the
+infra-env, boot the ISO, set the role and the disk, start the installation. Here metal3 boots the ISO
+through the BMC, and the Assisted Installer starts on its own when the host matches the description.
+
+### How it works: what changed since 2025
+
+The first version of this guide (May 2025) used APIs that are now deprecated, and hardware this lab
+does not have. This version follows the current way:
+
+| Topic | 2025 | Now |
+| --- | --- | --- |
+| Cluster description | `ClusterInstance` | Same; the older `SiteConfig` CR is deprecated since OpenShift 4.18 |
+| Configuration | `PolicyGenTemplate` | `PolicyGenerator` of ACM (`PolicyGenTemplate` is deprecated, its removal announced) |
+| Waves | `ztp-deploy-wave` as a key of the generator | An annotation of each policy, applied by **TALM** (ACM alone applies everything at once) |
+| Versions | OpenShift 4.17, ACM 2.13, GitOps 1.12 | OpenShift 5.0, ACM 5.0 (ACM and MCE now follow the OpenShift numbers), GitOps 1.22, TALM 5.0 |
+| Content | CNV, SR-IOV, PTP, FEC, ODF on physical servers | LVM Storage and Open Data Hub on a VM |
+| Secrets | Placeholders committed in Git | Created on the hub by a script, never in Git |
 
 ---
 
-## GitOps Pipeline Overview  
+## 2. The lab
 
-```mermaid
-graph TD
-  A[Git repository] --> B[Argo CD ApplicationSets]
-  B --> C[MCE + SiteConfig Operator]
-  B --> D[RHACM Policies]
-  C --> E[New Spoke Cluster]
-  D --> E
-```
-1. **Commit**: Add `ClusterInstance` and `PolicyGenTemplate` manifests to Git.  
-2. **Sync**: Argo CD detects changes and applies them to the hub.  
-3. **Install**: SiteConfig Operator consumes `ClusterInstance`, triggering the Assisted or Agent installer.  
-4. **Govern**: RHACM applies policies to each spoke and remediates drift.  
-5. **Loop**: Git remains the single source of truth for all cluster state.  
+| Item | Value |
+| --- | --- |
+| Host | One Linux machine with 128 GiB of RAM and KVM/libvirt, set up as in the deepdive guide (network `lab-net` 10.17.3.0/24, host = gateway, DNS and NTP `10.17.3.1`) |
+| Hub | SNO `hub-cluster.lab.test`, VM `sno-hub`, `10.17.3.10`, 16 vCPU / 48 GiB, OpenShift 5.0.1 |
+| Spoke | SNO `spoke01.lab.test`, VM `spoke01-node0`, `10.17.3.30`, 16 vCPU / 48 GiB, disks 120 GiB (system) + 100 GiB (LVM), OpenShift 5.0.1 |
+| BMC | sushy-tools on the host, `http://10.17.3.1:8100`, one Redfish system per allowed VM |
+| Git | This repository on GitHub, read by Argo CD over HTTPS |
 
----
+The two VMs use 96 GiB of the 128: stop memory-hungry services on the host (a local LLM server, for
+example) while the lab runs.
 
-## A Practical Use Case
-
-
-
-### Preparing the Hub
-
-> The hub is a standard OpenShift cluster plus three operators.
-
-| Operator | Why it matters (one line) |
-|----------|---------------------------|
-| **OpenShift GitOps** | Installs **Argo CD**, the reconciler that pulls from Git and applies changes. |
-| **Multicluster Engine (MCE)** | Brings the **SiteConfig Operator** and Assisted/Agent installer back‑ends. |
-| **RHACM** | Converts `PolicyGenTemplate` into ACM Policies and shows compliance. |
-
-Install and instantiate the three operators from OperatorHub (`stable` channel) or via `Subscription` YAML.
-
----
-
-#### Enable the SiteConfig API
-
-The SiteConfig operator and `ClusterInstance` API are core to ZTP’s automation, simplifying and scaling OpenShift cluster provisioning.
-
-To enable SiteConfig Operator type  the following command:
-
-```bash
-oc patch multiclusterhubs.operator.open-cluster-management.io multiclusterhub \
-  -n open-cluster-management \
-  --type=json \
-  --patch '[{"op":"add","path":"/spec/overrides/components/-","value":{"name":"siteconfig","enabled":true}}]'
-```
-
-Verify:
-
-```bash
-$ oc get crd | grep siteconfig
-clusterinstances.siteconfig.open-cluster-management.io
-```
-
-
-
-### Organize your repository with three top-level folders:
+Repository layout:
 
 ```text
-siteconfig/    ← Day 1: Cluster provisioning manifests
-policygen/     ← Day 2: PolicyGenTemplate manifests
-deployment/    ← Argo CD Projects, Applications, and RBAC
+hub/          what makes an OpenShift cluster a ZTP hub (operators, MultiClusterHub, ...)
+lab/          the fake bare metal: spoke VM (terraform), Redfish emulator, DNS records
+siteconfig/   day 1, read by Argo CD: which clusters exist (ClusterImageSet + one folder per cluster)
+policies/     day 2, read by Argo CD: the configuration of the clusters (PolicyGenerator)
+deployment/   the Argo CD objects that connect the hub to siteconfig/ and policies/
+scripts/      prepare-hub.sh, create-spoke-secrets.sh, bootstrap-gitops.sh, status.sh
 ```
 
-### 1. **`siteconfig/` – Day‑1 Provisioning**
+---
 
-Think of each `<cluster>-siteconfig/` directory as a **self‑contained kit** that can spin up an entire OpenShift cluster with a single Git commit. It is built from four files:
+## 3. The hub
 
-| File | What It Contributes |
-|------|---------------------|
-| **`kustomization.yaml`** | The *shopping list* that glues everything together—Kustomize bundles the namespace, secrets, and the ClusterInstance CR into one atomic apply operation. |
-| **`<cluster>-namespace.yaml`** | Creates a dedicated namespace on the hub so all Day‑1 and Day‑2 objects for that spoke stay neatly scoped and RBAC‑isolated. |
-| **`<cluster>-secrets.yaml`** | Stores the pull secret plus BMC / IPMI credentials; the SiteConfig Operator reads these to power‑cycle hosts and pull the release payload. |
-| **`<cluster>.yaml`** | A **ClusterInstance** CR that defines the cluster’s identity: OpenShift release (`clusterImageSetNameRef`), networking, bare‑metal inventory, and the labels used by Day‑2 policies. |
+### Step 1. Deploy the hub cluster
 
-#### What you usually tweak per cluster
+The hub is the SNO of the deepdive guide, with the profile `sno-hub`: OpenShift 5.0, LVM Storage only,
+16 vCPU / 48 GiB so that the spoke fits next to it.
 
-* **Namespace & Secret names** – Keep them unique (`spoke02-namespace.yaml`, `spoke02-secrets.yaml`) so Argo CD doesn’t collide resources.  
-* **Release and Networking** – Adjust `spec.clusterImageSetNameRef`, `baseDomain`, and CIDRs to fit the site’s IP plan.  
-* **Policy Labels** – Populate `spec.extraLabels` (e.g., `sites: europe-west1`, `env: prod`). Day‑2 `PolicyGenTemplate` binding rules match on these keys, so a clean label taxonomy now makes policy scoping effortless later.
-
-#### Lifecycle after a merge
-
-1. **Sync** – Argo CD detects the commit and applies the kustomization to the hub.  
-2. **Provision** – The SiteConfig Operator reads the **ClusterInstance** CR, powers on the hosts, and streams the OpenShift payload via Assisted or Agent installer.  
-3. **Register** – Minutes later, the new spoke appears in RHACM as a `ManagedCluster` and is ready for Day‑2 policy enforcement.
-
-### Deep Dive: `spoke01-siteconfig`
-
-
-
-LetsS dig inside `siteconfig/spoke01-siteconfig`:
-
-- **`kustomization.yaml`**: References namespace, secrets, and ClusterInstance.
-- **`sno01-namespace.yaml`**: Creates the cluster’s namespace.
-- **`sno01-secrets.yaml`**: Holds BMC credentials and pull secret.
-- **`sno01.yaml`**: The `ClusterInstance` CR that drives provisioning.
-
-The **ClusterInstance** CR is where you declare everything the installer needs:
-The **`ClusterInstance`** Custom Resource (CR) is the *heart* of Zero Touch Provisioning (ZTP) workflow.  
-It captures **everything** the Assisted Installer needs to create a new
-OpenShift cluster — release image, networking, and even bare‑metal host
-inventory — in a single, declarative YAML file.  
-Once committed to Git, Argo CD syncs the CR to the hub cluster, where the
-SiteConfig operator turns it into the lower‑level resources that power on the
-node and drive the install.
- 
-`ClusterInstance` replaces the older `SiteConfig` CR and is much closer to the upstream
-**Cluster API** object model, which makes it easier to evolve toward a common provisioning
-story across installers.
-
-```yaml
-apiVersion: siteconfig.open-cluster-management.io/v1alpha1
-kind: ClusterInstance
-metadata:
-  name: spoke01-cluster
-  namespace: spoke01-cluster
-…
+```bash
+cd /opt/assisted-installer-deepdive
+scripts/preflight.sh sno-hub
+scripts/deploy-sno-hub.sh                  # ~56 min
+export KUBECONFIG=/opt/assisted-installer-deepdive/kube/config-hub-cluster
+oc get clusterversion
 ```
 
-### 1.1  Field‑by‑Field Walk‑Through
+Expected:
 
-| Field | Why it matters for ZTP |
-|-------|------------------------|
-| `metadata.name` / `spec.clusterName` | Acts as the canonical cluster ID. Must be unique across your fleet because it becomes the Kubernetes cluster‑name inside ACM. |
-| `clusterImageSetNameRef` | Points to a `ClusterImageSet` CR that holds the exact OpenShift release image (4.17.23 here). Pinning this lets GitOps give you deterministic repeatability. |
-| `baseDomain` | Shared with the hub’s DNS. The installer will create `api.<clusterName>.<baseDomain>` and `*.apps.<clusterName>.<baseDomain>`. |
-| `machineNetwork` | Minimum network required for the installer to validate node reachability. |
-| `networkType: OVNKubernetes` | Selects the SDN. In multi‑tenant edge topologies OVN is preferred because it works with IPv6 dual‐stack and SR‑IOV. |
-| `sshPublicKey` | Injected into the `core` user on the node’s ignition, giving Day‑1 emergency access. |
-| `pullSecretRef` | Reference to a Secret already present in the hub namespace; avoids leaking the JSON secret into Git. |
-| `additionalNTPSources` | Time sync must be correct before the bootstrap VM tears down; this avoids clock skew during install. |
-| `extraLabels` | Automatically applied on the resulting `ManagedCluster` object – very handy for policy placement (`placementRule` in ACM). |
-| `templateRefs` | Allows you to overlay predefined bundles (e.g. install‑config snippets, LVM profiles) without copy/paste. |
-
-### 1.2  `spec.nodes`
-
-Because this is a **Single‑Node OpenShift (SNO)** deployment we only have one entry, but the schema is identical for multi‑node clusters.
-
-```yaml
-- role: master   # SNO ⇒ master == worker
-  hostName: spoke01-master-0
-  bmcAddress: redfish-virtualmedia://10.95.86.5/redfish/v1/Systems/1
-  bootMAC: 14:23:F2:D5:9D:E0
-  cpuArchitecture: x86_64
-  nodeLabels:
-    node-role.kubernetes.io/master: ""
-  nodeNetwork:           # rendered directly into an NMStateConfig
-    interfaces:
-      - name: ens1f0np0          # physical NIC
-        type: ethernet
-        state: up
-      - name: ens1f0np0.146      # VLAN for OpenShift API / Ingress
-        type: vlan
-        vlan:
-          base-iface: ens1f0np0
-          id: 146
-        ipv4:
-          address:
-            - ip: 10.95.172.37
-              prefix-length: 24
-    routes:
-      - destination: 0.0.0.0/0
-        next-hop-address: 10.95.172.1
-        next-hop-interface: ens1f0np0.146
+```text
+NAME      VERSION   AVAILABLE   PROGRESSING   SINCE   STATUS
+version   5.0.1     True        False         9m7s    Cluster version is 5.0.1
 ```
 
-*All the above collapses into an [`nmstateConfig`](https://nmstate.io/) that the
-Agent writes before pivoting to the RHCOS image.*
+The profile is described in
+[docs/12-sno-hub.md](https://github.com/latouchek/assisted-installer-deepdive/blob/main/docs/12-sno-hub.md)
+of the deepdive repository.
 
-### 1.3 **Governance Labels**
+### Step 2. Turn it into a ZTP hub
 
-   ```yaml
-   spec:
-     extraLabels:
-       ManagedCluster:
-         environment: production
-         region: europe-west1
-         team: devops
-         application: skynet
-         sites: Montreal
-   ```
+```bash
+cd /opt/ztp-blog
+scripts/prepare-hub.sh                     # ~10 min
+```
 
-   These labels let `PolicyGenTemplate` binding rules target exactly this cluster.
+Expected, at the end:
 
+```text
+04:40:21 OK: MultiClusterHub Running
+04:40:21 OK: ClusterInstance API (SiteConfig operator)
+04:40:21 OK: default ClusterInstance templates
+04:40:21 OK: TALM operator
+04:40:22 OK: assisted-service
+04:40:22 OK: assisted-image-service
+04:40:22 OK: metal3 (Ironic, bare metal operator)
+04:40:22    plugin image tag v5.0 (advanced-cluster-management.v5.0.1)
+04:40:37 OK: Argo CD repo server with the plugin
+04:40:37 Hub ready for GitOps ZTP. Argo CD: https://openshift-gitops-server-openshift-gitops.apps.hub-cluster.lab.test
+```
 
-## 2. policygen/ (Day 2 Configuration)
-Each `<cluster>-sno/` folder includes:
-- `kustomization.yaml`: Aggregates `source-crs/` snippets
-- `source-crs/`: YAML for operator subscriptions, network policies, etc.
-- `spoke01-sno-configuration.yaml`: `PolicyGenTemplate` CR listing `sourceFiles`, `remediationAction`, and optional `ztp-deploy-wave`
+The script applies the files of [`hub/`](hub/) in this order and waits for each result. By hand, it is
+one `oc apply -f` per file and the check of the last column:
 
-**Customize**:
-- `metadata.name` & namespace of PolicyGenTemplate
-- `spec.bindingRules.sites` to match `extraLabels.sites`
-- Snippets under `source-crs/` for required operators/policies
+| # | File | What it adds | Check |
+| --- | --- | --- | --- |
+| 1 | `operators.yaml` | Subscriptions to ACM (`release-5.0`), OpenShift GitOps (`gitops-1.22`), TALM (`stable`) | `oc get csv -A \| grep -E 'advanced\|gitops\|lifecycle'` |
+| 2 | `multiclusterhub.yaml` | ACM itself, which installs MCE; the `siteconfig` component is switched on | `oc get mch -A` shows `Running` |
+| 3 | `agentserviceconfig.yaml` | The Assisted Installer service, with the discovery ISO of 5.0 | `oc -n multicluster-engine get pods \| grep assisted` |
+| 4 | `provisioning.yaml` | metal3, without provisioning network | `oc -n openshift-machine-api get deploy metal3` |
+| 5 | `argocd-policy-generator-patch.yaml` | The PolicyGenerator plugin in Argo CD | the repo server has an init container `policy-generator-install` |
 
-let's take a closer look at `policygen/spoke01-sno/spoke01-sno-configuration.yaml`:
+### How it works: the pieces of a hub
 
+**ACM and MCE.** The MultiClusterHub installs the multicluster engine, which holds the cluster
+lifecycle: Hive, the Assisted Installer service, the import of clusters. ACM adds the policies and, with
+the `siteconfig` component, the `ClusterInstance` API. Since OpenShift 5.0, ACM and MCE use the version
+numbers of OpenShift: ACM 5.0 is the release after 2.17.
 
-The manifest below installs both **LVM** *and* **CNV** operators in a single
-shot. Nothing is staged; ACM fires all resources off in one go.
+**The Assisted Installer service.** The `AgentServiceConfig` starts on the hub the same service as the
+podman pod of the deepdive guide. Its `osImages` list plays the role of `OS_IMAGES` in the pod
+configuration: one discovery ISO per OpenShift minor version. Its database and ISO cache go to the
+default StorageClass, `lvms-vg1`.
+
+**metal3 on a hub with platform "none".** A SNO installed by the Assisted Installer has no bare metal
+platform, so metal3 does not run by default. The `Provisioning` object starts it anyway, with
+`provisioningNetwork: Disabled`: Ironic cannot PXE boot anything, only virtual media drivers work
+(`redfish-virtualmedia`). This is enough for ZTP, where the discovery ISO is always mounted through the
+BMC.
+
+**The PolicyGenerator plugin.** Argo CD renders `policies/` with kustomize. The `PolicyGenerator` files
+are not Kubernetes objects: they configure a kustomize plugin that writes the policies. The patch adds an
+init container that copies the plugin from an ACM image (`multicluster-operators-subscription-rhel9`,
+same tag as ACM) into the repo server of Argo CD.
+
+**Why ACM is not installed with the cluster.** The Assisted Installer can install MCE (`mce` in its
+operator list) but not ACM, GitOps or TALM. Putting their Subscriptions in the install manifests would
+save a few minutes at most: the MultiClusterHub, the AgentServiceConfig and the Provisioning need CRDs
+that the operators create, so they come after the installation anyway.
+
+---
+
+## 4. The bare metal
+
+A ZTP hub expects servers with a BMC it can reach. Here, a VM and a Redfish emulator.
+
+### Step 3. Create the spoke machine
+
+```bash
+terraform -chdir=lab/terraform/spoke init
+terraform -chdir=lab/terraform/spoke apply
+virsh domstate spoke01-node0
+```
+
+Expected: `shut off`. The VM is defined but stays off: the hub powers it on. It has two disks (`vda`
+for the system, `vdb` for LVM Storage), one NIC on `lab-net` with the MAC `ba:bb:cc:11:90:20`, and no
+CD-ROM: one is added when the hub inserts the virtual media.
+
+### Step 4. Give it a BMC
+
+```bash
+lab/setup-sushy.sh spoke01-node0
+P=$(cat /etc/sushy/bmc-password)
+curl -sL -u admin:$P http://10.17.3.1:8100/redfish/v1/Systems/spoke01-node0 | jq '{Name, PowerState}'
+```
+
+Expected:
+
+```text
+VM spoke01-node0 (bdb9b42e-...) -> Redfish system http://10.17.3.1:8100/redfish/v1/Systems/spoke01-node0
+sushy-tools answers on http://10.17.3.1:8100 (user admin, password in /etc/sushy/bmc-password)
+{
+  "Name": "spoke01-node0",
+  "PowerState": "Off"
+}
+```
+
+### How it works: sushy-tools
+
+[sushy-tools](https://opendev.org/openstack/sushy-tools) answers the Redfish API like the BMC of a
+server and turns each call into libvirt operations: `ComputerSystem.Reset` starts the VM, `InsertMedia`
+downloads the ISO and attaches it as a CD-ROM, a `PATCH` of `Boot` changes the boot order. It runs as a
+systemd service generated by Quadlet ([`lab/sushy/sushy-tools.container`](lab/sushy/sushy-tools.container)),
+with the libvirt socket of the host mounted in the container.
+
+The script restricts it:
+
+- it listens on `10.17.3.1` only, the lab network where the hub lives;
+- it asks for a user and a password (`/etc/sushy/htpasswd`, generated, never in Git);
+- only the VMs given as arguments are visible: the hub VM cannot be powered off by mistake.
+
+A VM is addressed by its name, `.../Systems/spoke01-node0`, and sushy-tools redirects to its UUID. The
+UUID changes each time terraform re-creates the VM, the name does not, so the BMC address in Git stays
+valid. The port is 8100 because 8000, the usual one, was already taken on the reference host.
+
+### Step 5. Add the DNS records
+
+```bash
+cp lab/dnsmasq-spoke01.conf /etc/dnsmasq.d/ztp-spoke01.conf && systemctl restart dnsmasq
+dig +short @10.17.3.1 api.spoke01.lab.test test.apps.spoke01.lab.test
+dig +short @10.17.3.1 -x 10.17.3.30
+```
+
+Expected: `10.17.3.30` twice, then `spoke01-node0.spoke01.lab.test.`. The reverse record gives the node
+its name.
+
+---
+
+## 5. The cluster in Git
+
+[`siteconfig/`](siteconfig/) says which clusters must exist:
+
+```text
+siteconfig/
+├── kustomization.yaml          clusterimagesets.yaml + one line per cluster
+├── clusterimagesets.yaml       the OpenShift releases the clusters can use
+└── spoke01/
+    ├── kustomization.yaml
+    ├── namespace.yaml          every hub object of the cluster lives in the namespace "spoke01"
+    └── clusterinstance.yaml    the cluster
+```
+
+### How it works: the ClusterInstance, field by field
+
+[`siteconfig/spoke01/clusterinstance.yaml`](siteconfig/spoke01/clusterinstance.yaml):
+
+| Field | Value | Why |
+| --- | --- | --- |
+| `clusterName`, `baseDomain` | `spoke01`, `lab.test` | API `api.spoke01.lab.test`, applications `*.apps.spoke01.lab.test` |
+| `clusterImageSetNameRef` | `img5.0.1-x86-64` | The release, pinned in Git: rebuilding the cluster gives the same version |
+| `pullSecretRef` | `pull-secret` | A Secret in the namespace of the cluster, created in Step 6 |
+| `machineNetwork`, `clusterNetwork`, `serviceNetwork` | `10.17.3.0/24`, defaults | As in the deepdive guide |
+| `additionalNTPSources` | `10.17.3.1` | The host serves time to the lab; the installer checks the clock of each host |
+| `extraLabels.ManagedCluster` | `sites: lab`, `ztp-profile: sno-ai` | Labels of the cluster in ACM: the policies select clusters with them |
+| `templateRefs` | `ai-cluster-templates-v1` | Default templates of the SiteConfig operator for the Assisted Installer |
+| `nodes[].bmcAddress` | `redfish-virtualmedia+http://10.17.3.1:8100/redfish/v1/Systems/spoke01-node0` | Driver (`redfish-virtualmedia`), protocol (`+http`, no TLS here) and Redfish system |
+| `nodes[].bmcCredentialsName` | `spoke01-bmc` | Secret with the user and password of the BMC (Step 6) |
+| `nodes[].bootMACAddress` | `ba:bb:cc:11:90:20` | How metal3 and the installer recognise the server |
+| `nodes[].bootMode` | `legacy` | The VM boots in BIOS mode (machine type `pc`) |
+| `nodes[].rootDeviceHints` | `deviceName: /dev/vda` | The system disk; `vdb` stays free for LVM Storage |
+| `nodes[].nodeNetwork` | static IP `10.17.3.30` on `ens3` | Rendered into an NMStateConfig, used by the discovery ISO and by the installed node |
+
+Two choices worth knowing:
+
+- **No secret in Git.** The repository is public. The pull secret and the BMC password are created on
+  the hub by a script; the ClusterInstance only refers to them by name.
+- **The release is an object of its own.** A `ClusterImageSet` names a release image. Adding a release
+  to the fleet is adding one there; moving a new cluster to it is changing one line of its
+  ClusterInstance.
+
+### Step 6. Create the secrets
+
+```bash
+scripts/create-spoke-secrets.sh spoke01
+```
+
+Expected:
+
+```text
+Secrets in namespace spoke01:
+pull-secret   kubernetes.io/dockerconfigjson
+spoke01-bmc   Opaque
+```
+
+The pull secret comes from `/opt/assisted-installer-deepdive/pull-secret.json` (`PULL_SECRET_FILE`), the
+BMC password from `/etc/sushy/bmc-password`.
+
+---
+
+## 6. The configuration in Git
+
+[`policies/`](policies/) says what every cluster of a kind must have once installed. One generator,
+[`policies/sno-ai.yaml`](policies/sno-ai.yaml), writes four policies for the clusters labelled
+`ztp-profile=sno-ai`:
+
+| Wave | Policy | Manifests ([`source-crs/`](policies/source-crs/)) | Compliant when |
+| --- | --- | --- | --- |
+| 10 | `sno-ai-lvm-operator` | Namespace, OperatorGroup, Subscription `lvms-operator` (`stable-5.0`) | the Subscription is `AtLatestKnown` |
+| 20 | `sno-ai-lvm-storage` | `LVMCluster` on `/dev/vdb`, default StorageClass `lvms-vg1` | the LVMCluster is `Ready` |
+| 30 | `sno-ai-odh-operator` | Catalog of the 4.22 community operators, Subscription `opendatahub-operator` (`fast`) | the Subscription is `AtLatestKnown` |
+| 40 | `sno-ai-odh-config` | `DSCInitialization`, `DataScienceCluster` (KServe RawDeployment, no Service Mesh) | the DataScienceCluster is `Ready` |
+
+### How it works: PolicyGenerator
+
+Each entry of `policies:` becomes one ACM `Policy`, which wraps its manifests in a
+`ConfigurationPolicy`. `policyDefaults` gives the common values:
+
+- `namespace: ztp-policies`: where the policies live on the hub. TALM only handles policies in
+  namespaces whose name starts with `ztp`.
+- `placement`: one `Placement` that selects the clusters labelled `ztp-profile=sno-ai`. A Placement only
+  sees the clusters of the cluster sets bound to its namespace: `policies/namespaces.yaml` binds `global`.
+- `remediationAction: inform`: the policies only report. See TALM below.
+
+A `status` field in a manifest is a check, not something to write: `status.state: AtLatestKnown` in a
+Subscription makes the policy compliant only once the operator is installed. This is what lets a wave
+wait until the previous one is really done, not just applied.
+
+To see what Argo CD will apply, render the policies on your machine with the same plugin:
+
+```bash
+mkdir -p /tmp/kplugin/policy.open-cluster-management.io/v1/policygenerator
+podman create --name pg registry.redhat.io/rhacm2/multicluster-operators-subscription-rhel9:v5.0
+podman cp pg:/policy-generator/PolicyGenerator-not-fips-compliant \
+  /tmp/kplugin/policy.open-cluster-management.io/v1/policygenerator/PolicyGenerator && podman rm pg
+KUSTOMIZE_PLUGIN_HOME=/tmp/kplugin oc kustomize --enable-alpha-plugins policies | grep -E '^kind:' | sort | uniq -c
+```
+
+```text
+      1 kind: ManagedClusterSetBinding
+      2 kind: Namespace
+      1 kind: Placement
+      1 kind: PlacementBinding
+      4 kind: Policy
+```
+
+### How it works: TALM and the waves
+
+If the policies were `enforce`, ACM would apply all of them at once on a new cluster: the LVMCluster
+before its operator, the DataScienceCluster before its CRD. They would converge in the end, after many
+errors. GitOps ZTP does it in order instead:
+
+1. The policies stay `inform`. Each one has the annotation `ran.openshift.io/ztp-deploy-wave`.
+2. When a new cluster becomes available, TALM creates a `ClusterGroupUpgrade` named after it in
+   `ztp-install`, labels the cluster `ztp-running`, and copies its policies in `enforce` mode, one at a
+   time, lowest wave first.
+3. Each copy stays until the policy is compliant, then TALM moves to the next one.
+4. At the end, TALM labels the cluster `ztp-done` and removes the copies. The `inform` policies keep
+   reporting drift afterwards.
+
+### How it works: why Open Data Hub
+
+OpenShift AI (`rhods-operator`) is not published for OpenShift 5.0 yet (December 2026), and the 5.0
+community catalog does not have `opendatahub-operator` either. Open Data Hub is the upstream project of
+OpenShift AI: the policy adds the public community catalog of 4.22 and installs ODH 2.35, the generation
+of OpenShift AI 2.25. The same manifests run on OKD 5.0 in the deepdive guide. When OpenShift AI reaches
+the 5.0 catalog, the policy changes to `rhods-operator`, and the clusters follow Git.
+
+---
+
+## 7. Start it
+
+### Step 7. Point Argo CD at the repository
+
+```bash
+scripts/bootstrap-gitops.sh main          # or a branch, to test changes before merging them
+```
+
+Expected, after a minute:
+
+```text
+Argo CD follows https://github.com/latouchek/ztp-blog.git, branch main:
+APP        PATH         REVISION   SYNC     HEALTH
+clusters   siteconfig   main       Synced   Healthy
+policies   policies     main       Synced   Healthy
+```
+
+### How it works: the Argo CD side
+
+[`deployment/`](deployment/) holds two `Application`s and two `AppProject`s:
+
+| Application | Reads | Project | The project allows |
+| --- | --- | --- | --- |
+| `clusters` | `siteconfig/` | `ztp-clusters` | Namespace, ClusterImageSet, ClusterInstance |
+| `policies` | `policies/` | `ztp-policies` | ManagedClusterSetBinding, Placement, Policy, PlacementBinding, PolicySet, in `ztp-*` namespaces |
+
+The projects are a safety net: if someone commits a Secret into `siteconfig/`, Argo CD refuses to sync
+it. Both Applications sync automatically with `prune` and `selfHeal`: Git wins over manual changes, and
+an object removed from Git is removed from the hub.
+
+The script creates the Applications with the right repository and branch from the start. Creating them
+with `main` and patching the branch afterwards would let Argo CD sync `main` in between.
+
+### Step 8. Watch the installation
+
+```bash
+scripts/status.sh spoke01                 # run it again as often as you like
+```
+
+What happens, with the times of the reference run (2026-12-07):
+
+| Time | Layer | What you see |
+| --- | --- | --- |
+| +0 | Argo CD | `clusters` and `policies` `Synced`; ClusterInstance `RenderedTemplatesApplied=True` |
+| +1 min | metal3 | BareMetalHost `inspecting`: Ironic inserts the ISO through Redfish and powers the VM on |
+| +8 min | Assisted Installer | Agent `spoke01-node0` registered and approved, then `known` |
+| +10 min | Assisted Installer | AgentClusterInstall `installing` |
+| +43 min | Assisted Installer | AgentClusterInstall `adding-hosts`, `Completed=True`; ClusterInstance `Provisioned=True` |
+| +43 min | ACM, TALM | ManagedCluster available, label `ztp-running`; ClusterGroupUpgrade `spoke01` remediating |
+| +44 to +50 min | TALM | Waves 10 to 40 compliant one after the other (LVM operator 1 min, LVMCluster 30 s, ODH operator 1 min, DataScienceCluster 4 min) |
+| +50 min | TALM | ClusterGroupUpgrade `Completed`, label `ztp-done`, the policies back to `inform` and `Compliant` |
+
+On the host, the requests of the hub to the BMC show the boot sequence:
+
+```bash
+journalctl -u sushy-tools | grep -E 'POST|PATCH'
+```
+
+```text
+"POST /redfish/v1/Systems/.../VirtualMedia/Cd/Actions/VirtualMedia.InsertMedia HTTP/1.1" 204
+"PATCH /redfish/v1/Systems/spoke01-node0 HTTP/1.1" 307
+"PATCH /redfish/v1/Systems/... HTTP/1.1" 204
+"POST /redfish/v1/Systems/.../Actions/ComputerSystem.Reset HTTP/1.1" 204
+```
+
+### Step 9. Check the spoke
+
+```bash
+oc -n spoke01 extract secret/spoke01-admin-kubeconfig --keys=kubeconfig --to=- > /tmp/spoke01.kubeconfig
+oc --kubeconfig /tmp/spoke01.kubeconfig get nodes,clusterversion
+oc --kubeconfig /tmp/spoke01.kubeconfig get storageclass,datasciencecluster
+```
+
+Expected:
+
+```text
+NAME                 STATUS   ROLES                         AGE   VERSION
+node/spoke01-node0   Ready    control-plane,master,worker   33m   v1.36.5
+
+NAME                                         VERSION   AVAILABLE   PROGRESSING   SINCE   STATUS
+clusterversion.config.openshift.io/version   5.0.1     True        False         7m46s   Cluster version is 5.0.1
+
+NAME                                             PROVISIONER   RECLAIMPOLICY   VOLUMEBINDINGMODE
+storageclass.storage.k8s.io/lvms-vg1 (default)   topolvm.io    Delete          WaitForFirstConsumer
+
+NAME                                                               READY   REASON
+datasciencecluster.datasciencecluster.opendatahub.io/default-dsc   True
+```
+
+On the hub, the end of the story:
+
+```bash
+oc -n ztp-install get clustergroupupgrade spoke01
+oc get policies -n spoke01
+```
+
+```text
+NAME      AGE    STATE       DETAILS
+spoke01   7m7s   Completed   All clusters are compliant with all the managed policies
+
+NAME                               REMEDIATION ACTION   COMPLIANCE STATE   AGE
+ztp-policies.sno-ai-lvm-operator   inform               Compliant          49m
+ztp-policies.sno-ai-lvm-storage    inform               Compliant          49m
+ztp-policies.sno-ai-odh-config     inform               Compliant          49m
+ztp-policies.sno-ai-odh-operator   inform               Compliant          49m
+```
+
+The Open Data Hub dashboard is at `https://odh-dashboard-opendatahub.apps.spoke01.lab.test` (log in with
+kubeadmin of the spoke).
+
+The kubeadmin password is in the Secret `spoke01-admin-password` of the same namespace.
+
+---
+
+## 8. Living with Git
+
+Everything goes through commits; Argo CD and TALM do the rest.
+
+| You want to | Change in Git | What the hub does |
+| --- | --- | --- |
+| Add a cluster | Copy `siteconfig/spoke01` to `siteconfig/spoke02`, change names, IP, MAC and BMC; add `spoke02` to `siteconfig/kustomization.yaml`. Before the commit: its secrets (Step 6), its VM, BMC entry and DNS records (Steps 3 to 5) | Installs it, then TALM applies the policies that match its labels |
+| Change the configuration of a kind of cluster | Edit `policies/sno-ai.yaml` or its `source-crs/` | The `inform` policies report the drift; to enforce it, create a `ClusterGroupUpgrade` (below) |
+| Give a cluster another configuration | Change its `ztp-profile` label in its ClusterInstance and add a generator for that profile | The placements follow the labels |
+| Remove a cluster | Remove its line from `siteconfig/kustomization.yaml` | Argo CD deletes the ClusterInstance (prune); the hub detaches the cluster and deletes its objects. Power the VM off and destroy it with terraform |
+
+A change of policies on an installed cluster (`ztp-done`) is applied by a `ClusterGroupUpgrade` you
+create, the same kind of object TALM created for the installation:
 
 ```yaml
 apiVersion: ran.openshift.io/v1alpha1
-kind: PolicyGenTemplate
+kind: ClusterGroupUpgrade
 metadata:
-  name: spoke-sno-configuration
-  namespace: ztp-site
+  name: spoke01-update
+  namespace: ztp-install
 spec:
-  mcp: master
-  bindingRules:
-    sites: Montreal
-  sourceFiles:
-#CNV Operator ###
-    - fileName: cnv/cnv-ns.yaml
-      remediationAction: enforce
-      policyName: "cnv-operator"
-    - fileName: cnv/cnv-subscription.yaml
-      remediationAction: enforce
-      policyName: "cnv-operator"
-    - fileName: cnv/cnv-instance.yaml
-      remediationAction: enforce
-      policyName: "cnv-operator"
-    - fileName: cnv/cnv-operatorgroup.yaml
-      remediationAction: enforce
-      policyName: "cnv-operator"
-# LVM OPerator ###
-    - fileName: lvm/ns.yaml
-      remediationAction: enforce
-      policyName: "lvm-operator"
-    - fileName: lvm/subscription.yaml
-      remediationAction: enforce
-      policyName: "lvm-operator"
-    - fileName: lvm/instance.yaml
-      remediationAction: enforce
-      policyName: "lvm-operator"
+  clusters: [spoke01]
+  managedPolicies: [sno-ai-odh-config]
+  enable: true
+  remediationStrategy:
+    maxConcurrency: 1
+    timeout: 60
 ```
-
-
-### How Policies Are Applied
-
-1. **Binding Rules**  
-   *`sites: Montreal`* is a **label selector**.  
-   The Policy Generator turns it into a **Placement** object that
-   targets every `ManagedCluster` carrying `sites=Montreal`.  
-   > **Tip:** Combine multiple keys—`env=prod`, `region=eu-west1`—to scope
-   policies precisely without hard-coding cluster names.
-
-2. **Source Files**  
-   Each YAML listed under `sourceFiles` is wrapped into an
-   **ACM Policy** object at build time.  
-   * One Policy can bundle many Kubernetes resources: Subscriptions,
-     CRDs, ConfigMaps—anything declarative.  
-   * The generator also creates a **PolicySet** when several Policies
-     share the same binding rules, so you can track compliance as a unit.
-
-3. **Policy Names**  
-   The `policyName` field lets you group related resources under one
-   umbrella (e.g., `logging-operator`, `lvm-stack`).  
-   Grouping makes the ACM dashboard cleaner and lets you
-   approve/deny an entire stack with a single click.
-
-4. **Remediation Action**  
-   * `inform` (default) – ACM only reports drift; operators decide what to do.  
-   * `enforce` – ACM **continuously reconciles** the resource until it
-     matches the desired state.  
-   Under the hood, the **Policy Controller** loops every few minutes,
-   applying a patch or re-creating the object if someone deletes
-   or edits it on the spoke cluster.
-
-5. **(Optional) Deploy Wave – `ztp-deploy-wave`**  
-   Assign a stringified integer (`"0"–"10"`) to stagger Policies:  
-   storage (wave 0) → observability (wave 1) → app teams (wave 2)…  
-   Lower numbers run first; later waves wait until earlier ones reach
-   a *Compliant* state, preventing race conditions during Day-2 rollout.
-  Example:
-
-    ```yaml
-    apiVersion: ran.openshift.io/v1alpha1
-    kind: PolicyGenTemplate
-    metadata:
-      name: spoke-sno-configuration
-      namespace: ztp-site
-    spec:
-      mcp: master
-      bindingRules:
-        sites: Montreal
-
-    #────────────────────────── Wave 0 – LVM (Storage) ──────────────────────────#
-      ztp-deploy-wave: "0"
-      sourceFiles:
-        - fileName: lvm/ns.yaml
-          policyName: lvm-operator
-          remediationAction: enforce
-        - fileName: lvm/subscription.yaml
-          policyName: lvm-operator
-          remediationAction: enforce
-        - fileName: lvm/instance.yaml
-          policyName: lvm-operator
-          remediationAction: enforce
-
-    #────────────────────────── Wave 1 – CNV (Compute) ──────────────────────────#
-      ztp-deploy-wave: "1"
-      sourceFiles:
-        - fileName: cnv/cnv-ns.yaml
-          policyName: cnv-operator
-          remediationAction: enforce
-        - fileName: cnv/cnv-operatorgroup.yaml
-          policyName: cnv-operator
-          remediationAction: enforce
-        - fileName: cnv/cnv-subscription.yaml
-          policyName: cnv-operator
-          remediationAction: enforce
-        - fileName: cnv/cnv-instance.yaml
-          policyName: cnv-operator
-          remediationAction: enforce
-    ```
-
-| Wave | Resource | Purpose on the Cluster |
-|------|----------|------------------------|
-| **0** | `lvm/ns.yaml` | Creates the namespace for the LVM Operator. |
-| **0** | `lvm/subscription.yaml` | OLM installs **LVM Operator** (storage backend). |
-| **0** | `lvm/instance.yaml` | Instantiates `LVMCluster`; provisions PVs. |
-| **1** | `cnv/*` files | Install **OpenShift Virtualization**, after PVs are compliant. |
-
-
-Together, these mechanics let you treat Day-2 operations just like application code: commit → pull request → merge → clusters converge—all while keeping a real-time compliance scoreboard.
-
-## 3. `deployment/` – Bootstrapping Argo CD
-
-It’s time to deploy our GitOps assets **and** patch Argo CD so it can talk to ACM.
-
-| File | Purpose |
-|------|---------|
-| `app-project.yaml` | Argo Project for **clusters** (Day‑1). |
-| `policies-app-project.yaml` | Argo Project for **policies** (Day‑2). |
-| `clusters-app.yaml` | Argo **Application** that points to `siteconfig/`. |
-| `policies-app.yaml` | Argo **Application** that points to `policygen/`. |
-| `*.json` | ConfigMap / RBAC patches so Argo can talk to ACM. |
-| `kustomization.yaml` | Glues everything together—`kubectl apply -k deployment/`. |
-
-> **Pro Tip:** Both Applications reference `github.com/your-org/ztp-example`. Replace with your own repo URL (and branch, if needed).
-
-**Patch Argo CD ConfigMaps**
-
-```bash
-oc patch configmap argocd-cm       -n openshift-gitops   --patch-file deployment/argocd-openshift-gitops-patch.json
-
-oc patch configmap argocd-rbac-cm  -n openshift-gitops   --patch-file deployment/allow-acm-managedcluster-control.json
-```
-
-**Deploy all Argo CD resources**
-
-```bash
-cd deployment/
-oc apply -k .
-```
-
-Once applied, Argo CD continuously watches and reconciles your ZTP manifests.
 
 ---
 
-### 4. Kustomize → From Cluster *Birth* to Policy *Compliance*
+## 9. Troubleshooting
 
-After step 3 finishes, Argo CD immediately evaluates two **`kustomization.yaml`** files:
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| TALM pod in `CrashLoopBackOff`: `no matches for work.open-cluster-management.io/v1` | TALM needs the ManifestWork API, which the MultiClusterHub creates | Nothing: it starts once the MultiClusterHub is `Running`. `prepare-hub.sh` checks TALM after it |
+| `subscriptions.apps.open-cluster-management.io ... not found`, `applications.app.k8s.io ... not found` | Once ACM is installed, `subscription` and `application` are ambiguous short names | Use the full names: `subscriptions.operators.coreos.com`, `applications.argoproj.io` |
+| Argo CD: `resource :Secret is not permitted in project ztp-clusters` | A Secret in `siteconfig/`, or an old revision being synced | Keep secrets out of Git (Step 6); check the revision of the Application |
+| Argo CD: destination `namespace ''` does not match `ztp-*` | Application without a destination namespace | `deployment/policies-app.yaml` sets `ztp-policies` |
+| sushy-tools: `Port 8000 is in use` | Another service on the host | `SUSHY_PORT=<port> lab/setup-sushy.sh`, and the same port in `bmcAddress` |
+| sushy-tools: `access denied` for a VM, or HTTP 500 for a VM name | The VM is not in the allowed list, or was re-created | Run `lab/setup-sushy.sh <vm>` again |
+| BareMetalHost stuck in `registering` or `inspecting` | Ironic cannot reach the BMC, or the VM does not boot the ISO | `journalctl -u sushy-tools`, `virsh domblklist spoke01-node0` (a CD-ROM must be listed), the VM console |
+| Agent not registering | Static network or DNS | `virsh console spoke01-node0`, DNS records of Step 5, `oc -n spoke01 get nmstateconfig -o yaml` |
+| Policies stay `inform` and never apply | No ClusterGroupUpgrade: the cluster already has `ztp-done`, or the policies are not in a `ztp*` namespace | Create a ClusterGroupUpgrade (part 8) |
 
-1. **`siteconfig/kustomization.yaml`** – *Day‑1*: which clusters should exist.  
-2. **`policygen/kustomization.yaml`** – *Day‑2*: which operators & policies those clusters must enforce.
-
-Putting the Day‑1 Kustomization first makes it clear that **a cluster must exist before it can receive policies**.
-
-#### 4.1  `siteconfig/kustomization.yaml` — Day‑1: Cluster Provisioning
-
-```yaml
-apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
-resources:
-  - spoke01-siteconfig      # Active: bootstraps spoke01
-  # - spoke02-siteconfig    # Inactive: comment = ignore
-```
-
-| Entry | What Happens at Sync Time |
-|-------|---------------------------|
-| `spoke01-siteconfig` | Emits a **ClusterInstance** CR. The SiteConfig Operator kicks off the Assisted/Agent installer, registering `spoke01` as a `ManagedCluster`. |
-| `# - spoke02-siteconfig` | Commented = ignored. Uncomment (or add a new folder) to signal “create another cluster.” |
-
-**Spin up a second cluster (`spoke02`)**
-
-```bash
-# Enable it in the Kustomization file
-sed -i 's/# - spoke02-siteconfig/  - spoke02-siteconfig/' siteconfig/kustomization.yaml
-git commit -am "Add spoke02 cluster"
-git push
-```
-
-Argo CD renders the new `ClusterInstance`; SiteConfig Operator starts the install.  
-Once `spoke02` reports *Ready*, it requests policies.
-
-#### 4.2  `policygen/kustomization.yaml` — Day‑2: Policy Application
-
-```yaml
-apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
-resources:
-  - ns.yaml          # Namespace for generated Policy objects
-  - spoke01-sno      # Policies for spoke01
-  # - spoke02-sno    # (Add later for spoke02)
-```
-
-| Entry | Purpose | Dependency |
-|-------|---------|------------|
-| `ns.yaml` | Creates the target namespace before Policies land. | Must sync **first** or Policy apply fails. |
-| `spoke01-sno` | Folder holding the `PolicyGenTemplate` & `source-crs/`. | Applies only after `spoke01` registers. |
-| `spoke02-sno` | Same as above, but for `spoke02`. | Applies after you uncomment it **and** `spoke02` registers. |
-
-**Apply policies to `spoke02`**
-
-Simply uncomment `# - spoke02-sno` in `policygen/kustomization.yaml`, commit, and push:
-
-```bash
-sed -i 's/# - spoke02-sno/  - spoke02-sno/' policygen/kustomization.yaml
-git commit -am "Add policies for spoke02"
-git push
-```
-
-Argo CD detects the change, regenerates ACM Policies, and the Policy Controller drives `spoke02` to *Compliant*.
-
----
-
-### 5. Putting It All Together
-
-1. **Bootstrapping (section 3)** installs Argo CD and grants it ACM RBAC.  
-2. **`siteconfig/` Kustomize** births new clusters.  
-3. **`policygen/` Kustomize** governs those clusters.
-
-Change a single line in either Kustomization, commit, and your fleet self‑adjusts—**no extra `oc apply` required**.
-
-*Last updated: 2025-05-15*
-
-
- 
-
+To start over: remove `spoke01` from `siteconfig/kustomization.yaml` (or delete the ClusterInstance),
+wait until the objects of its namespace are gone, then `terraform -chdir=lab/terraform/spoke destroy`
+and `apply`, and `lab/setup-sushy.sh` again for the new UUID.
