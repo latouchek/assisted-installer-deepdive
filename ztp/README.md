@@ -1454,7 +1454,14 @@ r = requests.post(os.environ["OPENAI_BASE_URL"] + "/chat/completions", timeout=1
 print(r.status_code, r.json()["choices"][0]["message"]["content"])'
 ```
 
-Expected: `200` and one sentence from the model.
+Expected (reference run, 2026-12-07, 2.2 s for 43 tokens):
+
+```text
+200 GitOps ZTP (Zero Touch Provisioning) is a method of automating infrastructure deployment where the desired state of a device is defined in a Git repository and automatically applied to hardware upon first boot without manual configuration.
+```
+
+The answer comes back with `"model": "gemma-4-31b"`: `corpes-local` is the name the server gives to the
+model it serves at the moment.
 
 ### How it works: the path to the external model
 
