@@ -137,6 +137,15 @@ then on the spoke `oc -n rhoai-demo get job,notebook,dspa,isvc,pods`; test:
 `curl -sk https://mnist-rhoai-demo.apps.<spoke>.lab.test/v2/models/mnist` then an `infer` (README step 21).
 Single node: watch the CPU requests (`oc describe node`), one data science project at a time.
 
+External model (README step 22): `remote-llm.yaml` = Service ExternalName `remote-llm` -> `llm-tunnel.lab.test`
+(lab DNS, Tailscale address of the GPU machine, `/etc/dnsmasq.d/ztp-llm-tunnel.conf`) and ConfigMap
+`OPENAI_BASE_URL=http://remote-llm.rhoai-demo.svc:8090/v1`, `OPENAI_MODEL=corpes-local`. Path: pod -> NAT of the host
+-> Tailscale router of the LAN -> tailnet -> vLLM (`tailscale serve`, port 8090). Key: `/etc/ztp-lab/llm-api-key`
+(written by the user only), copied by `scripts/llm-key-secret.sh <spoke>` into the Secret `remote-llm-key`; restart
+the workbench to reload. **Never open SSH to the GPU machine and never read anything on it.** Its vLLM serves a
+research platform first, 4 requests at a time: no lab load between 23:00 and 06:30 Paris time, no load test,
+short requests only.
+
 ### 7. OpenShift AI on a spoke through the API
 `scripts/rhoai-project.sh <spoke> [project]` (README part 10, step 22): data science project, bucket (ObjectBucketClaim)
 and S3 connection, workbench (Notebook + PVC), pipeline server, with server-side apply calls to the

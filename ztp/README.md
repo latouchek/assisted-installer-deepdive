@@ -36,7 +36,7 @@ your own fork of this repository and give its URL to the bootstrap script (`GIT_
 | [7. Start it](#7-start-it) | [7](#step-7-point-argo-cd-at-the-repository) Point Argo CD at Git · [8](#step-8-watch-the-installation) Watch · [9](#step-9-check-the-spoke) Check the spoke | spoke01 installed and configured |
 | [8. Replace the cluster](#8-replace-the-cluster) | [10](#step-10-remove-spoke01-from-git) Remove spoke01 from Git · [11](#step-11-clean-up-the-host) Clean up the host · [12](#step-12-prepare-the-machine-of-spoke02) Machine of spoke02 · [13](#step-13-add-spoke02-to-git) Add spoke02 to Git · [14](#step-14-watch-and-check-spoke02) Watch and check | spoke02 (OpenShift 4.22, OpenShift AI) in place of spoke01 |
 | [9. A spoke with the network of the hub](#9-a-spoke-with-the-network-of-the-hub) | [15](#step-15-remove-spoke02) Remove spoke02 · [16](#step-16-prepare-a-machine-with-four-nics) Machine with four NICs · [17](#step-17-add-spoke03-to-git) Add spoke03 · [18](#step-18-check-the-network-of-spoke03) Check its network | spoke03: bond, VLAN, secondary network, OpenShift AI |
-| [10. Workloads from Git](#10-workloads-from-git) | [19](#step-19-give-argo-cd-access-to-the-spokes) Argo CD access to the spokes · [20](#step-20-label-the-spoke-and-watch-the-sync) Label the spoke, watch · [21](#step-21-query-the-model) Query the model · [22](#step-22-the-same-objects-through-the-api) The same through the API | A data science project and an inference service on spoke03, from Git |
+| [10. Workloads from Git](#10-workloads-from-git) | [19](#step-19-give-argo-cd-access-to-the-spokes) Argo CD access to the spokes · [20](#step-20-label-the-spoke-and-watch-the-sync) Label the spoke, watch · [21](#step-21-query-the-model) Query the model · [22](#step-22-use-an-external-model) External model · [23](#step-23-the-same-objects-through-the-api) The same through the API | A data science project, an inference service and an external LLM on spoke03, from Git |
 | [11. Monitor and debug](#11-monitor-and-debug) | | Where to look at each layer, from Git to the policies |
 | [12. Living with Git](#12-living-with-git) | | Change, add, remove clusters |
 | [13. Troubleshooting](#13-troubleshooting) | | Known problems and their fixes |
@@ -1243,6 +1243,7 @@ graph LR
 | [`pipeline-server.yaml`](workloads/rhoai-demo/pipeline-server.yaml) | DataSciencePipelinesApplication, artifacts in the bucket | 4 |
 | [`serving-runtime.yaml`](workloads/rhoai-demo/serving-runtime.yaml) | ServingRuntime OpenVINO Model Server (from the template `kserve-ovms` of OpenShift AI) | 4 |
 | [`inference-service.yaml`](workloads/rhoai-demo/inference-service.yaml) | InferenceService `mnist`: KServe RawDeployment, model read from the bucket, exposed by a Route | 5 |
+| [`remote-llm.yaml`](workloads/rhoai-demo/remote-llm.yaml) | Service `remote-llm` and ConfigMap: an LLM served on another machine, with GPUs (step 22) | 1 |
 
 Argo CD applies the objects wave by wave (annotation `argocd.argoproj.io/sync-wave`) and waits for each
 wave to be healthy before the next one: the bucket before the connection, the connection before the
@@ -1433,7 +1434,76 @@ digit: 1
 The same model, from Git, would be served on every spoke labelled `ztp-workloads=rhoai-demo`: a second
 spoke with the label gets its own project, bucket, workbench and inference service, with no other change.
 
-### Step 22. The same objects through the API
+### Step 22. Use an external model
+
+The lab has no GPU. Another machine of the same owner has two, and serves a large language model with
+[vLLM](https://docs.vllm.ai), behind its OpenAI-compatible API. The workbench of spoke03 uses it as an
+external model: `remote-llm.yaml` gives it a name in the project, the key stays out of Git.
+
+```bash
+# The key, written once on the lab host by its owner (never in Git, never on a command line)
+install -d -m 700 /etc/ztp-lab && (umask 077; read -rs -p "API key: " K && printf '%s' "$K" > /etc/ztp-lab/llm-api-key)
+scripts/llm-key-secret.sh spoke03                     # Secret remote-llm-key in rhoai-demo
+oc --kubeconfig /opt/assisted-installer-deepdive/kube/config-spoke03 -n rhoai-demo delete pod workbench-0   # reload the variables
+oc --kubeconfig /opt/assisted-installer-deepdive/kube/config-spoke03 -n rhoai-demo exec workbench-0 -c workbench -- python3 -c '
+import os, requests
+r = requests.post(os.environ["OPENAI_BASE_URL"] + "/chat/completions", timeout=120,
+                  headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"]},
+                  json={"model": os.environ["OPENAI_MODEL"], "max_tokens": 60,
+                        "messages": [{"role": "user", "content": "In one sentence: what is GitOps ZTP?"}]})
+print(r.status_code, r.json()["choices"][0]["message"]["content"])'
+```
+
+Expected: `200` and one sentence from the model.
+
+### How it works: the path to the external model
+
+```text
+workbench (spoke03) --> remote-llm.rhoai-demo.svc --(ExternalName)--> llm-tunnel.lab.test (lab DNS)
+   --> Tailscale address of the LLM machine --> NAT of the lab host --> Tailscale router of the LAN
+   --> tailnet --> LLM machine, port 8090 (tailscale serve) --> vLLM
+```
+
+- **The tailnet.** The LLM machine publishes vLLM on its Tailscale network only, port 8090, with
+  `tailscale serve` (never the public Funnel). The router of the lab LAN is on the same tailnet and routes
+  the `100.x` addresses: the lab host and the pods of the spokes, behind the NAT of the host, reach the
+  server without running Tailscale themselves, and without a relay. The other machines of the tailnet are
+  not involved; the ACLs of the tailnet decide what the router may reach.
+- **The name.** The lab DNS maps `llm-tunnel.lab.test` to the Tailscale address of the machine
+  ([`lab/dnsmasq-llm-tunnel.conf`](lab/dnsmasq-llm-tunnel.conf), filled in on the host). In the spoke, the
+  Service `remote-llm` is an alias of that name (`type: ExternalName`). Git holds neither the address of the
+  machine nor the name of the tailnet.
+- **The port.** An ExternalName Service is a DNS alias: it does not translate ports, the URL keeps the port of
+  the server, `OPENAI_BASE_URL=http://remote-llm.rhoai-demo.svc:8090/v1`.
+- **The model.** `OPENAI_MODEL=corpes-local`, a name the server gives to whatever model it serves (Gemma 4
+  31B on 2026-12-07): the workbench follows a change of model without a change in Git.
+- **Why not a Service with an EndpointSlice.** A Service without selector plus an EndpointSlice pointing to an
+  external address would map ports. But Argo CD excludes Endpoints and EndpointSlices from what it manages, by
+  default (they are normally written by Kubernetes): the Application shows `Synced`, and the EndpointSlice is
+  never created. The first version of this guide fell into it; the ExternalName Service avoids it.
+
+### How it works: the key
+
+The server asks for an API key under `/v1` (`/health` answers without it). The key:
+
+- lives in `/etc/ztp-lab/llm-api-key` on the lab host (root only), written by its owner;
+- is copied by [`scripts/llm-key-secret.sh`](scripts/llm-key-secret.sh) into the Secret `remote-llm-key` of
+  the project `rhoai-demo` on the spoke, with server-side apply (no copy in an annotation);
+- reaches the workbench as `OPENAI_API_KEY` (`envFrom`, `optional: true`: the workbench starts without it).
+
+To change it: write the new key in `/etc/ztp-lab/llm-api-key`, run `scripts/llm-key-secret.sh spoke03`, and
+restart the workbench (`delete pod workbench-0`), which reads its variables at startup.
+
+### How it works: capacity, a shared server
+
+This server serves a research platform first, and the lab second. It handles four requests at a time at
+most. Rules for the lab:
+
+- **no load from the lab between 23:00 and 06:30, Paris time**: the research platform runs its night batches;
+- **no load test, ever**: short interactive requests only (a chat, a test of a notebook);
+- the workbench is a user of the server like any other: nothing in the workloads calls it on a schedule.
+
+### Step 23. The same objects through the API
 
 Everything Argo CD created is an object of the Kubernetes API, and so is everything the dashboard of
 OpenShift AI creates. [`scripts/rhoai-project.sh`](scripts/rhoai-project.sh) creates a project with a
@@ -1756,6 +1826,9 @@ spec:
 | Pods `Pending`: `Insufficient cpu` on a spoke | The requests of OpenShift AI, ODF and the workloads exceed the 16 vCPU of the node (94 % here) | Smaller requests in `workloads/`, one data science project at a time, or a bigger VM |
 | A new predictor pod stays `Pending` after a change, the old one keeps running | Rolling update on a full node | `deploymentStrategy: {type: Recreate}` in the InferenceService |
 | The Application of a new spoke appears only after a few minutes | The ApplicationSet reads the PlacementDecisions every `requeueAfterSeconds` (180 s) | Wait, or lower the value |
+| A Service without selector points nowhere; its EndpointSlice (or Endpoints) is in Git, the Application is `Synced`, but the object does not exist | Argo CD excludes Endpoints and EndpointSlices by default | An ExternalName Service to a DNS name (`remote-llm.yaml`), or change `resourceExclusions` of Argo CD |
+| The external model answers 401 | No key, or an old one: the workbench reads `OPENAI_API_KEY` at startup | `scripts/llm-key-secret.sh <spoke>`, then restart the workbench |
+| The external model does not answer at all from a pod | The Tailscale router of the LAN is down, or the tailnet does not route to the machine; or `llm-tunnel.lab.test` has an old address | `curl http://llm-tunnel.lab.test:8090/health` from the host; `getent hosts <machine>.<tailnet>.ts.net` and `/etc/dnsmasq.d/ztp-llm-tunnel.conf` |
 | Policies stay `inform` and never apply | No ClusterGroupUpgrade: the cluster already has `ztp-done`, or the policies are not in a `ztp*` namespace | Create a ClusterGroupUpgrade (part 12) |
 
 To start over: remove `spoke01` from `siteconfig/kustomization.yaml` (or delete the ClusterInstance),
