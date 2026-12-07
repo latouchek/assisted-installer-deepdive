@@ -49,6 +49,13 @@ spec:
           envFrom:
             - secretRef:
                 name: s3-rhoai-demo
+            # The external LLM (remote-llm.yaml): OPENAI_BASE_URL, OPENAI_MODEL, and OPENAI_API_KEY once
+            # scripts/llm-key-secret.sh has created its Secret (optional: the workbench starts without it)
+            - configMapRef:
+                name: remote-llm
+            - secretRef:
+                name: remote-llm-key
+                optional: true
           ports:
             - name: notebook-port
               containerPort: 8888

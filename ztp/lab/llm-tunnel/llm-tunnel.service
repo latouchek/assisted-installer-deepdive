@@ -1,0 +1,18 @@
+# SSH tunnel from the lab to an OpenAI-compatible LLM server on another machine (README part 10).
+# Installed by lab/setup-llm-tunnel.sh into /etc/systemd/system/. Configuration: /etc/ztp-lab/llm-tunnel.env
+# (never in Git: it names the remote machine).
+# The tunnel listens on the lab network only (LISTEN, 10.17.3.1:8001 by default): the spokes reach it, nothing
+# outside the host does. SSH encrypts the traffic up to the remote machine, which needs no open port but SSH.
+[Unit]
+Description=SSH tunnel to a remote LLM server (OpenAI API) for the spokes of the lab
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+EnvironmentFile=/etc/ztp-lab/llm-tunnel.env
+ExecStart=/usr/bin/ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -L ${LISTEN}:${TARGET} ${REMOTE}
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

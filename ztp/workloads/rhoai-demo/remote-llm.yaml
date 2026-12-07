@@ -1,0 +1,48 @@
+# An external model: an OpenAI-compatible LLM server (vLLM) that runs on another machine, with GPUs, outside
+# the cluster. The lab reaches it through an SSH tunnel on the host (lab/setup-llm-tunnel.sh, 10.17.3.1:8001).
+# Inside the spoke it gets a stable name, like a Service of the cluster:
+#   http://remote-llm.rhoai-demo.svc:8000/v1
+# A Service without selector and an EndpointSlice that points it to the tunnel: Kubernetes does not choose the
+# endpoints of such a Service, the EndpointSlice gives them.
+apiVersion: v1
+kind: Service
+metadata:
+  name: remote-llm
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    openshift.io/description: OpenAI-compatible LLM server outside the cluster, through the SSH tunnel of the lab host
+spec:
+  ports:
+    - name: http
+      port: 8000
+      protocol: TCP
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: remote-llm-tunnel
+  labels:
+    kubernetes.io/service-name: remote-llm                 # the Service this slice belongs to
+    endpointslice.kubernetes.io/managed-by: argocd         # not the EndpointSlice controller of Kubernetes
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+addressType: IPv4
+ports:
+  - name: http
+    port: 8001
+    protocol: TCP
+endpoints:
+  - addresses:
+      - 10.17.3.1                                          # the lab host, where the tunnel listens
+---
+# How to call it, without the key: environment variables of the OpenAI clients (openai, langchain...).
+# The key is in the Secret remote-llm-key, created on the spoke by scripts/llm-key-secret.sh, never in Git.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: remote-llm
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+data:
+  OPENAI_BASE_URL: http://remote-llm.rhoai-demo.svc:8000/v1
+  OPENAI_MODEL: gemma-4-31b
