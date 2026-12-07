@@ -1,4 +1,5 @@
 # Spoke VM for GitOps ZTP (provider dmacvicar/libvirt v0.9.x, 100% HCL schema).
+# The defaults describe spoke01 (workspace "default"); other spokes have a .tfvars file and a workspace.
 #
 # The VM is defined but left powered off (running = false): the hub powers it on, mounts the discovery
 # ISO and sets the boot device through Redfish, like it would with the BMC of a physical server. The

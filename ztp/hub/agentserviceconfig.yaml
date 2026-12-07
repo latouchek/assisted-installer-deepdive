@@ -23,8 +23,13 @@ spec:
       requests:
         storage: 10Gi
   # Discovery ISO per OpenShift minor version: the image service builds the ISO of each InfraEnv from it.
-  # Same entry as OS_IMAGES in the podman configmap of assisted-installer-deepdive.
+  # Same entries as OS_IMAGES in the podman configmap of assisted-installer-deepdive. A cluster can only use
+  # a ClusterImageSet whose minor version has an entry here.
   osImages:
+    - openshiftVersion: "4.22"
+      cpuArchitecture: x86_64
+      version: "9.8.20261108-0"
+      url: https://mirror.openshift.com/pub/openshift-v4/x86_64/dependencies/rhcos/4.22/4.22.24/rhcos-4.22.24-x86_64-live-iso.x86_64.iso
     - openshiftVersion: "5.0"
       cpuArchitecture: x86_64
       version: "9.8.20261108-0"

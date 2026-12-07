@@ -4,4 +4,4 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - clusterimagesets.yaml
-  # - spoke01            # removed on 2026-12-07: Argo CD prunes its ClusterInstance
+  - spoke02              # OpenShift 4.22 + OpenShift AI (replaces spoke01, OpenShift 5.0, removed on 2026-12-07)
