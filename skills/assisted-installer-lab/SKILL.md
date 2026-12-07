@@ -76,6 +76,7 @@ while one is installing. Cluster version: `OCP_VERSION=x.y scripts/deploy-...` (
 | SNO, default operators | `scripts/deploy-sno.sh` (~33 min) |
 | SNO for OpenShift AI | `scripts/deploy-sno-ai.sh` (`lvm,openshift-ai`; day 2: KServe RawDeployment, registry, S3 MCG; ~46 min) |
 | Compact 3 nodes | `scripts/deploy-compact.sh` |
+| SNO with OKD | `scripts/deploy-sno-okd.sh` (OKD alone) or `deploy-sno-okd-ai.sh` (+ LVMS upstream, Open Data Hub). Needs the Assisted Installer started with `configmap-okd.yml` (`docs/11-okd-sno.md`) |
 | Compact 3 nodes for OpenShift AI | `scripts/deploy-compact-ai.sh` (`odf`; day 2: ODF lean, registry on CephFS, `rhods-operator` + DSC KServe RawDeployment, S3 on the MCG of ODF). ~92 min; validated on 2026-12-06 (`docs/08-compact-odf-ai.md`). Host memory goes down to ~4 GiB available: stop local LLM servers first |
 | Other operators | `OLM_OPERATORS=lvm,nmstate,metallb scripts/deploy-sno.sh` (any `config/*.env` variable can be overridden) |
 | Extra manifests | `EXTRA_MANIFESTS="98-var-lib-containers.yaml examples/cert-manager-operator.yaml"` (files of `manifests/`) |
@@ -89,7 +90,8 @@ profile comes from `config/<topology>.env`.
 
 Expected: `KO ntp-synced` for ~1 min after registration is normal. With OpenShift AI, a plateau at
 80% `finalizing` for up to 25 min is normal (`docs/troubleshooting.md`): do not destroy.
-Never put `cnv` in the profiles unless asked; never use the `openshift-ai` **bundle**. Do not add `openshift-ai`
+OpenShift and OKD need different Assisted Installer ConfigMaps (`configmap.yml` / `configmap-okd.yml`); switching
+restarts the pod and forgets every cluster it holds: never switch while a cluster is installing. Never put `cnv` in the profiles unless asked; never use the `openshift-ai` **bundle**. Do not add `openshift-ai`
 to `OLM_OPERATORS` on the compact cluster: the Assisted Installer refuses it without 2 workers (day 2 installs it).
 
 ### 3. Check
@@ -150,5 +152,6 @@ Delete temporary JSON files that contain the pull secret.
 - `docs/08-compact-odf-ai.md` compact cluster with full ODF and OpenShift AI: why day 2, sizing, steps
 - `docs/09-openshift-versions.md` choosing the OpenShift version, updating the versions and the Assisted Installer
 - `docs/10-ovs-vlans.md` Open vSwitch trunk, simulated VLANs, VLAN networks on the SNO bond
+- `docs/11-okd-sno.md` OKD: release, SCOS ISO, policy.json fix, community operators
 - `docs/troubleshooting.md` problems already met and their fixes
 - `README.md` (this directory) user guide: install the skill, example prompts

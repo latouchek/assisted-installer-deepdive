@@ -716,6 +716,8 @@ name is the argument of the scripts:
 | `sno-ai` | `deploy-sno-ai.sh` | SNO with OpenShift AI and S3 storage |
 | `compact` | `deploy-compact.sh` | Three nodes with virtual IPs and bonded NICs |
 | `compact-ai` | `deploy-compact-ai.sh` | Three nodes with ODF, OpenShift AI and S3 storage |
+| `sno-okd` | `deploy-sno-okd.sh` | SNO with OKD, the community distribution ([docs/11](docs/11-okd-sno.md)) |
+| `sno-okd-ai` | `deploy-sno-okd-ai.sh` | SNO with OKD, LVM Storage (upstream) and Open Data Hub |
 
 ```bash
 scripts/preflight.sh sno && scripts/deploy-sno.sh && scripts/status.sh sno
@@ -743,6 +745,7 @@ In the order of this guide:
 | [05-openshift-ai-s3](docs/05-openshift-ai-s3.md), [08-compact-odf-ai](docs/08-compact-odf-ai.md) | OpenShift AI on SNO and on three nodes, S3 storage |
 | [07-day2](docs/07-day2.md) | Day 2 by profile |
 | [06-destroy](docs/06-destroy.md) | Deleting a cluster with the API |
+| [11-okd-sno](docs/11-okd-sno.md) | OKD, the community distribution: release, SCOS boot image, operators that replace the Red Hat ones |
 | [troubleshooting](docs/troubleshooting.md) | Problems met and their fixes |
 
 Repository layout:
@@ -753,7 +756,7 @@ Repository layout:
 | `config/` | Lab and topology variables, DNS and NTP snippets for the host |
 | `nmstate/` | Network configuration of each node |
 | `terraform/` | `network`: libvirt networks, pools, Open vSwitch. `sno`, `compact`: the VMs |
-| `manifests/` | Extra installation manifests, day-2 manifests |
+| `manifests/` | Extra installation manifests, day-2 manifests, OKD operators (`okd/`) |
 | `scripts/` | Deploy, day 2, destroy, preflight, status, operators, registry, S3, versions |
 | `docs/` | The guides above |
 | `examples/` | Variants: SNO with a single NIC |

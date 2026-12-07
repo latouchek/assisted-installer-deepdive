@@ -78,6 +78,15 @@ log "CLUSTER_ID=$CLUSTER_ID ($(jq -r .status <<<"$R"))"
 for m in $EXTRA_MANIFESTS; do
   f="$REPO_DIR/manifests/$m"
   [ -s "$f" ] || die "manifest not found: $f"
+  # A document without apiVersion or kind makes bootkube fail in a loop, 20 min later: check it now
+  [ -n "$PY3" ] && { "$PY3" -I - "$f" <<'PY' || die "invalid manifest $m"
+import sys, yaml
+bad = [f"document {i}: missing {', '.join(k for k in ('apiVersion', 'kind') if k not in d)}"
+       for i, d in enumerate(yaml.safe_load_all(open(sys.argv[1]))) if d is not None and not {"apiVersion", "kind"} <= d.keys()]
+if bad:
+    sys.exit("; ".join(bad))
+PY
+  }
   # file_name cannot contain a '/': upload under the base name
   R=$(jq -n --arg name "$(basename "$m")" --rawfile c "$f" '{folder: "openshift", file_name: $name, content: ($c | @base64)}' \
     | curl -s -X POST "$API/clusters/$CLUSTER_ID/manifests" -H 'Content-Type: application/json' -d @-)
@@ -108,14 +117,28 @@ INFRAENV_ID=$(jq -r '.id // empty' <<<"$R")
 [ -n "$INFRAENV_ID" ] || die "infra-env creation failed: $(jq -c . <<<"$R")"
 log "INFRAENV_ID=$INFRAENV_ID"
 
-# Console password for the 'core' user of the discovery ISO (debugging only)
+# Ignition override of the discovery ISO:
+#  - console password for the 'core' user (debugging only), DISCOVERY_PASSWORD;
+#  - extra files, DISCOVERY_FILES="<path on the ISO>=<file of the repo> ...". The OKD profile adds
+#    /etc/containers/policy.json: recent SCOS images ship it in /usr/share/containers only, where CRI-O does
+#    not look, and no pod of the bootstrap control plane can start (docs/11-okd-sno.md).
+IGN='{"ignition":{"version":"3.1.0"}}'
 if [ -n "$DISCOVERY_PASSWORD" ]; then
   HASH=$(openssl passwd -6 "$DISCOVERY_PASSWORD")
-  IGN=$(jq -nc --arg h "$HASH" '{ignition: {version: "3.1.0"}, passwd: {users: [{name: "core", passwordHash: $h}]}}')
+  IGN=$(jq -c --arg h "$HASH" '. + {passwd: {users: [{name: "core", passwordHash: $h}]}}' <<<"$IGN")
+fi
+for entry in ${DISCOVERY_FILES:-}; do
+  dest=${entry%%=*}; src=$REPO_DIR/${entry#*=}
+  [ -s "$src" ] || die "DISCOVERY_FILES: $src not found"
+  IGN=$(jq -c --arg p "$dest" --arg c "data:;base64,$(base64 -w0 "$src")" \
+    '.storage.files += [{path: $p, mode: 420, overwrite: true, contents: {source: $c}}]' <<<"$IGN")
+done
+if [ "$IGN" != '{"ignition":{"version":"3.1.0"}}' ]; then
   jq -nc --arg ign "$IGN" '{ignition_config_override: $ign}' \
     | curl -sf -X PATCH "$API/infra-envs/$INFRAENV_ID" -H 'Content-Type: application/json' -d @- >/dev/null \
     || die "ignition override failed"
-  log "Discovery ISO: console login core / $DISCOVERY_PASSWORD"
+  [ -n "$DISCOVERY_PASSWORD" ] && log "Discovery ISO: console login core / $DISCOVERY_PASSWORD"
+  for entry in ${DISCOVERY_FILES:-}; do log "Discovery ISO: file ${entry%%=*} from ${entry#*=}"; done
 fi
 
 #### 5. Discovery ISO and VMs ####

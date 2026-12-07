@@ -163,6 +163,9 @@ oc get sc                                     # lvms-vg1 (default)
 - A client-side `oc apply` of a Secret copies it there. Use `oc apply --server-side`, or
   `oc annotate secret <s> kubectl.kubernetes.io/last-applied-configuration-`.
 
+OKD-specific problems (SCOS boot images, Red Hat images, operators) are in
+[11-okd-sno.md](11-okd-sno.md#troubleshooting).
+
 ## Scripts and agents
 
 ### Under an agent: `python3 yaml module missing`, deployment fails at the infra-env
