@@ -54,7 +54,7 @@ spec:
               containerPort: 8888
               protocol: TCP
           resources:
-            requests: {cpu: "1", memory: 2Gi}
+            requests: {cpu: 500m, memory: 2Gi}
             limits: {cpu: "2", memory: 4Gi}
           readinessProbe:
             httpGet: {path: /notebook/rhoai-demo/workbench/api, port: notebook-port, scheme: HTTP}
