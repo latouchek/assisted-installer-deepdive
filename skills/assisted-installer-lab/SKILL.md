@@ -10,7 +10,7 @@ metadata:
   hermes:
     tags: [OpenShift, SNO, AssistedInstaller, KVM, libvirt, Terraform, OLM, Operators, OpenShiftAI, RHOAI, ODF, NooBaa, S3]
     category: devops
-    related_skills: []
+    related_skills: [ztp-lab]
 ---
 
 # Assisted Installer lab (KVM + Terraform + REST API)
@@ -34,6 +34,7 @@ Run everything from `$REPO_DIR`, as root.
 | Networks | libvirt `lab-net` 10.17.3.0/24, no DHCP, host = gateway/DNS/NTP `10.17.3.1`; `osp-trunk-network` (Open vSwitch `ovsbr0`, VLANs 20-25, host = `10.<vlan>.0.1`); `rhoso-ctlplane` 192.168.122.0/24 (`terraform/network`, `docs/10-ovs-vlans.md`) |
 | SNO | `hub-cluster.lab.test`, VM `sno-hub` = `10.17.3.10`, 24 vCPU / ~94 GiB, 4 NICs (`ens3` lab-net, `ens4`+`ens5` = `bond2` on the trunk, `ens6` rhoso-ctlplane; single NIC: `examples/sno-1nic`), default operators `lvm,nmstate` |
 | SNO AI (`sno-ai`) | same cluster and VM as SNO, `lvm,openshift-ai`, S3 on day 2 |
+| SNO hub (`sno-hub`) | same cluster and VM as SNO, OpenShift 5.0 (`HUB_OCP_VERSION`), 16 vCPU / 48 GiB, `lvm` only: the hub of the GitOps ZTP guide (github.com/latouchek/ztp-blog, `docs/12-sno-hub.md`) |
 | Compact | `compact.lab.test`, API VIP `.20`, Ingress VIP `.21`, `compact-master0..2` = `.22-.24`, 3 × 8 vCPU / 24 GiB |
 | Compact AI (`compact-ai`) | same cluster and VMs as Compact, 3 × 12 vCPU / 40 GiB (memory overcommit on this host), `odf` (+ `lso`), OpenShift AI on day 2, no CNV |
 | Credentials | `$REPO_DIR/kube/config-<cluster>`, `$REPO_DIR/credentials/pwd-<cluster>` (never print the password) |
@@ -76,6 +77,7 @@ while one is installing. Cluster version: `OCP_VERSION=x.y scripts/deploy-...` (
 | SNO, default operators | `scripts/deploy-sno.sh` (~33 min) |
 | SNO for OpenShift AI | `scripts/deploy-sno-ai.sh` (`lvm,openshift-ai`; day 2: KServe RawDeployment, registry, S3 MCG; ~46 min) |
 | Compact 3 nodes | `scripts/deploy-compact.sh` |
+| SNO as a ZTP hub | `scripts/deploy-sno-hub.sh` (OpenShift 5.0, `lvm`, 16 vCPU / 48 GiB). ACM, GitOps and TALM come next, from the ztp-blog guide |
 | SNO with OKD | `scripts/deploy-sno-okd.sh` (OKD alone) or `deploy-sno-okd-ai.sh` (+ LVMS upstream, Open Data Hub). Needs the Assisted Installer started with `configmap-okd.yml` (`docs/11-okd-sno.md`) |
 | Compact 3 nodes for OpenShift AI | `scripts/deploy-compact-ai.sh` (`odf`; day 2: ODF lean, registry on CephFS, `rhods-operator` + DSC KServe RawDeployment, S3 on the MCG of ODF). ~92 min; validated on 2026-12-06 (`docs/08-compact-odf-ai.md`). Host memory goes down to ~4 GiB available: stop local LLM servers first |
 | Other operators | `OLM_OPERATORS=lvm,nmstate,metallb scripts/deploy-sno.sh` (any `config/*.env` variable can be overridden) |

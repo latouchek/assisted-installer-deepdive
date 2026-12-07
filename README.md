@@ -718,6 +718,7 @@ name is the argument of the scripts:
 | `compact-ai` | `deploy-compact-ai.sh` | Three nodes with ODF, OpenShift AI and S3 storage |
 | `sno-okd` | `deploy-sno-okd.sh` | SNO with OKD, the community distribution ([docs/11](docs/11-okd-sno.md)) |
 | `sno-okd-ai` | `deploy-sno-okd-ai.sh` | SNO with OKD, LVM Storage (upstream) and Open Data Hub |
+| `sno-hub` | `deploy-sno-hub.sh` | SNO on OpenShift 5.0 sized as a management hub for GitOps ZTP ([docs/12](docs/12-sno-hub.md)) |
 
 ```bash
 scripts/preflight.sh sno && scripts/deploy-sno.sh && scripts/status.sh sno
@@ -746,6 +747,7 @@ In the order of this guide:
 | [07-day2](docs/07-day2.md) | Day 2 by profile |
 | [06-destroy](docs/06-destroy.md) | Deleting a cluster with the API |
 | [11-okd-sno](docs/11-okd-sno.md) | OKD, the community distribution: release, SCOS boot image, operators that replace the Red Hat ones |
+| [12-sno-hub](docs/12-sno-hub.md) | A smaller SNO used as the hub that installs other clusters with GitOps ZTP |
 | [troubleshooting](docs/troubleshooting.md) | Problems met and their fixes |
 
 Repository layout:
