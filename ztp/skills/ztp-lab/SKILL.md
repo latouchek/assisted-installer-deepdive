@@ -32,7 +32,7 @@ Run everything from `$REPO_DIR`, as root.
 | Item | Value |
 | --- | --- |
 | Hub | SNO `hub-cluster.lab.test`, VM `sno-hub`, `10.17.3.10`, OpenShift 5.0.1, 16 vCPU / 48 GiB, ACM 5.0 (`release-5.0`), GitOps `gitops-1.22`, TALM `stable` |
-| Spokes | `spoke01` = `10.17.3.30`, MAC `ba:bb:cc:11:90:20`, OpenShift 5.0.1, profile `sno-odh` (removed, folder kept, line commented); `spoke02` = `10.17.3.31`, MAC `ba:bb:cc:11:91:20`, OpenShift 4.22.22, profile `sno-rhoai`. VMs `<spoke>-node0`, 16 vCPU / 48 GiB, disks vda 120 GiB + vdb 100 GiB (LVM) |
+| Spokes | one at a time. `spoke01` = `10.17.3.30`, OpenShift 5.0.1, profile `sno-odh` (removed, folder kept, line commented); `spoke02` = `10.17.3.31`, OpenShift 4.22.22, `sno-rhoai` (removed, folder kept); `spoke03` = the network of the hub: `ens3` `10.17.3.32` (lab-net, MAC `ba:bb:cc:11:92:20`), `bond2` = `ens4`+`ens5` active-backup on the trunk `osp-trunk-network`/`vlan-all` with VLAN 21 `10.21.0.32` (added by policy), `ens6` `192.168.122.32` (rhoso-ctlplane); labels `ztp-profile=sno-rhoai` + `ztp-network=bond2-trunk`, OpenShift 4.22.22. VMs `<spoke>-node0`, 16 vCPU / 48 GiB, disks vda 120 GiB + vdb 100 GiB (LVM) |
 | BMC | sushy-tools (service `sushy-tools`, Quadlet), `http://10.17.3.1:8100`, user `admin`, password `/etc/sushy/bmc-password` (never print it). Address in Git: `redfish-virtualmedia+http://10.17.3.1:8100/redfish/v1/Systems/<vm-name>` |
 | Git | Argo CD Applications `clusters` (`siteconfig/`) and `policies` (`policies/`), repo and branch shown by `oc -n openshift-gitops get applications.argoproj.io -o custom-columns=APP:.metadata.name,REV:.spec.source.targetRevision` |
 | Credentials | hub: `/opt/assisted-installer-deepdive/kube/config-hub-cluster`, `.../credentials/pwd-hub-cluster`; spokes, same place and names: `kube/config-<spoke>`, `credentials/pwd-<spoke>`, written by `scripts/spoke-credentials.sh <spoke>` from the Secrets `<spoke>-admin-kubeconfig` / `<spoke>-admin-password` of the hub (run it after each install, `--remove` after a removal). Never print the passwords |
@@ -66,6 +66,9 @@ Provisioning, PolicyGenerator plugin in Argo CD. Then `scripts/bootstrap-gitops.
 ### 2. Add a spoke (README parts 4, 5, 8)
 1. VM: `terraform -chdir=lab/terraform/spoke workspace select -or-create <spoke>` then
    `apply -var-file=<spoke>.tfvars` (spoke01 = workspace `default`, no tfvars). Expected `shut off`.
+   More NICs: `extra_nics` in the tfvars (`spoke03.tfvars`: trunk legs with `port_group = "vlan-all"`, a NIC
+   on `rhoso-ctlplane`); `virsh domiflist <vm>` gives their order (= `ens3`, `ens4`... in the guest) and MACs,
+   which must match `nodeNetwork.interfaces` of the ClusterInstance.
 2. BMC: `lab/setup-sushy.sh <vm-name>` (only the listed VMs are allowed: list every spoke VM that must stay
    drivable). DNS: `cp lab/dnsmasq-<spoke>.conf /etc/dnsmasq.d/ztp-<spoke>.conf && systemctl restart dnsmasq`
    (host file: ask first unless the user asked for the spoke).
@@ -90,15 +93,26 @@ After `ztp-done`, store the credentials: `scripts/spoke-credentials.sh <spoke>`,
 `oc --kubeconfig /opt/assisted-installer-deepdive/kube/config-<spoke> get nodes,clusterversion,datasciencecluster`.
 
 ### 4. Configuration (policies)
+- A cluster gets the policies of every generator whose label it carries; TALM orders them all by wave.
+  Software labels `ztp-profile`, network label `ztp-network` (`policies/bond2-trunk.yaml`: NMState operator
+  wave 70, NMState 80, VLAN 21 on bond2 wave 90, address derived on the spoke from the node address).
 - Generators: `policies/sno-odh.yaml` (OpenShift 5.0: LVMS `stable-5.0`, Open Data Hub 2.35 from the 4.22
   community catalog), `policies/sno-rhoai.yaml` (OpenShift 4.22: LVMS `stable-4.22`, RHOAI `stable-3.x`, DSC v2,
   ODF MCG standalone for S3). Waves = annotation `ran.openshift.io/ztp-deploy-wave`; policies stay `inform`.
 - Render locally before pushing (plugin from the ACM image, README part 6). Channels follow the catalog of the
   spoke's version: check with `oc get packagemanifest <pkg> -n openshift-marketplace` on the spoke.
 - New or changed policies on a cluster that is already `ztp-done` are not enforced by themselves: create a
-  `ClusterGroupUpgrade` in `ztp-install` listing them (README part 11), and watch it.
+  `ClusterGroupUpgrade` in `ztp-install` listing them (README part 12), and watch it.
 
-### 5. Debug (README part 10): find the first layer that is not done
+### Network of a spoke (README part 9)
+Install-time network = `nodes[].nodeNetwork` of the ClusterInstance (name/MAC pairs + nmstate config), rendered
+into an NMStateConfig (`nmstate-label: <node>`) that the InfraEnv puts in the ISO. One default route, on the NIC
+of `machineNetwork`. Day-2 network = NodeNetworkConfigurationPolicies from a policy. Check on the spoke:
+`oc get nncp`, `oc get nns <node> -o json`, `/proc/net/bonding/bond2` (via `oc debug node`), ping `10.21.0.<n>`
+and `192.168.122.<n>` from the host. VLAN dead after a host reboot: the host VLAN ports lost their addresses,
+`/opt/assisted-installer-deepdive/terraform/network/setup-ovs.sh` (changes host networking: ask first).
+
+### 5. Debug (README part 11): find the first layer that is not done
 | Layer | Look at |
 | --- | --- |
 | Argo CD | `.status.sync`, `.status.conditions`, `.status.operationState.syncResult.resources` of the Application |
@@ -107,10 +121,10 @@ After `ztp-done`, store the credentials: `scripts/spoke-credentials.sh <spoke>`,
 | Assisted Installer | Agent validations (`.status.validationsInfo`, non-success only); AgentClusterInstall `.status.debugInfo` (`eventsURL`, `logsURL`: they carry a token, never paste them); `ssh core@<spoke ip>`, `journalctl -u agent` |
 | ACM | ManagedCluster conditions, `oc get managedclusteraddon -n <spoke>` |
 | TALM / policies | `oc -n ztp-install get cgu <spoke> -o json | jq .status`; `.status.details` of the policy in the namespace `<spoke>`; `configurationpolicies` and `config-policy-controller` logs on the spoke |
-Known problems: README part 12.
+Known problems: README part 13.
 
 ### 6. OpenShift AI on a spoke through the API
-`scripts/rhoai-project.sh <spoke> [project]` (README part 9): data science project, bucket (ObjectBucketClaim)
+`scripts/rhoai-project.sh <spoke> [project]` (README part 10): data science project, bucket (ObjectBucketClaim)
 and S3 connection, workbench (Notebook + PVC), pipeline server, with server-side apply calls to the
 Kubernetes API of the spoke, then an S3 PUT/GET from the workbench. Connection annotation on a Notebook:
 `<project>/<secret>`. Dashboard: `https://rh-ai.apps.<spoke>.lab.test`. Needs the profile `sno-rhoai` compliant (DSC Ready, StorageCluster Ready).
@@ -127,6 +141,7 @@ Kubernetes API of the spoke, then an S3 PUT/GET from the workbench. Connection a
 
 ## References (in the repo)
 - `README.md` parts 1-2 (concepts, lab), 3 (hub), 4-5 (bare metal, ClusterInstance), 6 (policies, TALM),
-  7 (first spoke), 8 (replace a spoke, S3 object storage), 9 (OpenShift AI through the API), 10 (monitor and
-  debug), 11 (living with Git), 12 (troubleshooting), 13 (this skill)
+  7 (first spoke), 8 (replace a spoke, S3 object storage), 9 (spoke with the network of the hub: bond, VLAN,
+  secondary NIC), 10 (OpenShift AI through the API), 11 (monitor and debug), 12 (living with Git),
+  13 (troubleshooting), 14 (this skill)
 - `skills/ztp-lab/README.md` user guide of this skill

@@ -9,7 +9,9 @@ This guide builds the whole chain on one Linux host. KVM virtual machines play t
 emulator plays their BMCs, and the hub is a Single Node OpenShift installed with the companion guide
 [assisted-installer-deepdive](https://github.com/latouchek/assisted-installer-deepdive). A first cluster,
 **spoke01** (OpenShift 5.0 with Open Data Hub), is installed and configured without a single command run on
-it. Then it is removed and replaced by **spoke02** (OpenShift 4.22 with OpenShift AI), with commits only.
+it. Then it is removed and replaced by **spoke02** (OpenShift 4.22 with OpenShift AI), with commits only, and
+spoke02 by **spoke03**, which has the network of the hub: four NICs, a bond on a VLAN trunk, a secondary
+network.
 
 ## How to read this guide
 
@@ -33,11 +35,12 @@ your own fork of this repository and give its URL to the bootstrap script (`GIT_
 | [6. The configuration in Git](#6-the-configuration-in-git) | (explanation only) | Policies applied wave by wave |
 | [7. Start it](#7-start-it) | [7](#step-7-point-argo-cd-at-the-repository) Point Argo CD at Git · [8](#step-8-watch-the-installation) Watch · [9](#step-9-check-the-spoke) Check the spoke | spoke01 installed and configured |
 | [8. Replace the cluster](#8-replace-the-cluster) | [10](#step-10-remove-spoke01-from-git) Remove spoke01 from Git · [11](#step-11-clean-up-the-host) Clean up the host · [12](#step-12-prepare-the-machine-of-spoke02) Machine of spoke02 · [13](#step-13-add-spoke02-to-git) Add spoke02 to Git · [14](#step-14-watch-and-check-spoke02) Watch and check | spoke02 (OpenShift 4.22, OpenShift AI) in place of spoke01 |
-| [9. OpenShift AI through the API](#9-openshift-ai-through-the-api) | [15](#step-15-create-a-project-a-connection-a-workbench-and-a-pipeline-server) Project, connection, workbench, pipeline server | A data science project on spoke02, without the dashboard |
-| [10. Monitor and debug](#10-monitor-and-debug) | | Where to look at each layer, from Git to the policies |
-| [11. Living with Git](#11-living-with-git) | | Change, add, remove clusters |
-| [12. Troubleshooting](#12-troubleshooting) | | Known problems and their fixes |
-| [13. An agent for this lab](#13-an-agent-for-this-lab) | | The skill `ztp-lab` for Hermes |
+| [9. A spoke with the network of the hub](#9-a-spoke-with-the-network-of-the-hub) | [15](#step-15-remove-spoke02) Remove spoke02 · [16](#step-16-prepare-a-machine-with-four-nics) Machine with four NICs · [17](#step-17-add-spoke03-to-git) Add spoke03 · [18](#step-18-check-the-network-of-spoke03) Check its network | spoke03: bond, VLAN, secondary network, OpenShift AI |
+| [10. OpenShift AI through the API](#10-openshift-ai-through-the-api) | [19](#step-19-create-a-project-a-connection-a-workbench-and-a-pipeline-server) Project, connection, workbench, pipeline server | A data science project on spoke03, without the dashboard |
+| [11. Monitor and debug](#11-monitor-and-debug) | | Where to look at each layer, from Git to the policies |
+| [12. Living with Git](#12-living-with-git) | | Change, add, remove clusters |
+| [13. Troubleshooting](#13-troubleshooting) | | Known problems and their fixes |
+| [14. An agent for this lab](#14-an-agent-for-this-lab) | | The skill `ztp-lab` for Hermes |
 
 ---
 
@@ -69,6 +72,19 @@ Each box of the hub has one job:
 | metal3 (Ironic) | OpenShift | Talks to the BMC of the server: power, boot device, virtual media |
 | ACM policies | Red Hat Advanced Cluster Management | Describe the configuration a cluster must have, and report or enforce it |
 | TALM | Topology Aware Lifecycle Manager | Applies the policies of a new cluster in order, one wave at a time |
+
+### How it works: three layers, one repository
+
+ZTP manages a cluster from the bare metal up, and every layer is a folder of this repository:
+
+| Layer | What | Where in Git | Applied by |
+| --- | --- | --- | --- |
+| Infrastructure | The server (BMC, boot MAC, disks), its network at installation (NICs, bond, addresses, routes), the cluster (release, networks) | `siteconfig/` (one ClusterInstance per cluster) | Argo CD, SiteConfig operator, metal3, Assisted Installer |
+| Configuration and operators | Operators and their configuration, network added after installation (VLANs), storage | `policies/` (PolicyGenerator) | Argo CD, ACM policies, TALM |
+| Workloads | What runs on the cluster: projects, workbenches, models | part 10 creates them through the Kubernetes API; in Git they become Argo CD Applications aimed at the spokes | Argo CD |
+
+Changing any of them is a commit. The parts of this guide follow these layers: the hub (3), the bare
+metal and the cluster (4, 5, 9), the configuration (6, 8, 9), the workloads (10).
 
 ### How it works: from one file to many objects
 
@@ -112,13 +128,14 @@ does not have. This version follows the current way:
 | Hub | SNO `hub-cluster.lab.test`, VM `sno-hub`, `10.17.3.10`, 16 vCPU / 48 GiB, OpenShift 5.0.1 |
 | First spoke | SNO `spoke01.lab.test`, VM `spoke01-node0`, `10.17.3.30`, 16 vCPU / 48 GiB, disks 120 GiB (system) + 100 GiB (LVM), OpenShift 5.0.1, Open Data Hub 2.35 |
 | Second spoke | SNO `spoke02.lab.test`, VM `spoke02-node0`, `10.17.3.31`, same size, OpenShift 4.22.22, OpenShift AI 3.5.4, S3 object storage (ODF 4.22 Multicloud Object Gateway) |
+| Third spoke | SNO `spoke03.lab.test`, VM `spoke03-node0`, same size and software as spoke02, the four NICs of the hub: `ens3` `10.17.3.32` (lab-net), `bond2` = `ens4` + `ens5` on the Open vSwitch trunk with VLAN 21 `10.21.0.32`, `ens6` `192.168.122.32` (rhoso-ctlplane) |
 | BMC | sushy-tools on the host, `http://10.17.3.1:8100`, one Redfish system per allowed VM |
 | Git | This repository on GitHub, read by Argo CD over HTTPS |
 | Credentials | Next to each other in the deepdive repository (folders ignored by Git): hub `kube/config-hub-cluster` and `credentials/pwd-hub-cluster`, each spoke `kube/config-<spoke>` and `credentials/pwd-<spoke>` (`scripts/spoke-credentials.sh`) |
 
 The hub and one spoke use 96 GiB of the 128: stop memory-hungry services on the host (a local LLM
-server, for example) while the lab runs. The two spokes never run at the same time: spoke02 replaces
-spoke01.
+server, for example) while the lab runs. The spokes never run at the same time: each one replaces the
+previous one.
 
 Repository layout:
 
@@ -322,7 +339,7 @@ siteconfig/
 | `nodes[].bootMACAddress` | `ba:bb:cc:11:90:20` | How metal3 and the installer recognise the server |
 | `nodes[].bootMode` | `legacy` | The VM boots in BIOS mode (machine type `pc`) |
 | `nodes[].rootDeviceHints` | `deviceName: /dev/vda` | The system disk; `vdb` stays free for LVM Storage |
-| `nodes[].nodeNetwork` | static IP `10.17.3.30` on `ens3` | Rendered into an NMStateConfig, used by the discovery ISO and by the installed node |
+| `nodes[].nodeNetwork` | static IP `10.17.3.30` on `ens3` | Rendered into an NMStateConfig, used by the discovery ISO and by the installed node. Part 9 details a node with four NICs, a bond and VLANs |
 
 Two choices worth knowing:
 
@@ -426,11 +443,12 @@ the 5.0 catalog, the policy changes to `rhods-operator`, and the clusters follow
 ### Step 7. Point Argo CD at the repository
 
 [`siteconfig/kustomization.yaml`](siteconfig/kustomization.yaml) lists the clusters that must exist. In
-this repository it already describes the end of the guide, spoke02. To follow the guide in order, start
+this repository it already describes the end of the guide, spoke03. To follow the guide in order, start
 your fork with spoke01 only, then point Argo CD at it:
 
 ```bash
-sed -i -e 's/^  # - spoke01 /  - spoke01   /' -e 's/^  - spoke02 /  # - spoke02 /' siteconfig/kustomization.yaml
+sed -i -e 's/^  # - spoke01 /  - spoke01   /' -e 's/^  - spoke02 /  # - spoke02 /' -e 's/^  - spoke03 /  # - spoke03 /' \
+  siteconfig/kustomization.yaml
 git commit -am "Start with spoke01" && git push
 GIT_REPO=https://github.com/<you>/ztp-blog.git scripts/bootstrap-gitops.sh main
 ```
@@ -788,38 +806,383 @@ The dashboard of OpenShift AI is at `https://rh-ai.apps.spoke02.lab.test` (user 
 
 ---
 
-## 9. OpenShift AI through the API
+## 9. A spoke with the network of the hub
 
-Everything the OpenShift AI dashboard creates is a Kubernetes object. This part creates a data science
-project on spoke02 with REST calls to the API of the spoke, the way the deepdive guide drives the
-Assisted Installer with `curl`.
+spoke01 and spoke02 have one NIC. Real servers rarely do: a machine network for the cluster, a bond of two
+NICs for redundancy carrying VLANs for the workloads, sometimes a separate network for storage or
+management. spoke03 gets exactly the network of the hub of the deepdive guide, and this part follows that
+network from the VM to the node: what the ClusterInstance says, what the hub renders, what the discovery
+ISO and the installed node do with it, and what a policy adds afterwards.
 
-### Step 15. Create a project, a connection, a workbench and a pipeline server
+| NIC | libvirt network | At installation (ClusterInstance) | After installation (policy) |
+| --- | --- | --- | --- |
+| `ens3` | `lab-net` | `10.17.3.32/24`, default route, DNS: the machine network (API, ingress) | - |
+| `ens4`, `ens5` | `osp-trunk-network`, port group `vlan-all` (trunk, VLANs 20-25) | legs of `bond2`, active-backup, no IP | `bond2.21`, VLAN 21, `10.21.0.32/24` |
+| `ens6` | `rhoso-ctlplane` | `192.168.122.32/24`, no route | - |
+
+The trunk and the VLAN ports of the host (`vlan21` = `10.21.0.1`) are those of the deepdive guide
+([docs/10-ovs-vlans.md](https://github.com/latouchek/assisted-installer-deepdive/blob/main/docs/10-ovs-vlans.md)):
+after a reboot of the host, run its `terraform/network/setup-ovs.sh` again to give the VLAN ports their
+addresses back.
+
+### Step 15. Remove spoke02
+
+Same as Steps 10 and 11:
 
 ```bash
-scripts/rhoai-project.sh spoke02 demo-ai
+sed -i 's/^  - spoke02   /  # - spoke02 /' siteconfig/kustomization.yaml
+git commit -am "Remove spoke02" && git push
+oc -n openshift-gitops annotate applications.argoproj.io clusters argocd.argoproj.io/refresh=normal --overwrite
+# once the namespace spoke02 is gone on the hub (2 min 07 in the reference run):
+terraform -chdir=lab/terraform/spoke workspace select spoke02
+terraform -chdir=lab/terraform/spoke destroy -var-file=spoke02.tfvars
+rm /etc/dnsmasq.d/ztp-spoke02.conf && systemctl restart dnsmasq
+virsh vol-list default | grep boot-          # then virsh vol-delete --pool default <the ISO of spoke02>
+scripts/spoke-credentials.sh spoke02 --remove
 ```
 
-Expected (reference run, 71 s):
+### Step 16. Prepare a machine with four NICs
+
+The terraform module of the spokes takes extra NICs after the first one
+([`lab/terraform/spoke/spoke03.tfvars`](lab/terraform/spoke/spoke03.tfvars)):
+
+```hcl
+name = "spoke03-node0"
+mac  = "ba:bb:cc:11:92:20"                                                               # ens3, lab-net
+extra_nics = [
+  { mac = "ba:bb:cc:11:93:20", network = "osp-trunk-network", port_group = "vlan-all" }, # ens4, bond2 leg
+  { mac = "ba:bb:cc:11:94:20", network = "osp-trunk-network", port_group = "vlan-all" }, # ens5, bond2 leg
+  { mac = "ba:bb:cc:11:95:20", network = "rhoso-ctlplane" },                             # ens6
+]
+```
+
+```bash
+terraform -chdir=lab/terraform/spoke workspace select -or-create spoke03
+terraform -chdir=lab/terraform/spoke apply -var-file=spoke03.tfvars
+virsh domiflist spoke03-node0
+lab/setup-sushy.sh spoke03-node0
+cp lab/dnsmasq-spoke03.conf /etc/dnsmasq.d/ztp-spoke03.conf && systemctl restart dnsmasq
+scripts/create-spoke-secrets.sh spoke03
+```
+
+Expected for `virsh domiflist` (the NICs appear in this order in the guest, hence `ens3` to `ens6` on
+the `pc` machine type):
 
 ```text
-09:06:25 API of spoke02: https://api.spoke02.lab.test:6443 (user kube:admin)
-09:06:25 OK: DataScienceCluster Ready
-09:06:25 OK: NooBaa default backing store Ready
-09:06:25 applied /api/v1/namespaces/demo-ai
-09:06:25 applied /apis/objectbucket.io/v1alpha1/namespaces/demo-ai/objectbucketclaims/demo-ai-bucket
-09:06:25 OK: ObjectBucketClaim demo-ai-bucket Bound
-09:06:25 bucket demo-ai-bbeec83a-d66c-41eb-b6bf-035e1481dae2
-09:06:25 applied /api/v1/namespaces/demo-ai/secrets/s3-demo-ai
-09:06:25 applied /api/v1/namespaces/demo-ai/persistentvolumeclaims/workbench-storage
-09:06:25 applied /apis/kubeflow.org/v1/namespaces/demo-ai/notebooks/workbench
-09:06:25 applied /apis/datasciencepipelinesapplications.opendatahub.io/v1/namespaces/demo-ai/datasciencepipelinesapplications/dspa
-09:07:36 OK: workbench workbench ready
-09:07:36 OK: pipeline server Ready
+ Interface   Type      Source              Model    MAC
+-----------------------------------------------------------------------
+ -           network   lab-net             virtio   ba:bb:cc:11:92:20
+ -           network   osp-trunk-network   virtio   ba:bb:cc:11:93:20
+ -           network   osp-trunk-network   virtio   ba:bb:cc:11:94:20
+ -           network   rhoso-ctlplane      virtio   ba:bb:cc:11:95:20
+```
+
+The port group `vlan-all` of `osp-trunk-network` makes the two legs trunk ports of the Open vSwitch
+bridge: the VM sends and receives tagged frames for every VLAN of the trunk.
+
+### Step 17. Add spoke03 to Git
+
+```bash
+sed -i 's/^  # - spoke03 /  - spoke03   /' siteconfig/kustomization.yaml
+git commit -am "Add spoke03" && git push
+oc -n openshift-gitops annotate applications.argoproj.io clusters policies argocd.argoproj.io/refresh=normal --overwrite
+scripts/status.sh spoke03
+```
+
+Reference run (2026-12-07), from the commit (10:25:35):
+
+| Time | What you see |
+| --- | --- |
+| +8 s | ClusterInstance rendered, NMStateConfig `spoke03-node0` created, BareMetalHost `inspecting` |
+| +9 min | Agent registered from `10.17.3.32`, with its four NICs and the bond |
+| +12 min | AgentClusterInstall `installing` |
+| +47 min | Installation done (28 min of `finalizing 80%`); ManagedCluster available; ClusterGroupUpgrade starts |
+| +47 to +57 min | Waves 10 to 60 of `sno-rhoai` (8 min), then 70 to 90 of `bond2-trunk` (1 min) |
+| +57 min | ClusterGroupUpgrade `Completed`, label `ztp-done`, 9 policies `Compliant` |
+
+What the discovery ISO applied is visible on the hub as soon as the host registers, in the inventory the
+agent reports:
+
+```bash
+oc -n spoke03 get agent -o json | jq -r '.items[0].status.inventory.interfaces[]
+  | "\(.name) \(.macAddress) \([.ipV4Addresses[]?] | join(","))"'
+```
+
+```text
+ens3 ba:bb:cc:11:92:20 10.17.3.32/24
+ens4 ba:bb:cc:11:93:20
+ens5 ba:bb:cc:11:94:20
+ens6 ba:bb:cc:11:95:20 192.168.122.32/24
+bond2 ba:bb:cc:11:93:20
+```
+
+The bond takes the MAC address of its first leg. The network validations of the host
+(`.status.validationsInfo.network`: `belongs-to-machine-cidr`, `has-default-route`...) all succeed.
+
+### How it works: the network in the ClusterInstance
+
+[`siteconfig/spoke03/clusterinstance.yaml`](siteconfig/spoke03/clusterinstance.yaml) describes the network
+in three places:
+
+- **`spec.machineNetwork`** (`10.17.3.0/24`): the subnet of the cluster. The node address that is in it
+  becomes the address of the node in Kubernetes (`InternalIP`), the API and the ingress listen on it, and
+  OVN-Kubernetes builds its bridge `br-ex` on the NIC that holds it and the default route. Only one NIC
+  can play this role: `ens3` here.
+- **`nodes[].bootMACAddress`**: the NIC metal3 boots from and that identifies the server (`ens3`).
+- **`nodes[].nodeNetwork`**: the full network of the node, in two parts.
+
+`nodeNetwork.interfaces` gives a name to each MAC address:
+
+```yaml
+        interfaces:
+          - name: ens3
+            macAddress: ba:bb:cc:11:92:20
+          - name: ens4
+            macAddress: ba:bb:cc:11:93:20
+          - name: ens5
+            macAddress: ba:bb:cc:11:94:20
+          - name: ens6
+            macAddress: ba:bb:cc:11:95:20
+```
+
+The names are labels for the configuration that follows: the discovery ISO finds each NIC by its MAC
+address and gives it that name before applying the configuration, whatever name the kernel chose. The
+configuration can then say "bond `ens4` and `ens5`" and be right on every server, even when two models of
+servers name their NICs differently. This is the `mac_interface_map` of the deepdive guide.
+
+`nodeNetwork.config` is the desired state of the node in [nmstate](https://nmstate.io) format, the same
+format as the NMState operator and the `static_network_config` of the Assisted Installer API:
+
+```yaml
+        config:
+          interfaces:
+            - name: ens3            # machine network
+              type: ethernet
+              ipv4: {enabled: true, dhcp: false, address: [{ip: 10.17.3.32, prefix-length: 24}]}
+            - name: ens6            # secondary network: an address, no route
+              type: ethernet
+              ipv4: {enabled: true, dhcp: false, address: [{ip: 192.168.122.32, prefix-length: 24}]}
+            - name: ens4            # bond legs: up, no address
+              type: ethernet
+              ipv4: {enabled: false}
+            - name: ens5
+              type: ethernet
+              ipv4: {enabled: false}
+            - name: bond2
+              type: bond
+              link-aggregation:
+                mode: active-backup
+                options: {miimon: "100"}
+                port: [ens4, ens5]
+              ipv4: {enabled: false}
+          dns-resolver:
+            config: {server: [10.17.3.1]}
+          routes:
+            config:
+              - {destination: 0.0.0.0/0, next-hop-address: 10.17.3.1, next-hop-interface: ens3, table-id: 254}
+```
+
+(shortened: the file also sets `state: up`, the MTU and `ipv6: {enabled: false}` on each interface)
+
+Choices worth knowing:
+
+- **One default route**, on the machine network. A second NIC with an address in its own subnet needs no
+  route to reach that subnet (`ens6`); give it a gateway only for other destinations, with a route that is
+  not the default one.
+- **active-backup** works with any switch: one leg carries the traffic, the other takes over when its link
+  goes down (`miimon: 100` checks the links every 100 ms). `802.3ad` (LACP) uses both legs but needs a
+  port channel on the switch.
+- **The bond has no address**: it is the base of VLAN interfaces. They could be in the ClusterInstance too
+  (`type: vlan`, `base-iface: bond2`); here they are added after the installation, by a policy, which
+  changes them without reinstalling.
+- **The machine network can itself be on a bond or a VLAN** (`bond0.146` in the 2025 version of this
+  guide): `ens3` would then be replaced by that interface in the routes and in `machineNetwork`.
+
+### How it works: from the ClusterInstance to the node
+
+1. The SiteConfig operator renders `nodeNetwork` into an **NMStateConfig** in the namespace of the cluster,
+   labelled with the name of the node:
+
+   ```bash
+   oc -n spoke03 get nmstateconfig spoke03-node0 -o yaml
+   ```
+
+   ```text
+   metadata:
+     labels:
+       nmstate-label: spoke03-node0
+   spec:
+     interfaces:            # the name/MAC pairs
+     - macAddress: ba:bb:cc:11:92:20
+       name: ens3
+     ...
+     config:                # the nmstate configuration, as written in the ClusterInstance
+   ```
+
+2. The **InfraEnv** selects the NMStateConfigs to put in its discovery ISO with a label selector,
+   `nmStateConfigLabelSelector: {matchLabels: {nmstate-label: spoke03-node0}}`. The image service builds
+   the ISO with them (the log of `assisted-service` says `the amount of nmStateConfigs included in the
+   image is: 1`).
+3. **Discovery**: the ISO boots, renames the NICs from the name/MAC pairs, applies the configuration with
+   nmstate, then the agent registers with the hub from `10.17.3.32`. If the network is wrong, nothing
+   registers: look at the console of the VM.
+4. **Installation**: the installer writes the same configuration on the disk as NetworkManager
+   connections (`/etc/NetworkManager/system-connections/`); the installed node comes back with it after
+   each reboot. OVN-Kubernetes then moves `ens3` into the bridge `br-ex`: on the node, the address
+   `10.17.3.32` is on `br-ex`, not on `ens3` any more.
+
+### How it works: the network added by a policy
+
+[`policies/bond2-trunk.yaml`](policies/bond2-trunk.yaml) is a third generator, selected by its own label,
+`ztp-network: bond2-trunk`. spoke03 carries two labels, `ztp-profile: sno-rhoai` and
+`ztp-network: bond2-trunk`: it gets the policies of both generators, and TALM orders them all by wave.
+Labels that each describe one aspect (software profile, network, site) combine better than one profile
+per kind of cluster.
+
+| Wave | Policy | Content | Compliant when |
+| --- | --- | --- | --- |
+| 70 | `bond2-trunk-nmstate-operator` | Subscription `kubernetes-nmstate-operator` (`stable`) in `openshift-nmstate` | the operator is installed |
+| 80 | `bond2-trunk-nmstate` | `NMState` named `nmstate`: starts the nmstate handler on each node, creates the APIs `NodeNetworkConfigurationPolicy` and `NodeNetworkState` | its condition `Available` is `True` |
+| 90 | `bond2-trunk-vlan21` | one `NodeNetworkConfigurationPolicy` per node: `bond2.21`, VLAN 21 on `bond2`, `10.21.0.<last byte of the node address>` | nmstate applied it (`Available`) |
+
+The address on VLAN 21 differs from node to node, so wave 90 is a `ConfigurationPolicy` with a template
+the spoke evaluates ([`source-crs/nmstate/bond2-vlan21.yaml`](policies/source-crs/nmstate/bond2-vlan21.yaml)):
+
+```yaml
+  object-templates-raw: |
+    {{- range $node := (lookup "v1" "Node" "" "").items }}
+    {{- range $addr := $node.status.addresses }}
+    {{- if and (eq $addr.type "InternalIP") (hasPrefix "10.17.3." $addr.address) }}
+    - complianceType: musthave
+      objectDefinition:
+        apiVersion: nmstate.io/v1
+        kind: NodeNetworkConfigurationPolicy
+        metadata:
+          name: bond2-vlan21-{{ $node.metadata.name }}
+        spec:
+          nodeSelector:
+            kubernetes.io/hostname: {{ $node.metadata.name }}
+          desiredState:
+            interfaces:
+              - name: bond2.21
+                type: vlan
+                vlan: {base-iface: bond2, id: 21}
+                ipv4: {enabled: true, dhcp: false, address: [{ip: {{ replace "10.17.3." "10.21.0." $addr.address }}, prefix-length: 24}]}
+    ...
+```
+
+The same policy gives `10.21.0.32` to spoke03 and would give `10.21.0.33` to a node at `10.17.3.33`,
+without a line per cluster in Git.
+
+The NMState operator also checks a change before keeping it: if a NodeNetworkConfigurationPolicy cuts the
+node from the API server, the handler rolls it back after a timeout and the policy stays `Degraded`. A
+typo in a VLAN policy does not lose the node.
+
+### Step 18. Check the network of spoke03
+
+```bash
+scripts/spoke-credentials.sh spoke03
+export KUBECONFIG=/opt/assisted-installer-deepdive/kube/config-spoke03
+oc get nncp
+oc get nns spoke03-node0 -o json | jq -r '.status.currentState.interfaces[]
+  | select(.name | test("^(br-ex|ens|bond2)")) | "\(.name) \(.type) \(.state) \([.ipv4.address[]?.ip] | join(","))"'
+oc debug node/spoke03-node0 -q -- chroot /host cat /proc/net/bonding/bond2 | grep -E 'Mode|Currently Active|Slave Interface|MII Status'
+ping -c3 10.21.0.32                     # from the host, through its port vlan21
+ping -c3 192.168.122.32                 # from the host, through virbr0
+```
+
+Expected (reference run):
+
+```text
+NAME                         STATUS      REASON
+bond2-vlan21-spoke03-node0   Available   SuccessfullyConfigured
+
+bond2 bond up
+bond2.21 vlan up 10.21.0.32
+br-ex ovs-bridge up
+br-ex ovs-interface up 10.17.3.32,169.254.0.2
+ens3 ethernet up
+ens4 ethernet up
+ens5 ethernet up
+ens6 ethernet up 192.168.122.32
+
+Bonding Mode: fault-tolerance (active-backup)
+Currently Active Slave: ens4
+MII Status: up
+Slave Interface: ens4
+MII Status: up
+Slave Interface: ens5
+MII Status: up
+
+3 packets transmitted, 3 received, 0% packet loss
+3 packets transmitted, 3 received, 0% packet loss
+```
+
+The `NodeNetworkState` (`nns`) is the actual network of the node as nmstate sees it, the
+`NodeNetworkConfigurationEnactment` (`oc get nnce`) the result of each policy on each node. `ens3` has no
+address any more: OVN-Kubernetes moved `10.17.3.32` to its bridge `br-ex`, as said above.
+
+### How it works: testing the bond, and a trap
+
+A failure of the active leg must be cut on **both** sides of the cable, as a real one would be: the VM must
+see its link go down (so that the bond switches legs), and the switch must see its port go down (so that it
+forgets the MAC address it learned there). With libvirt and Open vSwitch:
+
+```bash
+V=$(virsh domiflist spoke03-node0 | awk '/ba:bb:cc:11:93:20/{print $1}')    # vnet of the active leg (ens4)
+ping -D -i 0.2 -c 75 10.21.0.32 > ping.txt &
+virsh domif-setlink spoke03-node0 $V down; ip link set $V down     # the VM side, then the switch side
+oc debug node/spoke03-node0 -q -- chroot /host grep 'Currently Active' /proc/net/bonding/bond2
+ip link set $V up; virsh domif-setlink spoke03-node0 $V up
+wait; tail -2 ping.txt
+```
+
+Reference run: `Currently Active Slave` changes leg, and the ping loses 2 packets out of 75 (0.6 s).
+
+The trap: `virsh domif-setlink ... down` alone cuts only the VM side. The bond switches to the other leg,
+but Open vSwitch keeps the MAC address of the bond on the port of the old leg (up to 300 s, its aging
+time) and keeps sending the traffic there, where the bond drops it. The bond does not announce itself on
+the new leg: active-backup sends a gratuitous ARP for the addresses of the bond, and `bond2` has none, its
+address is on the VLAN interface. In the reference run the VLAN stayed dead until the node sent a packet
+itself. A physical switch does not have this problem when a cable or a NIC fails, since its port goes down
+too; it can have it when the failure is upstream of a port that stays up. On such networks, `fail_over_mac`
+or ARP monitoring (`arp_ip_target`) of the bond are the usual remedies.
+
+---
+
+## 10. OpenShift AI through the API
+
+Everything the OpenShift AI dashboard creates is a Kubernetes object. This part creates a data science
+project on spoke03 with REST calls to the API of the spoke, the way the deepdive guide drives the
+Assisted Installer with `curl`. The same objects, written as YAML files in Git, are what an Argo CD
+Application would deploy on every spoke of a kind: the third layer of the table of part 1.
+
+### Step 19. Create a project, a connection, a workbench and a pipeline server
+
+```bash
+scripts/rhoai-project.sh spoke03 demo-ai
+```
+
+Expected (reference run, 72 s):
+
+```text
+11:25:53 API of spoke03: https://api.spoke03.lab.test:6443 (user kube:admin)
+11:25:53 OK: DataScienceCluster Ready
+11:25:53 OK: NooBaa default backing store Ready
+11:25:53 applied /api/v1/namespaces/demo-ai
+11:25:53 applied /apis/objectbucket.io/v1alpha1/namespaces/demo-ai/objectbucketclaims/demo-ai-bucket
+11:26:03 OK: ObjectBucketClaim demo-ai-bucket Bound
+11:26:03 bucket demo-ai-d2882fef-861e-4c90-84cc-ec93beeeb741
+11:26:04 applied /api/v1/namespaces/demo-ai/secrets/s3-demo-ai
+11:26:04 applied /api/v1/namespaces/demo-ai/persistentvolumeclaims/workbench-storage
+11:26:04 applied /apis/kubeflow.org/v1/namespaces/demo-ai/notebooks/workbench
+11:26:04 applied /apis/datasciencepipelinesapplications.opendatahub.io/v1/namespaces/demo-ai/datasciencepipelinesapplications/dspa
+11:27:04 OK: workbench workbench ready
+11:27:04 OK: pipeline server Ready
 S3 GET: hello from the workbench
 objects left: []
-09:08:10 Done. Dashboard: https://rh-ai.apps.spoke02.lab.test (user kubeadmin), project demo-ai
-09:08:10 Workbench: https://rh-ai.apps.spoke02.lab.test/notebook/demo-ai/workbench/
+11:27:05 Done. Dashboard: https://rh-ai.apps.spoke03.lab.test (user kubeadmin), project demo-ai
+11:27:05 Workbench: https://rh-ai.apps.spoke03.lab.test/notebook/demo-ai/workbench/
 ```
 
 The project, its connection, its workbench and its pipeline server then show in the dashboard as if they
@@ -827,14 +1190,14 @@ had been created there. The script can be run again: it updates what exists.
 
 ### How it works: a token and server-side apply
 
-**Authentication.** The admin kubeconfig of the spoke (Secret `spoke02-admin-kubeconfig` on the hub)
+**Authentication.** The admin kubeconfig of the spoke (Secret `spoke03-admin-kubeconfig` on the hub)
 uses a client certificate. The dashboard works with users, so the script logs in as kubeadmin through the
 OAuth server of the spoke and sends its token with each call:
 
 ```bash
-oc login --kubeconfig /tmp/user.kubeconfig -u kubeadmin -p "$PASS" https://api.spoke02.lab.test:6443
+oc login --kubeconfig /tmp/user.kubeconfig -u kubeadmin -p "$PASS" https://api.spoke03.lab.test:6443
 TOKEN=$(oc --kubeconfig /tmp/user.kubeconfig whoami -t)
-curl -sk https://api.spoke02.lab.test:6443/apis/kubeflow.org/v1/namespaces/demo-ai/notebooks \
+curl -sk https://api.spoke03.lab.test:6443/apis/kubeflow.org/v1/namespaces/demo-ai/notebooks \
   -H "Authorization: Bearer $TOKEN" | jq '.items[].metadata.name'
 ```
 
@@ -885,7 +1248,7 @@ oc -n redhat-ods-applications get imagestreams -l opendatahub.io/notebook-image=
 
 ---
 
-## 10. Monitor and debug
+## 11. Monitor and debug
 
 A ZTP installation crosses six layers, and each one has its own objects, status and logs. When something
 stalls, find the first layer that is not done, from top to bottom: `scripts/status.sh <cluster>` prints
@@ -915,9 +1278,9 @@ OpenShift).
 ### SiteConfig: was the ClusterInstance rendered?
 
 ```bash
-oc -n spoke02 get clusterinstance spoke02 -o json | jq -r '.status.conditions[] | "\(.type)=\(.status) \(.message)"'
-oc -n spoke02 get clusterinstance spoke02 -o json | jq -r '.status.manifestsRendered[] | "\(.kind) \(.name) \(.status)"'
-oc -n open-cluster-management logs deploy/siteconfig-controller-manager --tail=100 | grep spoke02
+oc -n spoke03 get clusterinstance spoke03 -o json | jq -r '.status.conditions[] | "\(.type)=\(.status) \(.message)"'
+oc -n spoke03 get clusterinstance spoke03 -o json | jq -r '.status.manifestsRendered[] | "\(.kind) \(.name) \(.status)"'
+oc -n open-cluster-management logs deploy/siteconfig-controller-manager --tail=100 | grep spoke03
 ```
 
 The four conditions go to `True` in order: `ClusterInstanceValidated` (the spec and the templates exist),
@@ -929,15 +1292,15 @@ later, in the object that reads it.
 ### metal3 and the BMC: did the server boot the ISO?
 
 ```bash
-oc -n spoke02 get baremetalhost -o wide
-oc -n spoke02 get events --sort-by=.lastTimestamp | grep -i baremetalhost
+oc -n spoke03 get baremetalhost -o wide
+oc -n spoke03 get events --sort-by=.lastTimestamp | grep -i baremetalhost
 oc -n openshift-machine-api logs deploy/metal3 -c metal3-ironic --tail=200 | grep -iE 'error|power|virtual'
 journalctl -u sushy-tools --since -30min | grep -E 'POST|PATCH|rror'            # on the host
-virsh domblklist spoke02-node0; virsh console spoke02-node0                       # on the host
+virsh domblklist spoke03-node0; virsh console spoke03-node0                       # on the host
 ```
 
 The BareMetalHost goes `registering` → `inspecting` → `provisioning` → `provisioned`. Its events in the
-reference run:
+reference run (spoke02):
 
 ```text
 Normal    InspectionStarted      baremetalhost/spoke02-node0   Hardware inspection started
@@ -957,17 +1320,17 @@ The Assisted Installer service on the hub is the one of the deepdive guide, so i
 and its logs are available too, through two URLs it publishes in the AgentClusterInstall:
 
 ```bash
-oc -n spoke02 get agent -o wide
-oc -n spoke02 get agent -o json | jq -r '.items[0].status.validationsInfo | to_entries[] | .value[]
+oc -n spoke03 get agent -o wide
+oc -n spoke03 get agent -o json | jq -r '.items[0].status.validationsInfo | to_entries[] | .value[]
   | select(.status != "success") | "\(.id): \(.status) \(.message)"'           # failed validations only
-oc -n spoke02 get agentclusterinstall spoke02 -o json | jq '.status.debugInfo | {state, stateInfo}'
-E=$(oc -n spoke02 get agentclusterinstall spoke02 -o jsonpath='{.status.debugInfo.eventsURL}')
+oc -n spoke03 get agentclusterinstall spoke03 -o json | jq '.status.debugInfo | {state, stateInfo}'
+E=$(oc -n spoke03 get agentclusterinstall spoke03 -o jsonpath='{.status.debugInfo.eventsURL}')
 curl -sk "$E" | jq -r '.[-8:][] | "\(.event_time[11:19]) \(.severity) \(.message)"'
-L=$(oc -n spoke02 get agentclusterinstall spoke02 -o jsonpath='{.status.debugInfo.logsURL}')
-curl -sk -o spoke02-logs.tar "$L" && tar -tf spoke02-logs.tar
+L=$(oc -n spoke03 get agentclusterinstall spoke03 -o jsonpath='{.status.debugInfo.logsURL}')
+curl -sk -o spoke03-logs.tar "$L" && tar -tf spoke03-logs.tar
 ```
 
-The events are the timeline of the deepdive guide, here for spoke02:
+The events are the timeline of the deepdive guide, here for spoke02 (reference run):
 
 ```text
 13:36:20 info Host: spoke02-node0, reached installation stage Done
@@ -976,36 +1339,37 @@ The events are the timeline of the deepdive guide, here for spoke02:
 13:40:20 info Uploaded logs for the cluster
 ```
 
-The log archive holds the bootstrap logs of the node (`spoke02_bootstrap_spoke02-node0.tar`), the events
+The log archive holds the bootstrap logs of the node (`<cluster>_bootstrap_<node>.tar`), the events
 (`cluster_events.json`) and the manifests the installer generated. The URLs carry a token: do not paste
 them in a ticket.
 
 A host that stays `insufficient` has a failed validation: the jq filter above prints it (NTP not synced,
 not enough memory or disk, hostname not unique...). The Agent object is also where the hardware the host
-reported is: `oc -n spoke02 get agent -o json | jq '.items[0].status.inventory'`.
+reported is: `oc -n spoke03 get agent -o json | jq '.items[0].status.inventory'`.
 
 While the host runs the discovery ISO, and after the installation, you can log in to it with the SSH key
 of the ClusterInstance:
 
 ```bash
-ssh core@10.17.3.31
+ssh core@10.17.3.32
 sudo journalctl -u agent -f                 # during discovery: the agent that talks to the hub
 sudo journalctl -u kubelet --since -10min   # after the installation
+sudo nmcli -f NAME,DEVICE,TYPE con show     # the network connections written from the NMStateConfig
 ```
 
 Behind the objects, two controllers do the work; their logs are the last resort:
 
 ```bash
-oc -n multicluster-engine logs deploy/infrastructure-operator --tail=200 | grep spoke02    # objects -> API calls
-oc -n multicluster-engine logs deploy/assisted-service -c assisted-service --tail=200 | grep spoke02
+oc -n multicluster-engine logs deploy/infrastructure-operator --tail=200 | grep spoke03    # objects -> API calls
+oc -n multicluster-engine logs deploy/assisted-service -c assisted-service --tail=200 | grep spoke03
 ```
 
 ### ACM: is the cluster in the fleet?
 
 ```bash
 oc get managedcluster
-oc get managedcluster spoke02 -o json | jq -r '.status.conditions[] | "\(.type)=\(.status) \(.message)"'
-oc get managedclusteraddon -n spoke02
+oc get managedcluster spoke03 -o json | jq -r '.status.conditions[] | "\(.type)=\(.status) \(.message)"'
+oc get managedclusteraddon -n spoke03
 ```
 
 After the installation, the hub deploys the klusterlet on the spoke, which reports back:
@@ -1016,9 +1380,9 @@ and `config-policy-controller`.
 ### TALM and the policies: is the configuration applied?
 
 ```bash
-oc -n ztp-install get clustergroupupgrade spoke02 -o yaml | yq '.status'      # or: -o json | jq .status
-oc get policies -n spoke02
-oc get policy -n spoke02 ztp-policies.sno-rhoai-object-storage -o json \
+oc -n ztp-install get clustergroupupgrade spoke03 -o yaml | yq '.status'      # or: -o json | jq .status
+oc get policies -n spoke03
+oc get policy -n spoke03 ztp-policies.sno-rhoai-object-storage -o json \
   | jq '.status.details[] | {template: .templateMeta.name, compliant, history: [.history[0:2][] | .message]}'
 ```
 
@@ -1033,8 +1397,8 @@ while the object exists but has not reached the expected status, or
 On the spoke, the configuration policy controller reports the same in more detail:
 
 ```bash
-oc --kubeconfig /opt/assisted-installer-deepdive/kube/config-spoke02 get configurationpolicies -A
-oc --kubeconfig /opt/assisted-installer-deepdive/kube/config-spoke02 -n open-cluster-management-agent-addon logs deploy/config-policy-controller --tail=100
+oc --kubeconfig /opt/assisted-installer-deepdive/kube/config-spoke03 get configurationpolicies -A
+oc --kubeconfig /opt/assisted-installer-deepdive/kube/config-spoke03 -n open-cluster-management-agent-addon logs deploy/config-policy-controller --tail=100
 ```
 
 A policy with a `status` check that never becomes compliant is often an operator that is installed but
@@ -1046,12 +1410,12 @@ For a support case, `must-gather` with the ACM image collects the hub side, and 
 
 ```bash
 oc adm must-gather --image=registry.redhat.io/rhacm2/acm-must-gather-rhel9:v5.0 --dest-dir=hub-must-gather
-oc --kubeconfig /opt/assisted-installer-deepdive/kube/config-spoke02 adm must-gather --dest-dir=spoke02-must-gather
+oc --kubeconfig /opt/assisted-installer-deepdive/kube/config-spoke03 adm must-gather --dest-dir=spoke03-must-gather
 ```
 
 ---
 
-## 11. Living with Git
+## 12. Living with Git
 
 Everything goes through commits; Argo CD and TALM do the rest.
 
@@ -1083,7 +1447,7 @@ spec:
 
 ---
 
-## 12. Troubleshooting
+## 13. Troubleshooting
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
@@ -1098,7 +1462,10 @@ spec:
 | `admission webhook "connection-notebook.opendatahub.io" denied the request: ... expected 'namespace/name'` | The annotation `opendatahub.io/connections` of a Notebook holds only the name of the Secret | `<project>/<secret>` |
 | An ObjectBucketClaim stays `Pending` although the StorageCluster is `Ready` | The default backing store of NooBaa is still `Creating` (a few minutes after the StorageCluster) | Wait until `oc -n openshift-storage get backingstore` shows `Ready` |
 | The URL `data-science-gateway.apps...` answers 301 | OpenShift AI 3.x redirects it to the public name of the dashboard | Use `https://rh-ai.apps.<cluster>.<domain>` |
-| Policies stay `inform` and never apply | No ClusterGroupUpgrade: the cluster already has `ztp-done`, or the policies are not in a `ztp*` namespace | Create a ClusterGroupUpgrade (part 11) |
+| The host never registers, the BareMetalHost stays `provisioning` | Static network of the discovery ISO wrong: MAC address not matching the VM, typo in an interface name used by the bond or the route | `virsh console <vm>`, then `ip -br addr` and `nmcli con`; compare `virsh domiflist <vm>` with `nodeNetwork.interfaces` |
+| The node address is on the wrong NIC, or the installation stops in `Waiting for control plane` | `machineNetwork` does not contain the address of the NIC with the default route | One NIC in `machineNetwork`, the default route on it |
+| A VLAN on the bond does not answer | VLAN ports of the host without address after a reboot, or the legs not on the trunk port group | `setup-ovs.sh` of the deepdive guide; `port_group = "vlan-all"` in the tfvars; `oc get nncp` and `nnce` on the spoke |
+| Policies stay `inform` and never apply | No ClusterGroupUpgrade: the cluster already has `ztp-done`, or the policies are not in a `ztp*` namespace | Create a ClusterGroupUpgrade (part 12) |
 
 To start over: remove `spoke01` from `siteconfig/kustomization.yaml` (or delete the ClusterInstance),
 wait until the objects of its namespace are gone, then `terraform -chdir=lab/terraform/spoke destroy`
@@ -1106,7 +1473,7 @@ and `apply`, and `lab/setup-sushy.sh` again for the new UUID.
 
 ---
 
-## 13. An agent for this lab
+## 14. An agent for this lab
 
 [`skills/ztp-lab`](skills/ztp-lab/README.md) is a skill ([agentskills.io](https://agentskills.io) format)
 that lets an AI agent such as Hermes run this guide for you: state of the lab, prepare the hub, add,
