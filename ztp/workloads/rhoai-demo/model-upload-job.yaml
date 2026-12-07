@@ -7,8 +7,9 @@ kind: Job
 metadata:
   name: model-upload
   annotations:
-    # A Job cannot be changed once created: Argo CD deletes and re-creates it when Git changes, which runs it again
-    argocd.argoproj.io/sync-options: Replace=true
+    # A Job cannot be changed once created: Argo CD deletes and re-creates it (Force + Replace) when Git
+    # changes, which runs it again
+    argocd.argoproj.io/sync-options: Force=true,Replace=true
     argocd.argoproj.io/sync-wave: "3"
 spec:
   backoffLimit: 6

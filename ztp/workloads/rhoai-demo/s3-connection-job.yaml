@@ -43,8 +43,9 @@ kind: Job
 metadata:
   name: s3-connection
   annotations:
-    # A Job cannot be changed once created: Argo CD deletes and re-creates it when Git changes, which runs it again
-    argocd.argoproj.io/sync-options: Replace=true
+    # A Job cannot be changed once created: Argo CD deletes and re-creates it (Force + Replace) when Git
+    # changes, which runs it again
+    argocd.argoproj.io/sync-options: Force=true,Replace=true
     argocd.argoproj.io/sync-wave: "2"
 spec:
   backoffLimit: 6
