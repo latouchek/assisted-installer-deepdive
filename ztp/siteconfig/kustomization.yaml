@@ -6,3 +6,4 @@ resources:
   - clusterimagesets.yaml
   # - spoke01            # OpenShift 5.0 + Open Data Hub: first cluster of the guide (part 7), removed in part 8
   # - spoke02            # OpenShift 4.22 + OpenShift AI: replaces spoke01 (part 8), removed in part 9
+  - spoke03              # OpenShift 4.22 + OpenShift AI, network of the hub (4 NICs, bond2, VLAN 21): replaces spoke02 (part 9)

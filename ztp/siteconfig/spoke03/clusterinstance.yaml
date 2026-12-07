@@ -1,0 +1,140 @@
+# Single Node OpenShift "spoke03", installed by the hub through the Assisted Installer of MCE, with the network
+# of the hub: four NICs, an active-backup bond on the Open vSwitch trunk, a secondary network (README part 9).
+# The SiteConfig operator renders this object with the templates named in templateRefs.
+apiVersion: siteconfig.open-cluster-management.io/v1alpha1
+kind: ClusterInstance
+metadata:
+  name: spoke03
+  namespace: spoke03
+spec:
+  clusterName: spoke03
+  baseDomain: lab.test                       # API: api.spoke03.lab.test, apps: *.apps.spoke03.lab.test
+  clusterImageSetNameRef: img4.22.22-x86-64  # siteconfig/clusterimagesets.yaml
+  pullSecretRef:
+    name: pull-secret                        # created by scripts/create-spoke-secrets.sh
+  sshPublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEJFM7Q2m/hir2zgnmkkCYZZE0o2LCv43cmIhUO9bU9i"
+  networkType: OVNKubernetes
+  # The machine network: the subnet of the NIC that carries the API, the ingress and the default route
+  # (ens3 below). OVN-Kubernetes builds its bridge br-ex on the NIC of the default route.
+  machineNetwork:
+    - cidr: 10.17.3.0/24
+  clusterNetwork:
+    - cidr: 10.128.0.0/14
+      hostPrefix: 23
+  serviceNetwork:
+    - cidr: 172.30.0.0/16
+  additionalNTPSources:
+    - 10.17.3.1                              # chronyd of the lab host
+  # Labels of the ManagedCluster: each label selects one generator of policies/.
+  extraLabels:
+    ManagedCluster:
+      sites: lab
+      ztp-profile: sno-rhoai                 # policies/sno-rhoai.yaml: LVM, OpenShift AI, S3
+      ztp-network: bond2-trunk               # policies/bond2-trunk.yaml: NMState, VLAN 21 on bond2
+  templateRefs:
+    - name: ai-cluster-templates-v1
+      namespace: open-cluster-management
+  nodes:
+    - hostName: spoke03-node0
+      role: master                           # SNO: one node, control plane and worker
+      # Redfish BMC emulated by sushy-tools on the host (lab/setup-sushy.sh). The VM name gives a stable
+      # address; sushy-tools redirects it to the UUID of the VM.
+      bmcAddress: redfish-virtualmedia+http://10.17.3.1:8100/redfish/v1/Systems/spoke03-node0
+      bmcCredentialsName:
+        name: spoke03-bmc                    # created by scripts/create-spoke-secrets.sh
+      bootMACAddress: ba:bb:cc:11:92:20      # the NIC that boots the discovery ISO: ens3
+      bootMode: legacy                       # the VM boots in BIOS mode (machine type pc)
+      automatedCleaningMode: disabled
+      rootDeviceHints:
+        deviceName: /dev/vda                 # vdb is left to LVM Storage
+      templateRefs:
+        - name: ai-node-templates-v1
+          namespace: open-cluster-management
+      # Static network, rendered into an NMStateConfig. Two parts:
+      # - interfaces: the name each MAC address gets. The discovery ISO renames the NICs with these
+      #   names before applying the config, so the config can use them whatever the kernel calls them.
+      # - config: the desired state, in nmstate format: applied by the discovery ISO, then written to the
+      #   installed node as NetworkManager connections.
+      nodeNetwork:
+        interfaces:
+          - name: ens3
+            macAddress: ba:bb:cc:11:92:20    # lab-net
+          - name: ens4
+            macAddress: ba:bb:cc:11:93:20    # osp-trunk-network, port group vlan-all
+          - name: ens5
+            macAddress: ba:bb:cc:11:94:20    # osp-trunk-network, port group vlan-all
+          - name: ens6
+            macAddress: ba:bb:cc:11:95:20    # rhoso-ctlplane
+        config:
+          interfaces:
+            # Machine network: API, ingress, default route
+            - name: ens3
+              type: ethernet
+              state: up
+              mtu: 1500
+              ipv4:
+                enabled: true
+                dhcp: false
+                address:
+                  - ip: 10.17.3.32
+                    prefix-length: 24
+              ipv6:
+                enabled: false
+            # Secondary network, no default route: reachable on its own subnet only
+            - name: ens6
+              type: ethernet
+              state: up
+              mtu: 1500
+              ipv4:
+                enabled: true
+                dhcp: false
+                address:
+                  - ip: 192.168.122.32
+                    prefix-length: 24
+              ipv6:
+                enabled: false
+            # The two legs of the bond: no IP of their own
+            - name: ens4
+              type: ethernet
+              state: up
+              mtu: 1500
+              ipv4:
+                enabled: false
+              ipv6:
+                enabled: false
+            - name: ens5
+              type: ethernet
+              state: up
+              mtu: 1500
+              ipv4:
+                enabled: false
+              ipv6:
+                enabled: false
+            # bond2: active-backup (one leg carries the traffic, the other takes over if its link goes down;
+            # no switch configuration needed). No IP: it carries the VLANs of the trunk, added after the
+            # installation by a policy (policies/bond2-trunk.yaml).
+            - name: bond2
+              type: bond
+              state: up
+              mtu: 1500
+              link-aggregation:
+                mode: active-backup
+                options:
+                  miimon: "100"
+                port:
+                  - ens4
+                  - ens5
+              ipv4:
+                enabled: false
+              ipv6:
+                enabled: false
+          dns-resolver:
+            config:
+              server:
+                - 10.17.3.1
+          routes:
+            config:
+              - destination: 0.0.0.0/0
+                next-hop-address: 10.17.3.1
+                next-hop-interface: ens3
+                table-id: 254

@@ -1,0 +1,14 @@
+# Third spoke (siteconfig/spoke03): the network of the hub, four NICs.
+#   ens3          lab-net                       machine network, 10.17.3.32, default route
+#   ens4 + ens5   osp-trunk-network, vlan-all   Open vSwitch trunk (VLANs 20-25): the legs of bond2
+#   ens6          rhoso-ctlplane                secondary network, 192.168.122.32
+#   terraform -chdir=lab/terraform/spoke workspace select -or-create spoke03
+#   terraform -chdir=lab/terraform/spoke apply -var-file=spoke03.tfvars
+# The MACs must match the nodeNetwork interfaces of the ClusterInstance.
+name = "spoke03-node0"
+mac  = "ba:bb:cc:11:92:20"
+extra_nics = [
+  { mac = "ba:bb:cc:11:93:20", network = "osp-trunk-network", port_group = "vlan-all" }, # ens4, bond2 leg
+  { mac = "ba:bb:cc:11:94:20", network = "osp-trunk-network", port_group = "vlan-all" }, # ens5, bond2 leg
+  { mac = "ba:bb:cc:11:95:20", network = "rhoso-ctlplane" },                             # ens6
+]
