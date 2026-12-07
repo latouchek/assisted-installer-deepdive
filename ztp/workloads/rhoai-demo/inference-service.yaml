@@ -1,0 +1,30 @@
+# Inference service: the MNIST model (handwritten digit recognition, ONNX) that model-upload-job.yaml put in
+# the bucket, served by OpenVINO Model Server, in RawDeployment mode (a Deployment and a Service, no
+# Serverless). The label exposes it with a Route; the storage key is the S3 connection, from which KServe
+# downloads models/mnist into the model server at startup.
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: mnist
+  labels:
+    opendatahub.io/dashboard: "true"
+    networking.kserve.io/visibility: exposed
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    openshift.io/display-name: mnist
+    serving.kserve.io/deploymentMode: RawDeployment
+spec:
+  predictor:
+    minReplicas: 1
+    maxReplicas: 1
+    model:
+      runtime: kserve-ovms
+      modelFormat:
+        name: onnx
+        version: "1"
+      storage:
+        key: s3-rhoai-demo
+        path: models/mnist
+      resources:
+        requests: {cpu: "1", memory: 1Gi}
+        limits: {cpu: "2", memory: 2Gi}
