@@ -7,12 +7,15 @@
 #   1. all clusters:          clean up an image-pruner job that failed during the installation
 #   2. odf in OLM_OPERATORS:  wait for the StorageCluster, DAY2_ODF_PROFILE (lean|balanced|performance),
 #                             Ceph HEALTH_OK, ocs-storagecluster-ceph-rbd default StorageClass if none
+#   2b. DAY2_MANIFESTS:       files of manifests/ applied once the API accepts them (resources of operators
+#                             installed with the cluster: LVMCluster, DataScienceCluster...), then LVMCluster Ready
 #   3. DAY2_REGISTRY:         internal image registry on a PVC (registry-setup.sh): auto (ODF CephFS RWX, else
 #                             LVM RWO), odf, lvm, no
 #                             DAY2_REGISTRY_SIZE (20Gi), DAY2_REGISTRY_ROUTE (true: external route)
 #   4. OpenShift AI:          openshift-ai in OLM_OPERATORS (Assisted Installer, SNO) or DAY2_OPENSHIFT_AI=yes
 #                             (rhods-operator installed here, channel DAY2_RHOAI_CHANNEL, default stable):
-#                             KServe RawDeployment, no Service Mesh, wait for the DataScienceCluster
+#                             KServe RawDeployment, no Service Mesh, wait for the DataScienceCluster;
+#                             DAY2_DSC_WAIT=yes: only wait for a DataScienceCluster created otherwise (OKD + Open Data Hub)
 #   5. DAY2_OPERATORS:        operators installed with install-operator.sh, comma separated,
 #                             each one "package[:channel[:namespace]]"
 #   6. DAY2_S3=yes:           S3 bucket + connection (mcg-s3-install.sh): MCG of a full ODF, else
@@ -23,7 +26,7 @@ set -o pipefail
 SCRIPTS="$(dirname "$(readlink -f "$0")")"
 source "$SCRIPTS/lib/common.sh"
 TOPO=${1:-}
-[ -n "$TOPO" ] || { sed -n '2,21p' "$0"; exit 2; }
+[ -n "$TOPO" ] || { sed -n '2,24p' "$0"; exit 2; }
 load_config "$TOPO"
 export KUBECONFIG="${KUBECONFIG:-$KUBE_DIR/config-$CLUSTER_NAME}"
 export CLUSTER_NAME
@@ -46,6 +49,16 @@ if [ -n "$FAILED_JOBS" ]; then
   registry_ok() { [ "$(oc get co image-registry -o jsonpath='{.status.conditions[?(@.type=="Degraded")].status}')" = False ]; }
   wait_for 300 "image-registry not Degraded" registry_ok || fail "image-registry still Degraded: oc get co image-registry -o yaml"
 fi
+
+# The assisted-installer-controller runs "oc debug node" with registry.redhat.io/rhel9/support-tools. Without a
+# Red Hat pull secret (OKD) the image cannot be pulled and the debug pod stays in ImagePullBackOff after the
+# controller is done. Delete such leftovers.
+LEFTOVER=$(oc get pods -n assisted-installer -l debug.openshift.io/managed-by=oc-debug -o json 2>/dev/null \
+  | jq -r '.items[] | select(.status.phase != "Running") | .metadata.name')
+for p in $LEFTOVER; do
+  log "Deleting leftover debug pod assisted-installer/$p"
+  oc delete pod "$p" -n assisted-installer >/dev/null || fail "could not delete pod $p"
+done
 
 #### 2. ODF (full: Ceph on the nodes' disks, installed by the Assisted Installer) ####
 # The Assisted Installer says 'installed' before ODF has finished: the StorageCluster, the Ceph pools and
@@ -82,6 +95,26 @@ if [[ ",$OLM_OPERATORS," == *",odf,"* ]]; then
   fi
 fi
 
+#### 2b. Day-2 manifests (DAY2_MANIFESTS) ####
+# Files of manifests/ applied once the cluster runs: resources of operators installed with the cluster, which
+# cannot be install manifests (their webhook does not answer during the bootstrap, or their CRD comes later).
+# Each file is applied as soon as the API accepts it (server-side dry run: CRDs present, webhooks answering).
+for m in ${DAY2_MANIFESTS:-}; do
+  f="$REPO_DIR/manifests/$m"
+  [ -s "$f" ] || { fail "day-2 manifest not found: $f"; continue; }
+  manifest_accepted() { oc apply --dry-run=server -f "$f" >/dev/null 2>&1; }
+  if wait_for 1800 "API accepts $m (CRDs, webhooks)" manifest_accepted; then
+    oc apply -f "$f" >/dev/null && log "Applied $m" || fail "could not apply $m"
+  else
+    fail "$m not accepted by the API after 30 min: oc apply --dry-run=server -f $f"
+  fi
+done
+# An LVMCluster gives the StorageClass the registry needs: wait for it before step 3
+if [ -n "$(oc get lvmcluster -A -o name 2>/dev/null)" ]; then
+  lvm_ready() { [ "$(oc get lvmcluster -A -o jsonpath='{.items[0].status.state}')" = Ready ]; }
+  wait_for 900 "LVMCluster Ready" lvm_ready || fail "LVMCluster not Ready: oc get lvmcluster -A -o yaml"
+fi
+
 #### 3. Internal image registry with persistent storage ####
 # scripts/registry-setup.sh: PVC on ODF CephFS (RWX, 2 replicas) or LVM Storage (RWO, 1 replica, Recreate),
 # registry Managed, external route. DAY2_REGISTRY=auto|odf|lvm, or no to leave the registry alone.
@@ -110,6 +143,7 @@ esac
 RHOAI=no
 if [[ ",$OLM_OPERATORS," == *",openshift-ai,"* ]]; then RHOAI=assisted
 elif [ "${DAY2_OPENSHIFT_AI:-no}" = yes ]; then RHOAI=day2
+elif [ "${DAY2_DSC_WAIT:-no}" = yes ]; then RHOAI=manifests   # OKD: Open Data Hub from the install manifests
 fi
 if [ $RHOAI = day2 ]; then
   log "OpenShift AI: rhods-operator, channel ${DAY2_RHOAI_CHANNEL:-stable}"
@@ -141,7 +175,10 @@ if [ $RHOAI != no ]; then
       >/dev/null && log "KServe: Managed, RawDeployment" || fail "KServe RawDeployment patch failed"
     dsc_ready() { [ "$(oc get datasciencecluster default-dsc -o jsonpath='{.status.phase}')" = Ready ]; }
     wait_for 1800 "DataScienceCluster Ready" dsc_ready || fail "DataScienceCluster not Ready: oc get dsc default-dsc -o yaml"
-    log "RHOAI dashboard: https://$(route_host redhat-ods-applications rhods-dashboard)"
+    # rhods-dashboard in redhat-ods-applications (OpenShift AI), odh-dashboard in opendatahub (Open Data Hub)
+    APPS_NS=$(oc get dscinitialization -o jsonpath='{.items[0].spec.applicationsNamespace}' 2>/dev/null)
+    DASH=$(oc get route -n "${APPS_NS:-redhat-ods-applications}" -o name 2>/dev/null | grep -m1 dashboard)
+    log "Dashboard: https://$(oc get -n "${APPS_NS:-redhat-ods-applications}" "${DASH:-route/rhods-dashboard}" -o jsonpath='{.spec.host}' 2>/dev/null)"
   else
     fail "no DataScienceCluster default-dsc"
   fi

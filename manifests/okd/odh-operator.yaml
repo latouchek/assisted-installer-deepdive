@@ -1,0 +1,61 @@
+# Open Data Hub, the upstream of OpenShift AI, on OKD 5.0:
+#  - the community catalog of OKD 5.0 does not have opendatahub-operator yet (published for the 4.19-4.22
+#    indexes only): add the public 4.22 community index as a second catalog;
+#  - channel fast = ODH 2.35, the generation of RHOAI 2.25 (DataScienceCluster v1, KServe RawDeployment);
+#  - the operator deploys registry.redhat.io/openshift4/ose-oauth-proxy-rhel9, which needs a Red Hat pull
+#    secret: RELATED_IMAGE_OSE_OAUTH_PROXY_IMAGE points it to the oauth-proxy of the OKD release instead
+#    (oc adm release info --image-for=oauth-proxy quay.io/okd/scos-release:5.0.0-okd-scos.9).
+# See docs/11-okd-sno.md.
+apiVersion: operators.coreos.com/v1alpha1
+kind: CatalogSource
+metadata:
+  name: community-operators-v422
+  namespace: openshift-marketplace
+spec:
+  sourceType: grpc
+  image: registry.access.redhat.com/redhat/community-operator-index:v4.22
+  displayName: Community Operators (4.22 index)
+  publisher: Red Hat
+  updateStrategy:
+    registryPoll:
+      interval: 60m
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: opendatahub-operator
+  namespace: openshift-operators
+spec:
+  name: opendatahub-operator
+  channel: fast
+  source: community-operators-v422
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Automatic
+  config:
+    env:
+      - name: RELATED_IMAGE_OSE_OAUTH_PROXY_IMAGE
+        value: quay.io/okd/scos-content@sha256:042eab6878746b384ba6b87ec1323c121732c102e9d5f24e46077373618d5985
+---
+# The model-registry-ui container of the dashboard (image tag :main) reads the TLS profile of the cluster
+# APIServer, which the ODH 2.35 manifests do not allow: read-only access for the dashboard service account.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: odh-dashboard-read-apiserver
+rules:
+  - apiGroups: ["config.openshift.io"]
+    resources: ["apiservers"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: odh-dashboard-read-apiserver
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: odh-dashboard-read-apiserver
+subjects:
+  - kind: ServiceAccount
+    name: odh-dashboard
+    namespace: opendatahub

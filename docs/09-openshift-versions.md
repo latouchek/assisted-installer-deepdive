@@ -82,6 +82,12 @@ for discovery, then writes the RHCOS 10 image of the 5.0 release to its disk.
 
 Not tested on 5.0 yet: the `sno-ai` and `compact-ai` profiles (OpenShift AI, ODF).
 
+## OKD
+
+OKD releases need their own ConfigMap, `assisted-installer/configmap-okd.yml`: the Assisted Installer indexes
+releases and ISOs by minor version, so OpenShift 5.0 and OKD 5.0 cannot be offered together.
+`update-ai-versions.sh` only handles OpenShift. See [11-okd-sno.md](11-okd-sno.md).
+
 ## Keep the Assisted Installer up to date
 
 The pod uses the `:latest` images of `quay.io/edge-infrastructure` (assisted-service, image-service,
