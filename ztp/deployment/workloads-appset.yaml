@@ -1,0 +1,77 @@
+# Third layer of ZTP, the workloads: one Argo CD Application per spoke of the Placement rhoai-demo
+# (deployment/workloads-access.yaml), each one deploying workloads/rhoai-demo on its spoke.
+---
+# What the workload Applications may create, and where: the namespace rhoai-demo of the spokes registered by
+# ACM, and only the kinds that workloads/rhoai-demo uses.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: ztp-workloads
+  namespace: openshift-gitops
+spec:
+  sourceRepos:
+    - '*'
+  destinations:
+    - name: '*'
+      namespace: rhoai-demo
+  clusterResourceWhitelist:
+    - group: ''
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - {group: '', kind: ServiceAccount}
+    - {group: '', kind: PersistentVolumeClaim}
+    - {group: '', kind: Service}
+    - {group: '', kind: ConfigMap}
+    - {group: batch, kind: Job}
+    - {group: rbac.authorization.k8s.io, kind: Role}
+    - {group: rbac.authorization.k8s.io, kind: RoleBinding}
+    - {group: objectbucket.io, kind: ObjectBucketClaim}
+    - {group: kubeflow.org, kind: Notebook}
+    - {group: datasciencepipelinesapplications.opendatahub.io, kind: DataSciencePipelinesApplication}
+    - {group: serving.kserve.io, kind: ServingRuntime}
+    - {group: serving.kserve.io, kind: InferenceService}
+---
+# The generator asks ACM which clusters the Placement rhoai-demo selected (its PlacementDecisions, read through
+# the ConfigMap acm-placement that the GitOpsCluster created) and renders the template once per cluster.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: rhoai-demo
+  namespace: openshift-gitops
+spec:
+  generators:
+    - clusterDecisionResource:
+        configMapRef: acm-placement
+        labelSelector:
+          matchLabels:
+            cluster.open-cluster-management.io/placement: rhoai-demo
+        requeueAfterSeconds: 180
+  template:
+    metadata:
+      name: 'rhoai-demo-{{name}}'
+      annotations:
+        # The notebook controller of OpenShift AI rewrites the Notebook on admission (image resolved from its
+        # ImageStream, kube-rbac-proxy sidecar): compare with a server-side dry run that goes through the
+        # same webhooks, instead of the plain YAML of Git.
+        argocd.argoproj.io/compare-options: ServerSideDiff=true,IncludeMutationWebhook=true
+    spec:
+      project: ztp-workloads
+      source:
+        repoURL: https://github.com/latouchek/ztp-blog.git
+        targetRevision: main
+        path: workloads/rhoai-demo
+      destination:
+        name: '{{name}}'                # the Argo CD cluster Secret of the spoke, named after it
+        namespace: rhoai-demo
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - ServerSideApply=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 10m

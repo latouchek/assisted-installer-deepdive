@@ -1,0 +1,5 @@
+# All the hub objects of the cluster live in a namespace named after it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spoke03

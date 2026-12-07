@@ -1,7 +1,9 @@
-# Day 1: the clusters that must exist. One folder per cluster; comment a line out (or delete the folder)
-# and Argo CD deprovisions that cluster (prune).
+# Day 1: the clusters that must exist, one folder per cluster. A folder that is not listed here is not
+# applied: commenting a line out makes Argo CD delete that cluster from the hub (prune).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - clusterimagesets.yaml
-  - spoke02              # OpenShift 4.22 + OpenShift AI (replaces spoke01, OpenShift 5.0, removed on 2026-12-07)
+  # - spoke01            # OpenShift 5.0 + Open Data Hub: first cluster of the guide (part 7), removed in part 8
+  # - spoke02            # OpenShift 4.22 + OpenShift AI: replaces spoke01 (part 8), removed in part 9
+  - spoke03              # OpenShift 4.22 + OpenShift AI, network of the hub (4 NICs, bond2, VLAN 21): replaces spoke02 (part 9)
