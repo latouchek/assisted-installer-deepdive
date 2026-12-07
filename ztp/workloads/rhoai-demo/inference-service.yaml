@@ -25,6 +25,7 @@ spec:
       storage:
         key: s3-rhoai-demo
         path: models/mnist
+      # MNIST is small; the single node of the lab has little CPU left once OpenShift AI and ODF run
       resources:
-        requests: {cpu: "1", memory: 1Gi}
+        requests: {cpu: 500m, memory: 512Mi}
         limits: {cpu: "2", memory: 2Gi}
