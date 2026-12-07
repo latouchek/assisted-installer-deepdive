@@ -1,4 +1,5 @@
 # Single Node OpenShift "spoke01", installed by the hub through the Assisted Installer of MCE.
+# OpenShift 5.0 + Open Data Hub: the first cluster of the guide (part 7), replaced by spoke02 (part 8).
 # The SiteConfig operator renders this object with the templates named in templateRefs.
 apiVersion: siteconfig.open-cluster-management.io/v1alpha1
 kind: ClusterInstance
@@ -26,7 +27,7 @@ spec:
   extraLabels:
     ManagedCluster:
       sites: lab
-      ztp-profile: sno-ai
+      ztp-profile: sno-odh
   templateRefs:
     - name: ai-cluster-templates-v1
       namespace: open-cluster-management

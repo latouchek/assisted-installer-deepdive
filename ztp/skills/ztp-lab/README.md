@@ -1,0 +1,74 @@
+# ztp-lab — user guide
+
+An agent skill ([agentskills.io](https://agentskills.io) format) that lets an AI agent (Hermes, or any agent
+that loads `SKILL.md` files) drive this repository: prepare the hub, add, replace and remove spoke clusters
+through Git, follow and debug a ZTP installation, and use OpenShift AI on a spoke through the API.
+
+`SKILL.md` is written for the agent. This file is written for **you**.
+
+The skill does nothing the repository cannot do without it: every task has a script and a section of the
+[README](../../README.md). Use the agent when you want it to run, watch and report; use the README when you
+want to do or learn it yourself.
+
+It works with the skill of the hub,
+[assisted-installer-lab](https://github.com/latouchek/assisted-installer-deepdive/tree/main/skills/assisted-installer-lab),
+which deploys the SNO used as the hub (`scripts/deploy-sno-hub.sh`).
+
+## What the agent can do
+
+| Task | What it runs | README | Duration |
+| --- | --- | --- | --- |
+| Prepare the hub (ACM, GitOps, TALM, SiteConfig, metal3, PolicyGenerator plugin) | `scripts/prepare-hub.sh` | part 3 | ~10 min |
+| Point Argo CD at the repository or a branch | `scripts/bootstrap-gitops.sh <branch>` | part 7 | < 1 min |
+| Add a spoke: VM, BMC, DNS, secrets, ClusterInstance | terraform, `lab/setup-sushy.sh`, `scripts/create-spoke-secrets.sh`, a commit | parts 4, 5, 8 | ~45 min install + ~10 min policies |
+| Remove or replace a spoke | a commit, then terraform and host cleanup | part 8 | ~2 min on the hub |
+| Follow an installation | `scripts/status.sh <spoke>` | parts 7, 10 | - |
+| Debug a stalled installation, layer by layer | `oc`, `journalctl`, `virsh`, the Assisted Installer events and logs | parts 10, 12 | - |
+| Apply a policy change to an installed spoke | a `ClusterGroupUpgrade` | part 11 | minutes |
+| OpenShift AI on a spoke: project, S3 connection, workbench, pipeline server | `scripts/rhoai-project.sh <spoke> [project]` | part 9 | ~1 min |
+
+## Installation
+
+Link the skill from your clone, so that a `git pull` updates the agent too.
+
+**Hermes:**
+```bash
+mkdir -p ~/.hermes/skills/devops
+ln -sfn "$PWD/skills/ztp-lab" ~/.hermes/skills/devops/ztp-lab
+hermes skills list | grep ztp-lab
+```
+
+**Other agents:** copy or link the `skills/ztp-lab` directory where the agent looks for skills.
+
+The agent runs commands as root on the lab host, with `KUBECONFIG` pointing at the hub
+(`/opt/assisted-installer-deepdive/kube/config-hub-cluster`).
+
+## Example prompts
+
+- "What is the state of the ZTP lab? Hub, spokes, Argo CD, policies."
+- "Follow the installation of spoke02 and tell me when its policies are compliant."
+- "spoke02 has been stuck for 20 minutes: find the layer that is blocking and explain why."
+- "Prepare a spoke03 on OpenShift 4.22 with the sno-rhoai profile, show me the diff, and wait for my go
+  before pushing."
+- "Remove spoke02 through Git and clean up the host."
+- "Create a data science project with a workbench and an S3 connection on spoke02."
+- "Show me the policies of spoke02 that are not compliant and the message of each."
+
+## What the agent will not do without asking
+
+- Commit or push: the repository is public, changes go through a branch and a pull request, you merge.
+- Destroy a VM or a cluster, or change files of the host (DNS records), unless you asked for it.
+- Start a second spoke while one is running: the host has memory for the hub and one spoke.
+
+It never commits secrets (pull secret, BMC password, kubeconfig, S3 keys), and never edits the status of a
+resource to make a check pass.
+
+## Checking what the agent reports
+
+The agent is told to separate what it checked from what it assumes. For a spoke, the result to look for is
+on the spoke itself, not only on the hub:
+
+```bash
+oc -n <spoke> extract secret/<spoke>-admin-kubeconfig --keys=kubeconfig --to=- > /tmp/<spoke>.kubeconfig
+oc --kubeconfig /tmp/<spoke>.kubeconfig get nodes,clusterversion,datasciencecluster
+```
