@@ -112,6 +112,7 @@ metadata:
     opendatahub.io/managed: "true"
   annotations:
     opendatahub.io/connection-type-ref: s3
+    opendatahub.io/connection-type: s3              # read by the model controller to build storage-config
     openshift.io/display-name: s3-$P
     openshift.io/description: Bucket $BUCKET on the Multicloud Object Gateway
 type: Opaque
