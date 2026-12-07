@@ -31,6 +31,7 @@ spec:
       sites: lab
       ztp-profile: sno-rhoai                 # policies/sno-rhoai.yaml: LVM, OpenShift AI, S3
       ztp-network: bond2-trunk               # policies/bond2-trunk.yaml: NMState, VLAN 21 on bond2
+      ztp-workloads: rhoai-demo              # deployment/workloads-appset.yaml: Argo CD deploys workloads/rhoai-demo
   templateRefs:
     - name: ai-cluster-templates-v1
       namespace: open-cluster-management

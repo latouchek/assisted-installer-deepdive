@@ -1,0 +1,78 @@
+# Workbench: Jupyter with the Data Science image of OpenShift AI, its storage, and the S3 connection mounted
+# as environment variables.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: workbench-storage
+  labels:
+    opendatahub.io/dashboard: "true"
+  annotations:
+    openshift.io/display-name: workbench-storage
+    argocd.argoproj.io/sync-wave: "4"
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 20Gi
+  storageClassName: lvms-vg1
+---
+apiVersion: kubeflow.org/v1
+kind: Notebook
+metadata:
+  name: workbench
+  labels:
+    app: workbench
+    opendatahub.io/dashboard: "true"
+    opendatahub.io/odh-managed: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+    openshift.io/display-name: workbench
+    # kube-rbac-proxy sidecar: only users allowed in the project reach Jupyter
+    notebooks.opendatahub.io/inject-auth: "true"
+    # The image: the notebook controller replaces the image below with the reference of this ImageStream tag
+    # (namespace redhat-ods-applications). No digest in Git: the spoke picks the image of its OpenShift AI.
+    notebooks.opendatahub.io/last-image-selection: s2i-generic-data-science-notebook:3.5
+    opendatahub.io/image-display-name: Jupyter | Data Science | CPU | Python 3.12
+    # The connection attached to the workbench, as namespace/name
+    opendatahub.io/connections: rhoai-demo/s3-rhoai-demo
+spec:
+  template:
+    spec:
+      containers:
+        - name: workbench
+          image: s2i-generic-data-science-notebook:3.5
+          imagePullPolicy: IfNotPresent
+          workingDir: /opt/app-root/src
+          env:
+            - name: NOTEBOOK_ARGS
+              value: "--ServerApp.port=8888 --ServerApp.token='' --ServerApp.password='' --ServerApp.base_url=/notebook/rhoai-demo/workbench --ServerApp.quit_button=False"
+          envFrom:
+            - secretRef:
+                name: s3-rhoai-demo
+          ports:
+            - name: notebook-port
+              containerPort: 8888
+              protocol: TCP
+          resources:
+            requests: {cpu: "1", memory: 2Gi}
+            limits: {cpu: "2", memory: 4Gi}
+          readinessProbe:
+            httpGet: {path: /notebook/rhoai-demo/workbench/api, port: notebook-port, scheme: HTTP}
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /notebook/rhoai-demo/workbench/api, port: notebook-port, scheme: HTTP}
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          volumeMounts:
+            - name: workbench-storage
+              mountPath: /opt/app-root/src
+            - name: shm
+              mountPath: /dev/shm
+      volumes:
+        - name: workbench-storage
+          persistentVolumeClaim:
+            claimName: workbench-storage
+        - name: shm
+          emptyDir:
+            medium: Memory
