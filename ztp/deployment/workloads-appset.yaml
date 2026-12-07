@@ -22,7 +22,6 @@ spec:
     - {group: '', kind: PersistentVolumeClaim}
     - {group: '', kind: Service}
     - {group: '', kind: ConfigMap}
-    - {group: discovery.k8s.io, kind: EndpointSlice}
     - {group: batch, kind: Job}
     - {group: rbac.authorization.k8s.io, kind: Role}
     - {group: rbac.authorization.k8s.io, kind: RoleBinding}
