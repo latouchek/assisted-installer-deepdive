@@ -7,8 +7,9 @@ applies its configuration. Delete the file and the hub removes the cluster.
 
 This guide builds the whole chain on one Linux host. KVM virtual machines play the servers, a Redfish
 emulator plays their BMCs, and the hub is a Single Node OpenShift installed with the companion guide
-[assisted-installer-deepdive](https://github.com/latouchek/assisted-installer-deepdive). At the end, a
-second cluster, **spoke01**, is installed and configured without a single command run on it.
+[assisted-installer-deepdive](https://github.com/latouchek/assisted-installer-deepdive). A first cluster,
+**spoke01** (OpenShift 5.0 with Open Data Hub), is installed and configured without a single command run on
+it. Then it is removed and replaced by **spoke02** (OpenShift 4.22 with OpenShift AI), with commits only.
 
 ## How to read this guide
 
@@ -19,6 +20,9 @@ second cluster, **spoke01**, is installed and configured without a single comman
 Commands run as root on the host, from the root of this repository, with `oc` logged in to the hub
 (`export KUBECONFIG=/opt/assisted-installer-deepdive/kube/config-hub-cluster`).
 
+Argo CD reads the clusters and their configuration from Git, and you change them with commits: work in
+your own fork of this repository and give its URL to the bootstrap script (`GIT_REPO=...`, Step 7).
+
 | Part | Steps | You get |
 | --- | --- | --- |
 | [1. What ZTP does](#1-what-ztp-does) | (explanation only) | The chain from Git to a configured cluster |
@@ -28,8 +32,12 @@ Commands run as root on the host, from the root of this repository, with `oc` lo
 | [5. The cluster in Git](#5-the-cluster-in-git) | [6](#step-6-create-the-secrets) Secrets | The description of spoke01 |
 | [6. The configuration in Git](#6-the-configuration-in-git) | (explanation only) | Policies applied wave by wave |
 | [7. Start it](#7-start-it) | [7](#step-7-point-argo-cd-at-the-repository) Point Argo CD at Git · [8](#step-8-watch-the-installation) Watch · [9](#step-9-check-the-spoke) Check the spoke | spoke01 installed and configured |
-| [8. Living with Git](#8-living-with-git) | | Change, add, remove clusters |
-| [9. Troubleshooting](#9-troubleshooting) | | |
+| [8. Replace the cluster](#8-replace-the-cluster) | [10](#step-10-remove-spoke01-from-git) Remove spoke01 from Git · [11](#step-11-clean-up-the-host) Clean up the host · [12](#step-12-prepare-the-machine-of-spoke02) Machine of spoke02 · [13](#step-13-add-spoke02-to-git) Add spoke02 to Git · [14](#step-14-watch-and-check-spoke02) Watch and check | spoke02 (OpenShift 4.22, OpenShift AI) in place of spoke01 |
+| [9. OpenShift AI through the API](#9-openshift-ai-through-the-api) | [15](#step-15-create-a-project-a-connection-a-workbench-and-a-pipeline-server) Project, connection, workbench, pipeline server | A data science project on spoke02, without the dashboard |
+| [10. Monitor and debug](#10-monitor-and-debug) | | Where to look at each layer, from Git to the policies |
+| [11. Living with Git](#11-living-with-git) | | Change, add, remove clusters |
+| [12. Troubleshooting](#12-troubleshooting) | | Known problems and their fixes |
+| [13. An agent for this lab](#13-an-agent-for-this-lab) | | The skill `ztp-lab` for Hermes |
 
 ---
 
@@ -102,12 +110,14 @@ does not have. This version follows the current way:
 | --- | --- |
 | Host | One Linux machine with 128 GiB of RAM and KVM/libvirt, set up as in the deepdive guide (network `lab-net` 10.17.3.0/24, host = gateway, DNS and NTP `10.17.3.1`) |
 | Hub | SNO `hub-cluster.lab.test`, VM `sno-hub`, `10.17.3.10`, 16 vCPU / 48 GiB, OpenShift 5.0.1 |
-| Spoke | SNO `spoke01.lab.test`, VM `spoke01-node0`, `10.17.3.30`, 16 vCPU / 48 GiB, disks 120 GiB (system) + 100 GiB (LVM), OpenShift 5.0.1 |
+| First spoke | SNO `spoke01.lab.test`, VM `spoke01-node0`, `10.17.3.30`, 16 vCPU / 48 GiB, disks 120 GiB (system) + 100 GiB (LVM), OpenShift 5.0.1, Open Data Hub 2.35 |
+| Second spoke | SNO `spoke02.lab.test`, VM `spoke02-node0`, `10.17.3.31`, same size, OpenShift 4.22.22, OpenShift AI 3.5.4, S3 object storage (ODF 4.22 Multicloud Object Gateway) |
 | BMC | sushy-tools on the host, `http://10.17.3.1:8100`, one Redfish system per allowed VM |
 | Git | This repository on GitHub, read by Argo CD over HTTPS |
 
-The two VMs use 96 GiB of the 128: stop memory-hungry services on the host (a local LLM server, for
-example) while the lab runs.
+The hub and one spoke use 96 GiB of the 128: stop memory-hungry services on the host (a local LLM
+server, for example) while the lab runs. The two spokes never run at the same time: spoke02 replaces
+spoke01.
 
 Repository layout:
 
@@ -117,7 +127,8 @@ lab/          the fake bare metal: spoke VM (terraform), Redfish emulator, DNS r
 siteconfig/   day 1, read by Argo CD: which clusters exist (ClusterImageSet + one folder per cluster)
 policies/     day 2, read by Argo CD: the configuration of the clusters (PolicyGenerator)
 deployment/   the Argo CD objects that connect the hub to siteconfig/ and policies/
-scripts/      prepare-hub.sh, create-spoke-secrets.sh, bootstrap-gitops.sh, status.sh
+scripts/      prepare-hub.sh, create-spoke-secrets.sh, bootstrap-gitops.sh, status.sh, rhoai-project.sh
+skills/       ztp-lab, a skill that lets an AI agent drive this lab
 ```
 
 ---
@@ -302,7 +313,7 @@ siteconfig/
 | `pullSecretRef` | `pull-secret` | A Secret in the namespace of the cluster, created in Step 6 |
 | `machineNetwork`, `clusterNetwork`, `serviceNetwork` | `10.17.3.0/24`, defaults | As in the deepdive guide |
 | `additionalNTPSources` | `10.17.3.1` | The host serves time to the lab; the installer checks the clock of each host |
-| `extraLabels.ManagedCluster` | `sites: lab`, `ztp-profile: sno-ai` | Labels of the cluster in ACM: the policies select clusters with them |
+| `extraLabels.ManagedCluster` | `sites: lab`, `ztp-profile: sno-odh` | Labels of the cluster in ACM: the policies select clusters with them |
 | `templateRefs` | `ai-cluster-templates-v1` | Default templates of the SiteConfig operator for the Assisted Installer |
 | `nodes[].bmcAddress` | `redfish-virtualmedia+http://10.17.3.1:8100/redfish/v1/Systems/spoke01-node0` | Driver (`redfish-virtualmedia`), protocol (`+http`, no TLS here) and Redfish system |
 | `nodes[].bmcCredentialsName` | `spoke01-bmc` | Secret with the user and password of the BMC (Step 6) |
@@ -341,15 +352,15 @@ BMC password from `/etc/sushy/bmc-password`.
 ## 6. The configuration in Git
 
 [`policies/`](policies/) says what every cluster of a kind must have once installed. One generator,
-[`policies/sno-ai.yaml`](policies/sno-ai.yaml), writes four policies for the clusters labelled
-`ztp-profile=sno-ai`:
+[`policies/sno-odh.yaml`](policies/sno-odh.yaml), writes four policies for the clusters labelled
+`ztp-profile=sno-odh`:
 
 | Wave | Policy | Manifests ([`source-crs/`](policies/source-crs/)) | Compliant when |
 | --- | --- | --- | --- |
-| 10 | `sno-ai-lvm-operator` | Namespace, OperatorGroup, Subscription `lvms-operator` (`stable-5.0`) | the Subscription is `AtLatestKnown` |
-| 20 | `sno-ai-lvm-storage` | `LVMCluster` on `/dev/vdb`, default StorageClass `lvms-vg1` | the LVMCluster is `Ready` |
-| 30 | `sno-ai-odh-operator` | Catalog of the 4.22 community operators, Subscription `opendatahub-operator` (`fast`) | the Subscription is `AtLatestKnown` |
-| 40 | `sno-ai-odh-config` | `DSCInitialization`, `DataScienceCluster` (KServe RawDeployment, no Service Mesh) | the DataScienceCluster is `Ready` |
+| 10 | `sno-odh-lvm-operator` | Namespace, OperatorGroup, Subscription `lvms-operator` (`stable-5.0`) | the Subscription is `AtLatestKnown` |
+| 20 | `sno-odh-lvm-storage` | `LVMCluster` on `/dev/vdb`, default StorageClass `lvms-vg1` | the LVMCluster is `Ready` |
+| 30 | `sno-odh-odh-operator` | Catalog of the 4.22 community operators, Subscription `opendatahub-operator` (`fast`) | the Subscription is `AtLatestKnown` |
+| 40 | `sno-odh-odh-config` | `DSCInitialization`, `DataScienceCluster` (KServe RawDeployment, no Service Mesh) | the DataScienceCluster is `Ready` |
 
 ### How it works: PolicyGenerator
 
@@ -358,7 +369,7 @@ Each entry of `policies:` becomes one ACM `Policy`, which wraps its manifests in
 
 - `namespace: ztp-policies`: where the policies live on the hub. TALM only handles policies in
   namespaces whose name starts with `ztp`.
-- `placement`: one `Placement` that selects the clusters labelled `ztp-profile=sno-ai`. A Placement only
+- `placement`: one `Placement` that selects the clusters labelled `ztp-profile=sno-odh`. A Placement only
   sees the clusters of the cluster sets bound to its namespace: `policies/namespaces.yaml` binds `global`.
 - `remediationAction: inform`: the policies only report. See TALM below.
 
@@ -412,14 +423,20 @@ the 5.0 catalog, the policy changes to `rhods-operator`, and the clusters follow
 
 ### Step 7. Point Argo CD at the repository
 
+[`siteconfig/kustomization.yaml`](siteconfig/kustomization.yaml) lists the clusters that must exist. In
+this repository it already describes the end of the guide, spoke02. To follow the guide in order, start
+your fork with spoke01 only, then point Argo CD at it:
+
 ```bash
-scripts/bootstrap-gitops.sh main          # or a branch, to test changes before merging them
+sed -i -e 's/^  # - spoke01 /  - spoke01   /' -e 's/^  - spoke02 /  # - spoke02 /' siteconfig/kustomization.yaml
+git commit -am "Start with spoke01" && git push
+GIT_REPO=https://github.com/<you>/ztp-blog.git scripts/bootstrap-gitops.sh main
 ```
 
 Expected, after a minute:
 
 ```text
-Argo CD follows https://github.com/latouchek/ztp-blog.git, branch main:
+Argo CD follows https://github.com/<you>/ztp-blog.git, branch main:
 APP        PATH         REVISION   SYNC     HEALTH
 clusters   siteconfig   main       Synced   Healthy
 policies   policies     main       Synced   Healthy
@@ -509,10 +526,10 @@ NAME      AGE    STATE       DETAILS
 spoke01   7m7s   Completed   All clusters are compliant with all the managed policies
 
 NAME                               REMEDIATION ACTION   COMPLIANCE STATE   AGE
-ztp-policies.sno-ai-lvm-operator   inform               Compliant          49m
-ztp-policies.sno-ai-lvm-storage    inform               Compliant          49m
-ztp-policies.sno-ai-odh-config     inform               Compliant          49m
-ztp-policies.sno-ai-odh-operator   inform               Compliant          49m
+ztp-policies.sno-odh-lvm-operator   inform               Compliant          49m
+ztp-policies.sno-odh-lvm-storage    inform               Compliant          49m
+ztp-policies.sno-odh-odh-config     inform               Compliant          49m
+ztp-policies.sno-odh-odh-operator   inform               Compliant          49m
 ```
 
 The Open Data Hub dashboard is at `https://odh-dashboard-opendatahub.apps.spoke01.lab.test` (log in with
@@ -522,16 +539,503 @@ The kubeadmin password is in the Secret `spoke01-admin-password` of the same nam
 
 ---
 
-## 8. Living with Git
+## 8. Replace the cluster
+
+spoke01 runs OpenShift 5.0 with Open Data Hub, because OpenShift AI is not published for 5.0 yet. This
+part replaces it with spoke02, on OpenShift 4.22 with OpenShift AI 3.5. In GitOps terms, that is two
+commits: one that removes a cluster, one that adds another. The hub, Argo CD and TALM do not change.
+
+### Step 10. Remove spoke01 from Git
+
+```bash
+sed -i 's/^  - spoke01   /  # - spoke01 /' siteconfig/kustomization.yaml
+git commit -am "Remove spoke01" && git push
+oc -n openshift-gitops annotate applications.argoproj.io clusters argocd.argoproj.io/refresh=normal --overwrite
+```
+
+The annotation asks Argo CD to read Git now instead of at its next poll (every 3 minutes). What the hub
+removed in the reference run (2026-12-07), seconds after the sync:
+
+| Time | Hub objects in the namespace `spoke01` | ManagedCluster | VM |
+| --- | --- | --- | --- |
+| +0 s | ClusterInstance, ClusterDeployment, AgentClusterInstall, InfraEnv, BareMetalHost, Agent; namespace `Terminating` | present | running |
+| +10 s | ClusterInstance only | present | running |
+| +63 s | ClusterInstance only | detached and deleted | running |
+| +127 s | nothing, namespace gone | gone | **running** |
+
+### How it works: what a removal does, and does not do
+
+The namespace of the cluster is in Git (`siteconfig/spoke01/namespace.yaml`), so Argo CD prunes it along
+with the ClusterInstance, and Kubernetes deletes everything inside: the objects rendered by the SiteConfig
+operator, the Secrets created in Step 6, the copies of the policies. ACM detaches the cluster: the
+klusterlet and the add-ons are removed from it and it leaves the fleet.
+
+The cluster itself is not touched. After the installation, the BareMetalHost is *detached* from metal3
+(the installed node belongs to its cluster, not to Ironic), so deleting it does not power the server off
+or wipe its disks. On real hardware the server keeps running the old cluster until you reuse it. Here the
+VM is still running, with its IP address and its DNS records: the next step removes them.
+
+### Step 11. Clean up the host
+
+```bash
+terraform -chdir=lab/terraform/spoke workspace select default      # the state of spoke01
+terraform -chdir=lab/terraform/spoke destroy
+rm /etc/dnsmasq.d/ztp-spoke01.conf && systemctl restart dnsmasq
+virsh vol-list default | grep boot-         # the ISO copied by sushy-tools when the hub inserted it
+virsh vol-delete --pool default <boot-...-iso-<uuid of spoke01>.img>
+```
+
+Expected: `Destroy complete! Resources: 3 destroyed.`, and `dig +short @10.17.3.1 api.spoke01.lab.test`
+answers nothing.
+
+### Step 12. Prepare the machine of spoke02
+
+Same Steps 3 to 6 as for spoke01, with the values of spoke02. Each spoke has its own terraform workspace,
+hence its own state, and a variables file ([`lab/terraform/spoke/spoke02.tfvars`](lab/terraform/spoke/spoke02.tfvars)):
+
+```bash
+terraform -chdir=lab/terraform/spoke workspace select -or-create spoke02
+terraform -chdir=lab/terraform/spoke apply -var-file=spoke02.tfvars
+lab/setup-sushy.sh spoke02-node0                 # the BMC now drives spoke02 only
+cp lab/dnsmasq-spoke02.conf /etc/dnsmasq.d/ztp-spoke02.conf && systemctl restart dnsmasq
+scripts/create-spoke-secrets.sh spoke02
+```
+
+Expected: `spoke02-node0` `shut off`, `.../Systems/spoke02-node0` in the output of `setup-sushy.sh`,
+`api.spoke02.lab.test` resolving to `10.17.3.31`, the two Secrets in the namespace `spoke02`.
+
+The hub must also be able to build a discovery ISO for 4.22. Its `AgentServiceConfig`
+([`hub/agentserviceconfig.yaml`](hub/agentserviceconfig.yaml)) now lists 4.22 next to 5.0:
+
+```bash
+oc apply -f hub/agentserviceconfig.yaml
+oc get agentserviceconfig agent -o jsonpath='{.spec.osImages[*].openshiftVersion}{"\n"}'
+```
+
+Expected: `4.22 5.0`, and the condition `DeploymentsHealthy=True` again after a minute (the image service
+restarts to download the ISO).
+
+### Step 13. Add spoke02 to Git
+
+The files are already in the repository:
+
+| File | Content |
+| --- | --- |
+| [`siteconfig/clusterimagesets.yaml`](siteconfig/clusterimagesets.yaml) | A second ClusterImageSet, `img4.22.22-x86-64` |
+| [`siteconfig/spoke02/`](siteconfig/spoke02/) | The ClusterInstance of spoke01 with other names, IP `10.17.3.31`, MAC `ba:bb:cc:11:91:20`, release `img4.22.22-x86-64`, label `ztp-profile: sno-rhoai` |
+| [`policies/sno-rhoai.yaml`](policies/sno-rhoai.yaml) | A second generator for the clusters labelled `ztp-profile=sno-rhoai` |
+
+Activate spoke02:
+
+```bash
+sed -i 's/^  # - spoke02 /  - spoke02   /' siteconfig/kustomization.yaml
+git commit -am "Add spoke02" && git push
+oc -n openshift-gitops annotate applications.argoproj.io clusters policies argocd.argoproj.io/refresh=normal --overwrite
+```
+
+The policies of spoke02:
+
+| Wave | Policy | Manifests | Compliant when |
+| --- | --- | --- | --- |
+| 10 | `sno-rhoai-lvm-operator` | `source-crs/lvm/operator.yaml` with the channel `stable-4.22` | the Subscription is `AtLatestKnown` |
+| 20 | `sno-rhoai-lvm-storage` | `source-crs/lvm/lvmcluster.yaml` | the LVMCluster is `Ready` |
+| 30 | `sno-rhoai-operator` | Namespace `redhat-ods-operator`, OperatorGroup, Subscription `rhods-operator` (`stable-3.x`) | the Subscription is `AtLatestKnown` |
+| 40 | `sno-rhoai-config` | `DSCInitialization` and `DataScienceCluster` v2 | the DataScienceCluster is `Ready` |
+| 50 | `sno-rhoai-odf-operator` | Namespace `openshift-storage`, OperatorGroup, Subscription `odf-operator` (`stable-4.22`); label `cluster.ocs.openshift.io/openshift-storage` on every node | the Subscription is `AtLatestKnown`, the nodes are labelled |
+| 60 | `sno-rhoai-object-storage` | `StorageCluster` with the Multicloud Object Gateway alone (`reconcileStrategy: standalone`), database on `lvms-vg1` | the StorageCluster is `Ready` |
+
+### How it works: S3 object storage without Ceph
+
+OpenShift AI keeps data, pipeline artifacts and models in S3 buckets. On a single node with LVM Storage,
+the full ODF (Ceph) does not fit, but its **Multicloud Object Gateway** (NooBaa) runs alone: a
+`StorageCluster` with only `multiCloudGateway`, its database on `lvms-vg1`, and a PV pool (a 50 GiB PVC)
+as default backing store. It gives the StorageClass `openshift-storage.noobaa.io`: an
+`ObjectBucketClaim` in a project gets a bucket and its keys (part 9).
+
+ODF runs its pods on the nodes labelled `cluster.ocs.openshift.io/openshift-storage`. The node names
+differ from one cluster to the next, so wave 50 also holds a `ConfigurationPolicy` written by hand
+([`source-crs/odf-mcg/node-label.yaml`](policies/source-crs/odf-mcg/node-label.yaml)) with a template the
+spoke evaluates: it loops over the nodes it finds (`lookup "v1" "Node"`) and requires the label on each.
+PolicyGenerator puts such a manifest in the policy as it is.
+
+The StorageCluster reports `Ready` a few minutes before the backing store of NooBaa: the policy of wave
+60 is compliant before the first bucket can be created. Part 9 waits for the backing store.
+
+### How it works: one change of version, three places
+
+Moving from OpenShift 5.0 to 4.22 touches three things, each in its own layer:
+
+- **The release**: a `ClusterImageSet` per version, named by `clusterImageSetNameRef` in the
+  ClusterInstance.
+- **The discovery ISO**: one entry per minor version in the `AgentServiceConfig` of the hub. Without the
+  4.22 entry, the InfraEnv of spoke02 would never get an ISO.
+- **The configuration**: the operator channels follow the version of the catalog of the cluster. LVM
+  Storage is `stable-5.0` on 5.0 and `stable-4.22` on 4.22. Instead of copying the manifests, the
+  generator patches the channel:
+
+```yaml
+    manifests:
+      - path: source-crs/lvm/operator.yaml
+        patches:
+          - apiVersion: operators.coreos.com/v1alpha1
+            kind: Subscription
+            metadata:
+              name: lvms-operator
+              namespace: openshift-lvm-storage
+            spec:
+              channel: stable-4.22
+```
+
+A hub on OpenShift 5.0 with ACM 5.0 installs and manages a 4.22 cluster: the version of the hub and the
+versions of the clusters it manages are independent, within the support matrix of ACM.
+
+### How it works: OpenShift AI 3.x on a single node
+
+OpenShift AI 3.5 (channel `stable-3.x` of the 4.22 catalog) uses the v2 API of the DataScienceCluster:
+`aipipelines` replaces `datasciencepipelines`, `codeflare` and `modelmeshserving` are gone, and KServe
+deploys models in RawDeployment mode by default, without Serverless or Service Mesh. The policy keeps the
+dashboard, the workbenches, the pipelines and KServe, and removes the components that need other
+operators or much memory (model registry, TrustyAI, Kueue, Ray, training, Llama Stack...). Monitoring is
+removed from the DSCInitialization: it needs the Cluster Observability operator.
+
+### Step 14. Watch and check spoke02
+
+```bash
+scripts/status.sh spoke02
+```
+
+Reference run (2026-12-07), from the commit of Step 13 (08:15:33):
+
+| Time | What you see |
+| --- | --- |
+| +9 s | Argo CD synced; ClusterInstance rendered; BareMetalHost `inspecting` |
+| +74 s | Ironic inserts the ISO and powers the VM on (`journalctl -u sushy-tools`) |
+| +8 min | BareMetalHost `provisioning` |
+| +11 min | Agent registered, then approved |
+| +14 min | AgentClusterInstall `installing` |
+| +40 min | AgentClusterInstall `adding-hosts 100%`; ManagedCluster available; ClusterGroupUpgrade `spoke02` starts |
+| +40 to +49 min | Waves 10 to 60 one after the other: LVM operator 1 min 20, LVMCluster 40 s, OpenShift AI operator 40 s, DataScienceCluster 2 min, ODF operator 1 min 40, Multicloud Object Gateway 4 min |
+| +49 min | ClusterGroupUpgrade `Completed`, label `ztp-done` |
+
+```bash
+oc -n spoke02 extract secret/spoke02-admin-kubeconfig --keys=kubeconfig --to=- > /tmp/spoke02.kubeconfig
+oc --kubeconfig /tmp/spoke02.kubeconfig get nodes,clusterversion
+oc --kubeconfig /tmp/spoke02.kubeconfig get storageclass,datasciencecluster
+oc --kubeconfig /tmp/spoke02.kubeconfig get csv -n redhat-ods-operator
+```
+
+Expected:
+
+```text
+NAME                 STATUS   ROLES                         AGE   VERSION
+node/spoke02-node0   Ready    control-plane,master,worker   33m   v1.35.9
+
+NAME                                         VERSION   AVAILABLE   PROGRESSING   SINCE   STATUS
+clusterversion.config.openshift.io/version   4.22.22   True        False         14m     Cluster version is 4.22.22
+
+NAME                                                      PROVISIONER                       RECLAIMPOLICY   VOLUMEBINDINGMODE
+storageclass.storage.k8s.io/lvms-vg1 (default)            topolvm.io                        Delete          WaitForFirstConsumer
+storageclass.storage.k8s.io/openshift-storage.noobaa.io   openshift-storage.noobaa.io/obc   Delete          Immediate
+
+NAME                                                               READY   REASON
+datasciencecluster.datasciencecluster.opendatahub.io/default-dsc   True
+
+NAME                   DISPLAY                VERSION   REPLACES               PHASE
+rhods-operator.3.5.4   Red Hat OpenShift AI   3.5.4     rhods-operator.3.5.3   Succeeded
+```
+
+On the hub:
+
+```text
+$ oc get policies -n spoke02
+NAME                                    REMEDIATION ACTION   COMPLIANCE STATE
+ztp-policies.sno-rhoai-config           inform               Compliant
+ztp-policies.sno-rhoai-lvm-operator     inform               Compliant
+ztp-policies.sno-rhoai-lvm-storage      inform               Compliant
+ztp-policies.sno-rhoai-object-storage   inform               Compliant
+ztp-policies.sno-rhoai-odf-operator     inform               Compliant
+ztp-policies.sno-rhoai-operator         inform               Compliant
+```
+
+The dashboard of OpenShift AI is at `https://rh-ai.apps.spoke02.lab.test` (user kubeadmin, password in the
+Secret `spoke02-admin-password` of the namespace `spoke02` on the hub).
+
+---
+
+## 9. OpenShift AI through the API
+
+Everything the OpenShift AI dashboard creates is a Kubernetes object. This part creates a data science
+project on spoke02 with REST calls to the API of the spoke, the way the deepdive guide drives the
+Assisted Installer with `curl`.
+
+### Step 15. Create a project, a connection, a workbench and a pipeline server
+
+```bash
+scripts/rhoai-project.sh spoke02 demo-ai
+```
+
+Expected (reference run, 71 s):
+
+```text
+09:06:25 API of spoke02: https://api.spoke02.lab.test:6443 (user kube:admin)
+09:06:25 OK: DataScienceCluster Ready
+09:06:25 OK: NooBaa default backing store Ready
+09:06:25 applied /api/v1/namespaces/demo-ai
+09:06:25 applied /apis/objectbucket.io/v1alpha1/namespaces/demo-ai/objectbucketclaims/demo-ai-bucket
+09:06:25 OK: ObjectBucketClaim demo-ai-bucket Bound
+09:06:25 bucket demo-ai-bbeec83a-d66c-41eb-b6bf-035e1481dae2
+09:06:25 applied /api/v1/namespaces/demo-ai/secrets/s3-demo-ai
+09:06:25 applied /api/v1/namespaces/demo-ai/persistentvolumeclaims/workbench-storage
+09:06:25 applied /apis/kubeflow.org/v1/namespaces/demo-ai/notebooks/workbench
+09:06:25 applied /apis/datasciencepipelinesapplications.opendatahub.io/v1/namespaces/demo-ai/datasciencepipelinesapplications/dspa
+09:07:36 OK: workbench workbench ready
+09:07:36 OK: pipeline server Ready
+S3 GET: hello from the workbench
+objects left: []
+09:08:10 Done. Dashboard: https://rh-ai.apps.spoke02.lab.test (user kubeadmin), project demo-ai
+09:08:10 Workbench: https://rh-ai.apps.spoke02.lab.test/notebook/demo-ai/workbench/
+```
+
+The project, its connection, its workbench and its pipeline server then show in the dashboard as if they
+had been created there. The script can be run again: it updates what exists.
+
+### How it works: a token and server-side apply
+
+**Authentication.** The admin kubeconfig of the spoke (Secret `spoke02-admin-kubeconfig` on the hub)
+uses a client certificate. The dashboard works with users, so the script logs in as kubeadmin through the
+OAuth server of the spoke and sends its token with each call:
+
+```bash
+oc login --kubeconfig /tmp/user.kubeconfig -u kubeadmin -p "$PASS" https://api.spoke02.lab.test:6443
+TOKEN=$(oc --kubeconfig /tmp/user.kubeconfig whoami -t)
+curl -sk https://api.spoke02.lab.test:6443/apis/kubeflow.org/v1/namespaces/demo-ai/notebooks \
+  -H "Authorization: Bearer $TOKEN" | jq '.items[].metadata.name'
+```
+
+**Server-side apply.** Each object is sent as YAML with a `PATCH` and the content type
+`application/apply-patch+yaml`: the API server creates the object if it does not exist, or merges the
+fields owned by the field manager (`rhoai-project`) if it does. One call, idempotent, and no
+`last-applied-configuration` annotation (which would keep the S3 keys of the connection in clear text):
+
+```bash
+printf 'apiVersion: v1\nkind: Namespace\nmetadata:\n  name: demo-ai\n  labels:\n    opendatahub.io/dashboard: "true"\n' \
+  | curl -sk -X PATCH "$API/api/v1/namespaces/demo-ai?fieldManager=rhoai-project&force=true" \
+      -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/apply-patch+yaml" --data-binary @-
+```
+
+### How it works: the objects of a data science project
+
+| Dashboard | Object | API path | What makes it an OpenShift AI object |
+| --- | --- | --- | --- |
+| Data science project | `Namespace` | `/api/v1/namespaces/demo-ai` | label `opendatahub.io/dashboard: "true"` |
+| (bucket) | `ObjectBucketClaim` | `/apis/objectbucket.io/v1alpha1/namespaces/demo-ai/objectbucketclaims/demo-ai-bucket` | StorageClass `openshift-storage.noobaa.io`; NooBaa creates the bucket, a ConfigMap (name, endpoint) and a Secret (keys) |
+| Connection | `Secret` | `/api/v1/namespaces/demo-ai/secrets/s3-demo-ai` | label `opendatahub.io/dashboard`, annotation `opendatahub.io/connection-type-ref: s3`, keys `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_S3_ENDPOINT`, `AWS_S3_BUCKET`, `AWS_DEFAULT_REGION` |
+| Cluster storage | `PersistentVolumeClaim` | `/api/v1/namespaces/demo-ai/persistentvolumeclaims/workbench-storage` | label `opendatahub.io/dashboard`; on `lvms-vg1` |
+| Workbench | `Notebook` | `/apis/kubeflow.org/v1/namespaces/demo-ai/notebooks/workbench` | annotations below; the image of an ImageStream of `redhat-ods-applications` |
+| Pipeline server | `DataSciencePipelinesApplication` | `/apis/datasciencepipelinesapplications.opendatahub.io/v1/namespaces/demo-ai/datasciencepipelinesapplications/dspa` | `objectStorage.externalStorage` = the bucket and the Secret of the connection |
+
+The annotations of the Notebook that matter:
+
+| Annotation | Effect |
+| --- | --- |
+| `notebooks.opendatahub.io/inject-auth: "true"` | The notebook controller adds a `kube-rbac-proxy` sidecar: only users allowed in the project reach Jupyter (OpenShift AI 2.x used an oauth-proxy and `inject-oauth`) |
+| `opendatahub.io/connections: demo-ai/s3-demo-ai` | The connection attached to the workbench, as `namespace/name`; a webhook refuses another format |
+| `notebooks.opendatahub.io/last-image-selection: s2i-generic-data-science-notebook:3.5` | The image the dashboard shows as selected |
+
+The workbench gets the connection as environment variables (`envFrom` the Secret), so code in the
+notebook uses the bucket without any key in it; the last check of the script does exactly that with
+`boto3`. Jupyter is served under `/notebook/<project>/<workbench>` (`--ServerApp.base_url`): OpenShift
+AI 3.x puts the dashboard and all the workbenches behind one gateway (Gateway API, Gateway
+`data-science-gateway` in `openshift-ingress`), with one `HTTPRoute` per workbench.
+
+The image comes from the ImageStream `s2i-generic-data-science-notebook` (tag `3.5`). A SNO installed by the
+Assisted Installer has no internal image registry, so the Notebook uses the reference the ImageStream
+points to, in `registry.redhat.io`. The images available:
+
+```bash
+oc -n redhat-ods-applications get imagestreams -l opendatahub.io/notebook-image=true \
+  -o custom-columns='NAME:.metadata.name,DISPLAY:.metadata.annotations.opendatahub\.io/notebook-image-name'
+```
+
+---
+
+## 10. Monitor and debug
+
+A ZTP installation crosses six layers, and each one has its own objects, status and logs. When something
+stalls, find the first layer that is not done, from top to bottom: `scripts/status.sh <cluster>` prints
+one block per layer in that order.
+
+```mermaid
+graph LR
+  A[Argo CD] --> B[SiteConfig] --> C[metal3 / BMC] --> D[Assisted Installer] --> E[ACM] --> F[TALM / policies]
+```
+
+### Argo CD: is Git applied?
+
+```bash
+oc -n openshift-gitops get applications.argoproj.io
+oc -n openshift-gitops get applications.argoproj.io clusters -o json \
+  | jq '{sync: .status.sync.status, revision: .status.sync.revision, op: .status.operationState.message,
+         conditions: .status.conditions, failed: [.status.operationState.syncResult.resources[]? | select(.status != "Synced")]}'
+oc -n openshift-gitops annotate applications.argoproj.io clusters argocd.argoproj.io/refresh=normal --overwrite
+```
+
+`revision` is the commit Argo CD applied: compare it with `git log -1`. `conditions` holds the errors that
+stop a sync before it starts (`InvalidSpecError`, a destination not allowed by the AppProject);
+`failed` lists the objects a sync could not apply, with the reason. The web console of Argo CD shows the
+same: `https://openshift-gitops-server-openshift-gitops.apps.hub-cluster.lab.test` (log in with
+OpenShift).
+
+### SiteConfig: was the ClusterInstance rendered?
+
+```bash
+oc -n spoke02 get clusterinstance spoke02 -o json | jq -r '.status.conditions[] | "\(.type)=\(.status) \(.message)"'
+oc -n spoke02 get clusterinstance spoke02 -o json | jq -r '.status.manifestsRendered[] | "\(.kind) \(.name) \(.status)"'
+oc -n open-cluster-management logs deploy/siteconfig-controller-manager --tail=100 | grep spoke02
+```
+
+The four conditions go to `True` in order: `ClusterInstanceValidated` (the spec and the templates exist),
+`RenderedTemplates`, `RenderedTemplatesValidated` (a dry run of every object), `RenderedTemplatesApplied`.
+`manifestsRendered` lists every object created, with its status. `Provisioned` then follows the
+installation. A typo in the ClusterInstance shows in the first condition; a missing Secret only shows
+later, in the object that reads it.
+
+### metal3 and the BMC: did the server boot the ISO?
+
+```bash
+oc -n spoke02 get baremetalhost -o wide
+oc -n spoke02 get events --sort-by=.lastTimestamp | grep -i baremetalhost
+oc -n openshift-machine-api logs deploy/metal3 -c metal3-ironic --tail=200 | grep -iE 'error|power|virtual'
+journalctl -u sushy-tools --since -30min | grep -E 'POST|PATCH|rror'            # on the host
+virsh domblklist spoke02-node0; virsh console spoke02-node0                       # on the host
+```
+
+The BareMetalHost goes `registering` → `inspecting` → `provisioning` → `provisioned`. Its events in the
+reference run:
+
+```text
+Normal    InspectionStarted      baremetalhost/spoke02-node0   Hardware inspection started
+Normal    InspectionComplete     baremetalhost/spoke02-node0   Hardware inspection completed
+Normal    ProvisioningStarted    baremetalhost/spoke02-node0   Image provisioning started for ...
+Normal    ProvisioningComplete   baremetalhost/spoke02-node0   Image provisioning completed for ...
+```
+
+`registering` that never ends means Ironic cannot talk to the BMC: wrong address or credentials, or the
+BMC is down (`curl -u admin:... http://10.17.3.1:8100/redfish/v1/Systems`). An ISO that does not boot shows
+on the console of the VM; `virsh domblklist` must list a CD-ROM (`hdc`) while the host is provisioning.
+With real servers, the BMC web console plays the role of `virsh console`.
+
+### Assisted Installer: did the host register, and how is the installation going?
+
+The Assisted Installer service on the hub is the one of the deepdive guide, so its REST API, its events
+and its logs are available too, through two URLs it publishes in the AgentClusterInstall:
+
+```bash
+oc -n spoke02 get agent -o wide
+oc -n spoke02 get agent -o json | jq -r '.items[0].status.validationsInfo | to_entries[] | .value[]
+  | select(.status != "success") | "\(.id): \(.status) \(.message)"'           # failed validations only
+oc -n spoke02 get agentclusterinstall spoke02 -o json | jq '.status.debugInfo | {state, stateInfo}'
+E=$(oc -n spoke02 get agentclusterinstall spoke02 -o jsonpath='{.status.debugInfo.eventsURL}')
+curl -sk "$E" | jq -r '.[-8:][] | "\(.event_time[11:19]) \(.severity) \(.message)"'
+L=$(oc -n spoke02 get agentclusterinstall spoke02 -o jsonpath='{.status.debugInfo.logsURL}')
+curl -sk -o spoke02-logs.tar "$L" && tar -tf spoke02-logs.tar
+```
+
+The events are the timeline of the deepdive guide, here for spoke02:
+
+```text
+13:36:20 info Host: spoke02-node0, reached installation stage Done
+13:36:25 info Updated status of the cluster to finalizing
+13:36:50 info Updated finalizing stage of the cluster to 'Waiting for cluster operators'
+13:40:20 info Uploaded logs for the cluster
+```
+
+The log archive holds the bootstrap logs of the node (`spoke02_bootstrap_spoke02-node0.tar`), the events
+(`cluster_events.json`) and the manifests the installer generated. The URLs carry a token: do not paste
+them in a ticket.
+
+A host that stays `insufficient` has a failed validation: the jq filter above prints it (NTP not synced,
+not enough memory or disk, hostname not unique...). The Agent object is also where the hardware the host
+reported is: `oc -n spoke02 get agent -o json | jq '.items[0].status.inventory'`.
+
+While the host runs the discovery ISO, and after the installation, you can log in to it with the SSH key
+of the ClusterInstance:
+
+```bash
+ssh core@10.17.3.31
+sudo journalctl -u agent -f                 # during discovery: the agent that talks to the hub
+sudo journalctl -u kubelet --since -10min   # after the installation
+```
+
+Behind the objects, two controllers do the work; their logs are the last resort:
+
+```bash
+oc -n multicluster-engine logs deploy/infrastructure-operator --tail=200 | grep spoke02    # objects -> API calls
+oc -n multicluster-engine logs deploy/assisted-service -c assisted-service --tail=200 | grep spoke02
+```
+
+### ACM: is the cluster in the fleet?
+
+```bash
+oc get managedcluster
+oc get managedcluster spoke02 -o json | jq -r '.status.conditions[] | "\(.type)=\(.status) \(.message)"'
+oc get managedclusteraddon -n spoke02
+```
+
+After the installation, the hub deploys the klusterlet on the spoke, which reports back:
+`ManagedClusterJoined` and `ManagedClusterConditionAvailable` must be `True`. The add-ons (policy
+framework, search, work manager...) must be `Available`: the policies need `governance-policy-framework`
+and `config-policy-controller`.
+
+### TALM and the policies: is the configuration applied?
+
+```bash
+oc -n ztp-install get clustergroupupgrade spoke02 -o yaml | yq '.status'      # or: -o json | jq .status
+oc get policies -n spoke02
+oc get policy -n spoke02 ztp-policies.sno-rhoai-object-storage -o json \
+  | jq '.status.details[] | {template: .templateMeta.name, compliant, history: [.history[0:2][] | .message]}'
+```
+
+The ClusterGroupUpgrade lists the policies it manages in order (`status.remediationPlan`,
+`status.managedPoliciesForUpgrade`), its conditions say which one it is enforcing, and `status.status`
+holds `startedAt` and, at the end, `completedAt`. For a policy that stays `NonCompliant`, the details give
+the message of the configuration policy on the spoke, for example
+`storageclusters [ocs-storagecluster] found as specified` once compliant, `... found but not as specified`
+while the object exists but has not reached the expected status, or
+`... missing` (the object could not be created: CRD not there, admission webhook refusing it).
+
+On the spoke, the configuration policy controller reports the same in more detail:
+
+```bash
+oc --kubeconfig /tmp/spoke02.kubeconfig get configurationpolicies -A
+oc --kubeconfig /tmp/spoke02.kubeconfig -n open-cluster-management-agent-addon logs deploy/config-policy-controller --tail=100
+```
+
+A policy with a `status` check that never becomes compliant is often an operator that is installed but
+not working: look at the operator itself on the spoke (`oc get csv -A`, the pods of its namespace).
+
+### Collect everything
+
+For a support case, `must-gather` with the ACM image collects the hub side, and the standard one the spoke:
+
+```bash
+oc adm must-gather --image=registry.redhat.io/rhacm2/acm-must-gather-rhel9:v5.0 --dest-dir=hub-must-gather
+oc --kubeconfig /tmp/spoke02.kubeconfig adm must-gather --dest-dir=spoke02-must-gather
+```
+
+---
+
+## 11. Living with Git
 
 Everything goes through commits; Argo CD and TALM do the rest.
 
 | You want to | Change in Git | What the hub does |
 | --- | --- | --- |
-| Add a cluster | Copy `siteconfig/spoke01` to `siteconfig/spoke02`, change names, IP, MAC and BMC; add `spoke02` to `siteconfig/kustomization.yaml`. Before the commit: its secrets (Step 6), its VM, BMC entry and DNS records (Steps 3 to 5) | Installs it, then TALM applies the policies that match its labels |
-| Change the configuration of a kind of cluster | Edit `policies/sno-ai.yaml` or its `source-crs/` | The `inform` policies report the drift; to enforce it, create a `ClusterGroupUpgrade` (below) |
+| Add a cluster | Copy a folder of `siteconfig/`, change names, IP, MAC and BMC, and list it in `siteconfig/kustomization.yaml`. Before the commit: its VM, BMC entry, DNS records and secrets (Steps 3 to 6, or Step 12) | Installs it, then TALM applies the policies that match its labels |
+| Change the configuration of a kind of cluster | Edit `policies/sno-odh.yaml` or its `source-crs/` | The `inform` policies report the drift; to enforce it, create a `ClusterGroupUpgrade` (below) |
 | Give a cluster another configuration | Change its `ztp-profile` label in its ClusterInstance and add a generator for that profile | The placements follow the labels |
-| Remove a cluster | Remove its line from `siteconfig/kustomization.yaml` | Argo CD deletes the ClusterInstance (prune); the hub detaches the cluster and deletes its objects. Power the VM off and destroy it with terraform |
+| Remove a cluster | Remove its line from `siteconfig/kustomization.yaml` | Argo CD deletes the ClusterInstance and the namespace (prune); the hub detaches the cluster and deletes its objects, but leaves the server running (part 8) |
+| Replace a cluster | One commit that removes it, one that adds the new one | Part 8 |
 
 A change of policies on an installed cluster (`ztp-done`) is applied by a `ClusterGroupUpgrade` you
 create, the same kind of object TALM created for the installation:
@@ -544,7 +1048,7 @@ metadata:
   namespace: ztp-install
 spec:
   clusters: [spoke01]
-  managedPolicies: [sno-ai-odh-config]
+  managedPolicies: [sno-odh-odh-config]
   enable: true
   remediationStrategy:
     maxConcurrency: 1
@@ -553,7 +1057,7 @@ spec:
 
 ---
 
-## 9. Troubleshooting
+## 12. Troubleshooting
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
@@ -565,8 +1069,27 @@ spec:
 | sushy-tools: `access denied` for a VM, or HTTP 500 for a VM name | The VM is not in the allowed list, or was re-created | Run `lab/setup-sushy.sh <vm>` again |
 | BareMetalHost stuck in `registering` or `inspecting` | Ironic cannot reach the BMC, or the VM does not boot the ISO | `journalctl -u sushy-tools`, `virsh domblklist spoke01-node0` (a CD-ROM must be listed), the VM console |
 | Agent not registering | Static network or DNS | `virsh console spoke01-node0`, DNS records of Step 5, `oc -n spoke01 get nmstateconfig -o yaml` |
-| Policies stay `inform` and never apply | No ClusterGroupUpgrade: the cluster already has `ztp-done`, or the policies are not in a `ztp*` namespace | Create a ClusterGroupUpgrade (part 8) |
+| `admission webhook "connection-notebook.opendatahub.io" denied the request: ... expected 'namespace/name'` | The annotation `opendatahub.io/connections` of a Notebook holds only the name of the Secret | `<project>/<secret>` |
+| An ObjectBucketClaim stays `Pending` although the StorageCluster is `Ready` | The default backing store of NooBaa is still `Creating` (a few minutes after the StorageCluster) | Wait until `oc -n openshift-storage get backingstore` shows `Ready` |
+| The URL `data-science-gateway.apps...` answers 301 | OpenShift AI 3.x redirects it to the public name of the dashboard | Use `https://rh-ai.apps.<cluster>.<domain>` |
+| Policies stay `inform` and never apply | No ClusterGroupUpgrade: the cluster already has `ztp-done`, or the policies are not in a `ztp*` namespace | Create a ClusterGroupUpgrade (part 11) |
 
 To start over: remove `spoke01` from `siteconfig/kustomization.yaml` (or delete the ClusterInstance),
 wait until the objects of its namespace are gone, then `terraform -chdir=lab/terraform/spoke destroy`
 and `apply`, and `lab/setup-sushy.sh` again for the new UUID.
+
+---
+
+## 13. An agent for this lab
+
+[`skills/ztp-lab`](skills/ztp-lab/README.md) is a skill ([agentskills.io](https://agentskills.io) format)
+that lets an AI agent such as Hermes run this guide for you: state of the lab, prepare the hub, add,
+replace or remove a spoke, follow and debug an installation, OpenShift AI projects through the API. It
+uses the scripts and the parts of this README, asks before committing, pushing or destroying anything, and
+never commits secrets. It works with the skill of the hub,
+[assisted-installer-lab](https://github.com/latouchek/assisted-installer-deepdive/tree/main/skills/assisted-installer-lab).
+
+```bash
+ln -sfn "$PWD/skills/ztp-lab" ~/.hermes/skills/devops/ztp-lab
+hermes skills list | grep ztp-lab
+```
