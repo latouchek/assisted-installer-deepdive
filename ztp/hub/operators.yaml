@@ -1,0 +1,70 @@
+# The three operators of a GitOps ZTP hub, from the redhat-operators catalog of OpenShift 5.0.
+# Channels read on 2026-12-07 with:
+#   oc get packagemanifest <name> -n openshift-marketplace -o jsonpath='{.status.defaultChannel}{"\n"}'
+# Since OpenShift 5.0, ACM and MCE follow the OpenShift version numbers (ACM 5.0 = the release after 2.17).
+---
+# Red Hat Advanced Cluster Management: cluster lifecycle (through MCE), policies, observability
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: open-cluster-management
+---
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: open-cluster-management
+  namespace: open-cluster-management
+spec:
+  targetNamespaces:
+    - open-cluster-management
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: advanced-cluster-management
+  namespace: open-cluster-management
+spec:
+  name: advanced-cluster-management
+  channel: release-5.0
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Automatic
+---
+# OpenShift GitOps: Argo CD, which keeps the hub in sync with Git
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openshift-gitops-operator
+---
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: openshift-gitops-operator
+  namespace: openshift-gitops-operator
+spec: {}                           # all namespaces
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: openshift-gitops-operator
+  namespace: openshift-gitops-operator
+spec:
+  name: openshift-gitops-operator
+  channel: gitops-1.22
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Automatic
+---
+# Topology Aware Lifecycle Manager: applies the policies of a new cluster wave by wave
+# (ClusterGroupUpgrade), then labels the cluster ztp-done
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: topology-aware-lifecycle-manager
+  namespace: openshift-operators
+spec:
+  name: topology-aware-lifecycle-manager
+  channel: stable
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Automatic

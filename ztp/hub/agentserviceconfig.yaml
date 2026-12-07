@@ -1,0 +1,31 @@
+# Turns on the Assisted Installer service of MCE on the hub ("central infrastructure management"):
+# the same service as the podman pod of assisted-installer-deepdive, driven here by Kubernetes objects
+# (InfraEnv, AgentClusterInstall, Agent) instead of REST calls. Its volumes go to the default
+# StorageClass (lvms-vg1).
+apiVersion: agent-install.openshift.io/v1beta1
+kind: AgentServiceConfig
+metadata:
+  name: agent                      # the only name the operator accepts
+spec:
+  databaseStorage:
+    accessModes: [ReadWriteOnce]
+    resources:
+      requests:
+        storage: 10Gi
+  filesystemStorage:
+    accessModes: [ReadWriteOnce]
+    resources:
+      requests:
+        storage: 20Gi
+  imageStorage:
+    accessModes: [ReadWriteOnce]
+    resources:
+      requests:
+        storage: 10Gi
+  # Discovery ISO per OpenShift minor version: the image service builds the ISO of each InfraEnv from it.
+  # Same entry as OS_IMAGES in the podman configmap of assisted-installer-deepdive.
+  osImages:
+    - openshiftVersion: "5.0"
+      cpuArchitecture: x86_64
+      version: "9.8.20261108-0"
+      url: https://mirror.openshift.com/pub/openshift-v4/x86_64/dependencies/rhcos/5.0/5.0.3/rhcos-5.0.3-x86_64-live-iso.x86_64.iso

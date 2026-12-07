@@ -1,40 +1,27 @@
----
+# What the "policies" Application may create on the hub: the namespace of the policies, the binding to
+# the cluster set, and what the PolicyGenerator plugin renders (Policy, Placement, PlacementBinding, PolicySet).
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
-  name: policy-app-project
+  name: ztp-policies
   namespace: openshift-gitops
 spec:
-  clusterResourceWhitelist:
-  - group: ''
-    kind: Namespace
-  - group: 'hive.openshift.io'
-    kind: ClusterImageSet
-  destinations:
-  - namespace: 'ztp*'
-    server: '*'
-  - namespace: 'policies-sub'
-    server: '*'
-  namespaceResourceWhitelist:
-  - group: ''
-    kind: ConfigMap
-  - group: ''
-    kind: Namespace
-  - group: 'apps.open-cluster-management.io'
-    kind: PlacementRule
-  - group: 'policy.open-cluster-management.io'
-    kind: Policy
-  - group: 'policy.open-cluster-management.io'
-    kind: PlacementBinding
-  - group: 'ran.openshift.io'
-    kind: PolicyGenTemplate
-  - group: cluster.open-cluster-management.io
-    kind: Placement
-  - group: policy.open-cluster-management.io
-    kind: PolicyGenerator
-  - group: policy.open-cluster-management.io
-    kind: PolicySet
-  - group: cluster.open-cluster-management.io
-    kind: ManagedClusterSetBinding
   sourceRepos:
-  - '*'
+    - '*'
+  destinations:
+    - namespace: 'ztp-*'
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist:
+    - group: ''
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - group: cluster.open-cluster-management.io
+      kind: ManagedClusterSetBinding
+    - group: cluster.open-cluster-management.io
+      kind: Placement
+    - group: policy.open-cluster-management.io
+      kind: Policy
+    - group: policy.open-cluster-management.io
+      kind: PlacementBinding
+    - group: policy.open-cluster-management.io
+      kind: PolicySet

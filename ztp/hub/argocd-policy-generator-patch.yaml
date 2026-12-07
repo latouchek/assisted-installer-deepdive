@@ -1,0 +1,26 @@
+# Adds the PolicyGenerator kustomize plugin to the repo server of Argo CD (OpenShift GitOps).
+# An init container copies the plugin binary from an ACM image into a shared volume; kustomize finds it
+# under KUSTOMIZE_PLUGIN_HOME. The image tag must match the ACM version: scripts/prepare-hub.sh replaces
+# ACM_IMAGE_TAG. Apply: oc -n openshift-gitops patch argocd openshift-gitops --type merge --patch-file ...
+spec:
+  kustomizeBuildOptions: --enable-alpha-plugins
+  repo:
+    env:
+      - name: KUSTOMIZE_PLUGIN_HOME
+        value: /etc/kustomize/plugin
+    initContainers:
+      - name: policy-generator-install
+        image: registry.redhat.io/rhacm2/multicluster-operators-subscription-rhel9:ACM_IMAGE_TAG
+        command: [/bin/bash]
+        args:
+          - -c
+          - cp /policy-generator/PolicyGenerator-not-fips-compliant /policy-generator-tmp/PolicyGenerator
+        volumeMounts:
+          - name: policy-generator
+            mountPath: /policy-generator-tmp
+    volumeMounts:
+      - name: policy-generator
+        mountPath: /etc/kustomize/plugin/policy.open-cluster-management.io/v1/policygenerator
+    volumes:
+      - name: policy-generator
+        emptyDir: {}
