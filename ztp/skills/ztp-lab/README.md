@@ -27,7 +27,8 @@ which deploys the SNO used as the hub (`scripts/deploy-sno-hub.sh`).
 | Store the credentials of a spoke next to those of the hub (`kube/config-<spoke>`, `credentials/pwd-<spoke>`) | `scripts/spoke-credentials.sh <spoke>` | parts 7, 8 | < 1 min |
 | Debug a stalled installation, layer by layer | `oc`, `journalctl`, `virsh`, the Assisted Installer events and logs | parts 11, 13 | - |
 | Apply a policy change to an installed spoke | a `ClusterGroupUpgrade` | part 12 | minutes |
-| OpenShift AI on a spoke: project, S3 connection, workbench, pipeline server | `scripts/rhoai-project.sh <spoke> [project]` | part 10 | ~1 min |
+| Workloads from Git: data science project and inference service on the spokes labelled `ztp-workloads` | a label in the ClusterInstance, then Argo CD (ApplicationSet) | part 10 | ~5 min |
+| OpenShift AI on a spoke: project, S3 connection, workbench, pipeline server | `scripts/rhoai-project.sh <spoke> [project]` | part 10, step 22 | ~1 min |
 
 ## Installation
 
@@ -54,7 +55,8 @@ The agent runs commands as root on the lab host, with `KUBECONFIG` pointing at t
   before pushing."
 - "Remove spoke03 through Git and clean up the host."
 - "Show me the network of spoke03: bond, active leg, VLANs, and test the VLAN 21 from the host."
-- "Create a data science project with a workbench and an S3 connection on spoke02."
+- "Give spoke03 the workload rhoai-demo and test its inference service."
+- "Create a data science project with a workbench and an S3 connection on spoke03 through the API."
 - "Show me the policies of spoke02 that are not compliant and the message of each."
 
 ## What the agent will not do without asking

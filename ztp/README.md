@@ -36,7 +36,7 @@ your own fork of this repository and give its URL to the bootstrap script (`GIT_
 | [7. Start it](#7-start-it) | [7](#step-7-point-argo-cd-at-the-repository) Point Argo CD at Git · [8](#step-8-watch-the-installation) Watch · [9](#step-9-check-the-spoke) Check the spoke | spoke01 installed and configured |
 | [8. Replace the cluster](#8-replace-the-cluster) | [10](#step-10-remove-spoke01-from-git) Remove spoke01 from Git · [11](#step-11-clean-up-the-host) Clean up the host · [12](#step-12-prepare-the-machine-of-spoke02) Machine of spoke02 · [13](#step-13-add-spoke02-to-git) Add spoke02 to Git · [14](#step-14-watch-and-check-spoke02) Watch and check | spoke02 (OpenShift 4.22, OpenShift AI) in place of spoke01 |
 | [9. A spoke with the network of the hub](#9-a-spoke-with-the-network-of-the-hub) | [15](#step-15-remove-spoke02) Remove spoke02 · [16](#step-16-prepare-a-machine-with-four-nics) Machine with four NICs · [17](#step-17-add-spoke03-to-git) Add spoke03 · [18](#step-18-check-the-network-of-spoke03) Check its network | spoke03: bond, VLAN, secondary network, OpenShift AI |
-| [10. OpenShift AI through the API](#10-openshift-ai-through-the-api) | [19](#step-19-create-a-project-a-connection-a-workbench-and-a-pipeline-server) Project, connection, workbench, pipeline server | A data science project on spoke03, without the dashboard |
+| [10. Workloads from Git](#10-workloads-from-git) | [19](#step-19-give-argo-cd-access-to-the-spokes) Argo CD access to the spokes · [20](#step-20-label-the-spoke-and-watch-the-sync) Label the spoke, watch · [21](#step-21-query-the-model) Query the model · [22](#step-22-the-same-objects-through-the-api) The same through the API | A data science project and an inference service on spoke03, from Git |
 | [11. Monitor and debug](#11-monitor-and-debug) | | Where to look at each layer, from Git to the policies |
 | [12. Living with Git](#12-living-with-git) | | Change, add, remove clusters |
 | [13. Troubleshooting](#13-troubleshooting) | | Known problems and their fixes |
@@ -81,10 +81,10 @@ ZTP manages a cluster from the bare metal up, and every layer is a folder of thi
 | --- | --- | --- | --- |
 | Infrastructure | The server (BMC, boot MAC, disks), its network at installation (NICs, bond, addresses, routes), the cluster (release, networks) | `siteconfig/` (one ClusterInstance per cluster) | Argo CD, SiteConfig operator, metal3, Assisted Installer |
 | Configuration and operators | Operators and their configuration, network added after installation (VLANs), storage | `policies/` (PolicyGenerator) | Argo CD, ACM policies, TALM |
-| Workloads | What runs on the cluster: projects, workbenches, models | part 10 creates them through the Kubernetes API; in Git they become Argo CD Applications aimed at the spokes | Argo CD |
+| Workloads | What runs on the cluster: data science projects, workbenches, pipelines, inference services | `workloads/` (one folder per workload) | Argo CD of the hub, one Application per spoke (ApplicationSet + ACM Placement) |
 
 Changing any of them is a commit. The parts of this guide follow these layers: the hub (3), the bare
-metal and the cluster (4, 5, 9), the configuration (6, 8, 9), the workloads (10).
+metal and the cluster (4, 5, 9), the configuration (6, 8, 9), the workloads from Git (10).
 
 ### How it works: from one file to many objects
 
@@ -128,7 +128,7 @@ does not have. This version follows the current way:
 | Hub | SNO `hub-cluster.lab.test`, VM `sno-hub`, `10.17.3.10`, 16 vCPU / 48 GiB, OpenShift 5.0.1 |
 | First spoke | SNO `spoke01.lab.test`, VM `spoke01-node0`, `10.17.3.30`, 16 vCPU / 48 GiB, disks 120 GiB (system) + 100 GiB (LVM), OpenShift 5.0.1, Open Data Hub 2.35 |
 | Second spoke | SNO `spoke02.lab.test`, VM `spoke02-node0`, `10.17.3.31`, same size, OpenShift 4.22.22, OpenShift AI 3.5.4, S3 object storage (ODF 4.22 Multicloud Object Gateway) |
-| Third spoke | SNO `spoke03.lab.test`, VM `spoke03-node0`, same size and software as spoke02, the four NICs of the hub: `ens3` `10.17.3.32` (lab-net), `bond2` = `ens4` + `ens5` on the Open vSwitch trunk with VLAN 21 `10.21.0.32`, `ens6` `192.168.122.32` (rhoso-ctlplane) |
+| Third spoke | SNO `spoke03.lab.test`, VM `spoke03-node0`, same size and software as spoke02, the workload `rhoai-demo` (part 10), the four NICs of the hub: `ens3` `10.17.3.32` (lab-net), `bond2` = `ens4` + `ens5` on the Open vSwitch trunk with VLAN 21 `10.21.0.32`, `ens6` `192.168.122.32` (rhoso-ctlplane) |
 | BMC | sushy-tools on the host, `http://10.17.3.1:8100`, one Redfish system per allowed VM |
 | Git | This repository on GitHub, read by Argo CD over HTTPS |
 | Credentials | Next to each other in the deepdive repository (folders ignored by Git): hub `kube/config-hub-cluster` and `credentials/pwd-hub-cluster`, each spoke `kube/config-<spoke>` and `credentials/pwd-<spoke>` (`scripts/spoke-credentials.sh`) |
@@ -525,12 +525,13 @@ policies   policies     main       Synced   Healthy
 
 ### How it works: the Argo CD side
 
-[`deployment/`](deployment/) holds two `Application`s and two `AppProject`s:
+[`deployment/`](deployment/) holds two `Application`s, an `ApplicationSet` and three `AppProject`s:
 
-| Application | Reads | Project | The project allows |
-| --- | --- | --- | --- |
-| `clusters` | `siteconfig/` | `ztp-clusters` | Namespace, ClusterImageSet, ClusterInstance |
-| `policies` | `policies/` | `ztp-policies` | ManagedClusterSetBinding, Placement, Policy, PlacementBinding, PolicySet, in `ztp-*` namespaces |
+| Application | Reads | Applied to | Project | The project allows |
+| --- | --- | --- | --- | --- |
+| `clusters` | `siteconfig/` | the hub | `ztp-clusters` | Namespace, ClusterImageSet, ClusterInstance |
+| `policies` | `policies/` | the hub | `ztp-policies` | ManagedClusterSetBinding, Placement, Policy, PlacementBinding, PolicySet, in `ztp-*` namespaces |
+| `rhoai-demo-<spoke>` (ApplicationSet `rhoai-demo`, part 10) | `workloads/rhoai-demo` | each spoke labelled `ztp-workloads=rhoai-demo` | `ztp-workloads` | Namespace, and the kinds of the workload, in the namespace `rhoai-demo` |
 
 The projects are a safety net: if someone commits a Secret into `siteconfig/`, Argo CD refuses to sync
 it. Both Applications sync automatically with `prune` and `selfHeal`: Git wins over manual changes, and
@@ -1213,14 +1214,233 @@ or ARP monitoring (`arp_ip_target`) of the bond are the usual remedies.
 
 ---
 
-## 10. OpenShift AI through the API
+## 10. Workloads from Git
 
-Everything the OpenShift AI dashboard creates is a Kubernetes object. This part creates a data science
-project on spoke03 with REST calls to the API of the spoke, the way the deepdive guide drives the
-Assisted Installer with `curl`. The same objects, written as YAML files in Git, are what an Argo CD
-Application would deploy on every spoke of a kind: the third layer of the table of part 1.
+The third layer: what runs on the clusters. [`workloads/rhoai-demo`](workloads/rhoai-demo/) is an OpenShift
+AI data science project with a workbench, a pipeline server and an **inference service** (a model served
+over HTTP). Argo CD of the hub deploys it on every spoke whose ManagedCluster has the label
+`ztp-workloads: rhoai-demo`, and that label comes from the ClusterInstance of the spoke: adding a spoke to
+Git with this label gives it the workload, without any other step.
 
-### Step 19. Create a project, a connection, a workbench and a pipeline server
+```mermaid
+graph LR
+  CI[ClusterInstance<br/>label ztp-workloads] --> MC[ManagedCluster]
+  MC --> PL[Placement rhoai-demo]
+  PL --> GC[GitOpsCluster]
+  GC -- cluster Secret --> ARGO[Argo CD]
+  PL --> AS[ApplicationSet]
+  AS -- one Application per spoke --> ARGO
+  ARGO -- workloads/rhoai-demo --> SPOKE[spoke03]
+```
+
+| File | Content | Wave |
+| --- | --- | --- |
+| [`project.yaml`](workloads/rhoai-demo/project.yaml) | Namespace `rhoai-demo`, label `opendatahub.io/dashboard` | 0 |
+| [`bucket.yaml`](workloads/rhoai-demo/bucket.yaml) | ObjectBucketClaim: bucket `rhoai-demo` on the Multicloud Object Gateway | 1 |
+| [`s3-connection-job.yaml`](workloads/rhoai-demo/s3-connection-job.yaml) | Job that builds the S3 connection `s3-rhoai-demo` from the keys of the bucket | 2 |
+| [`model-upload-job.yaml`](workloads/rhoai-demo/model-upload-job.yaml) | Job that copies the MNIST model (ONNX, 26 KB) into the bucket | 3 |
+| [`workbench.yaml`](workloads/rhoai-demo/workbench.yaml) | PVC and Notebook: Jupyter, Data Science image, the connection as variables | 4 |
+| [`pipeline-server.yaml`](workloads/rhoai-demo/pipeline-server.yaml) | DataSciencePipelinesApplication, artifacts in the bucket | 4 |
+| [`serving-runtime.yaml`](workloads/rhoai-demo/serving-runtime.yaml) | ServingRuntime OpenVINO Model Server (from the template `kserve-ovms` of OpenShift AI) | 4 |
+| [`inference-service.yaml`](workloads/rhoai-demo/inference-service.yaml) | InferenceService `mnist`: KServe RawDeployment, model read from the bucket, exposed by a Route | 5 |
+
+Argo CD applies the objects wave by wave (annotation `argocd.argoproj.io/sync-wave`) and waits for each
+wave to be healthy before the next one: the bucket before the connection, the connection before the
+workbench (a webhook of OpenShift AI refuses a Notebook whose connection does not exist yet), the model
+before the inference service.
+
+### Step 19. Give Argo CD access to the spokes
+
+[`deployment/workloads-access.yaml`](deployment/workloads-access.yaml) and
+[`deployment/workloads-appset.yaml`](deployment/workloads-appset.yaml) are part of `deployment/`: Step 7
+applied them. Applied again on an existing hub:
+
+```bash
+scripts/bootstrap-gitops.sh main
+oc -n openshift-gitops get gitopscluster,placement,policy,applicationset
+```
+
+Expected:
+
+```text
+NAME                                                      AGE
+gitopscluster.apps.open-cluster-management.io/rhoai-demo   1m
+
+NAME                                                        SUCCEEDED   REASON                  SELECTEDCLUSTERS
+placement.cluster.open-cluster-management.io/argocd-access-hub   True        AllDecisionsScheduled   1
+placement.cluster.open-cluster-management.io/rhoai-demo          True        AllDecisionsScheduled   0
+
+NAME                                                                  REMEDIATION ACTION   COMPLIANCE STATE
+policy.policy.open-cluster-management.io/argocd-access-rhoai-demo   enforce              Compliant
+
+NAME                                         AGE
+applicationset.argoproj.io/rhoai-demo        1m
+```
+
+No spoke is selected yet: none has the label.
+
+### How it works: how Argo CD of the hub reaches a spoke
+
+Argo CD runs on the hub and pushes to the spokes (push model). Three ACM objects connect them:
+
+- The **Placement** `rhoai-demo` selects the ManagedClusters labelled `ztp-workloads=rhoai-demo`; its
+  PlacementDecisions list them.
+- The **GitOpsCluster** registers each of them in Argo CD: a Secret of type `cluster` in `openshift-gitops`,
+  named `<spoke>-argocd-application-manager-cluster-secret`, whose server is the **cluster-proxy** add-on of
+  ACM (`https://cluster-proxy-addon-user.multicluster-engine.svc.cluster.local:9092/<spoke>`). Argo CD never
+  needs a route to the API of the spoke: the klusterlet of the spoke keeps a tunnel to the hub.
+- The token of that Secret is the one of a **ManagedServiceAccount**, `argocd-application-manager`: a
+  service account that ACM creates on the spoke (namespace `open-cluster-management-agent-addon`) and whose
+  token it rotates. Its rights on the spoke come from a **ClusterPermission**. The Policy of
+  `workloads-access.yaml`, enforced on the hub, creates both for each spoke of the Placement: read on
+  everything (Argo CD watches every kind of resource of a cluster), write only on the kinds the workload
+  uses.
+
+The GitOpsCluster can generate that Policy itself (`createPolicyTemplate: true`), but the ClusterPermission
+it generates is empty: the service account would exist without any right. The Policy in Git says what
+Argo CD may do.
+
+Then the **ApplicationSet** `rhoai-demo` uses the generator `clusterDecisionResource`: it reads the
+PlacementDecisions of the Placement (through the ConfigMap `acm-placement` that the GitOpsCluster created)
+and renders one Application per spoke, `rhoai-demo-<spoke>`, with the destination `name: <spoke>`, the
+cluster Secret above. It reads the decisions again every `requeueAfterSeconds` (180 s).
+
+### Step 20. Label the spoke and watch the sync
+
+The label is in the ClusterInstance of spoke03 ([`siteconfig/spoke03/clusterinstance.yaml`](siteconfig/spoke03/clusterinstance.yaml)):
+
+```yaml
+  extraLabels:
+    ManagedCluster:
+      sites: lab
+      ztp-profile: sno-rhoai
+      ztp-network: bond2-trunk
+      ztp-workloads: rhoai-demo
+```
+
+```bash
+git commit -am "spoke03 gets the workload rhoai-demo" && git push
+oc -n openshift-gitops annotate applications.argoproj.io clusters argocd.argoproj.io/refresh=normal --overwrite
+oc get managedcluster spoke03 -L ztp-workloads
+oc -n openshift-gitops get applications.argoproj.io rhoai-demo-spoke03
+oc --kubeconfig /opt/assisted-installer-deepdive/kube/config-spoke03 -n rhoai-demo get job,notebook,dspa,isvc,pods
+```
+
+Reference run (2026-12-07), from the push:
+
+| Time | What happens |
+| --- | --- |
+| +11 s | The SiteConfig operator updates the ManagedCluster: label `ztp-workloads=rhoai-demo`; the Placement selects spoke03; the Policy creates the ManagedServiceAccount and the ClusterPermission (`AppliedRBACManifestWork=True`); the GitOpsCluster registers spoke03 in Argo CD |
+| +3 min | The ApplicationSet reads the decisions again and creates the Application `rhoai-demo-spoke03` |
+| +3 min 15 | Waves 0 to 3: project, bucket, connection (Job, 8 s), model (Job, 16 s) |
+| +4 min | Wave 4: workbench, pipeline server, runtime; then wave 5, the inference service |
+
+The first run in the lab then met a few problems, described in [part 13](#13-troubleshooting) (CPU of the
+single node, annotation of the connection, hooks of Argo CD): the files of the repository are the
+corrected ones. Expected at the end:
+
+```text
+spoke03 rhoai-demo
+
+NAME                 SYNC STATUS   HEALTH STATUS
+rhoai-demo-spoke03   Synced        Healthy
+
+NAME                      STATUS     COMPLETIONS   DURATION
+job.batch/model-upload    Complete   1/1           7s
+job.batch/s3-connection   Complete   1/1           6s
+
+NAME
+notebook.kubeflow.org/workbench
+
+NAME
+datasciencepipelinesapplication.datasciencepipelinesapplications.opendatahub.io/dspa
+
+NAME                                       URL                                              READY
+inferenceservice.serving.kserve.io/mnist   https://mnist-rhoai-demo.apps.spoke03.lab.test   True
+
+NAME                                                        READY   STATUS      RESTARTS
+pod/ds-pipeline-dspa-78cc5f59fd-z6jgf                       2/2     Running     0
+pod/ds-pipeline-metadata-envoy-dspa-7c44bdb57-cwbgx         2/2     Running     0
+pod/ds-pipeline-metadata-grpc-dspa-6965ddcc58-m2frg         1/1     Running     0
+pod/ds-pipeline-persistenceagent-dspa-5fdb7bb476-jwqvn      1/1     Running     0
+pod/ds-pipeline-scheduledworkflow-dspa-55c6964c8-ln4cl      1/1     Running     0
+pod/ds-pipeline-workflow-controller-dspa-757d974bcc-d9msn   1/1     Running     0
+pod/mariadb-dspa-66d4cf8cb7-knbxz                           1/1     Running     0
+pod/mnist-predictor-769dd4c45c-5dfvt                        2/2     Running     0
+pod/model-upload-bvfbm                                      0/1     Completed   0
+pod/s3-connection-cnlqr                                     0/1     Completed   0
+pod/workbench-0                                             2/2     Running     0
+```
+
+### How it works: what Git cannot hold, and how the workload deals with it
+
+- **The keys of the bucket.** NooBaa generates them on the spoke when it creates the bucket. The Job
+  `s3-connection` (in Git) waits for the claim to be `Bound`, reads its Secret and ConfigMap, and writes the
+  connection `s3-rhoai-demo` in the format of OpenShift AI, with server-side apply (no
+  `last-applied-configuration` annotation holding the keys). The connection needs both annotations
+  `opendatahub.io/connection-type-ref: s3` (read by the dashboard) and `opendatahub.io/connection-type: s3`
+  (read by the controller that builds the Secret `storage-config` KServe downloads models with).
+- **The model.** A model is data, not a Kubernetes object: the Job `model-upload` copies it into the bucket.
+  A real project would point the InferenceService at a model its pipelines put there, or at a model
+  registry.
+- **The image of the workbench.** The Notebook names the image by its ImageStream tag
+  (`s2i-generic-data-science-notebook:3.5`, annotation `notebooks.opendatahub.io/last-image-selection`);
+  the notebook controller replaces it with the image of the OpenShift AI of the spoke. No digest in Git.
+- **Objects rewritten on admission.** That controller also adds a `kube-rbac-proxy` sidecar to the
+  Notebook. A plain comparison with Git would see a difference forever; the Applications compare with a
+  server-side dry run that goes through the same webhooks
+  (`argocd.argoproj.io/compare-options: ServerSideDiff=true,IncludeMutationWebhook=true`).
+- **Jobs.** A Job cannot be changed once created. The two Jobs carry
+  `argocd.argoproj.io/sync-options: Force=true,Replace=true`: when Git changes them, Argo CD deletes and
+  re-creates them, which runs them again. They are ordinary resources, not Argo CD hooks: a hook is not
+  part of the comparison with Git, so changing it does not trigger a sync.
+
+### How it works: the inference service
+
+`inference-service.yaml` is a KServe **InferenceService** in RawDeployment mode: KServe creates a Deployment
+`mnist-predictor` (OpenVINO Model Server and a `kube-rbac-proxy`), a Service, and, with the label
+`networking.kserve.io/visibility: exposed`, a Route. At startup a storage initializer downloads
+`models/mnist` from the bucket into the model server (`storage.key` = the connection, `storage.path`). OVMS
+wants a version directory: the model is `models/mnist/1/model.onnx`. On a single node with little CPU left,
+the deployment uses the strategy `Recreate` (the default rolling update needs room for two pods).
+
+### Step 21. Query the model
+
+The model takes a 28x28 grey image and returns 10 scores, one per digit. The KServe v2 protocol describes
+it, then predicts:
+
+```bash
+U=https://mnist-rhoai-demo.apps.spoke03.lab.test
+curl -sk $U/v2/models/mnist | jq -c '{name, versions, platform, inputs, outputs}'
+python3 -c '
+import json
+img = [[0.0] * 28 for _ in range(28)]
+for r in range(4, 24):
+    img[r][13] = img[r][14] = 1.0          # a vertical stroke: a 1
+print(json.dumps({"inputs": [{"name": "Input3", "shape": [1, 1, 28, 28], "datatype": "FP32",
+                              "data": [v for row in img for v in row]}]}))' > one.json
+curl -sk -X POST $U/v2/models/mnist/infer -H 'Content-Type: application/json' -d @one.json \
+  | python3 -c 'import json, sys; d = json.load(sys.stdin)["outputs"][0]["data"]; print("digit:", max(range(10), key=lambda i: d[i]))'
+```
+
+Expected:
+
+```text
+{"name":"mnist","versions":["1"],"platform":"OpenVINO","inputs":[{"name":"Input3","datatype":"FP32","shape":[1,1,28,28]}],"outputs":[{"name":"Plus214_Output_0","datatype":"FP32","shape":[1,10]}]}
+digit: 1
+```
+
+The same model, from Git, would be served on every spoke labelled `ztp-workloads=rhoai-demo`: a second
+spoke with the label gets its own project, bucket, workbench and inference service, with no other change.
+
+### Step 22. The same objects through the API
+
+Everything Argo CD created is an object of the Kubernetes API, and so is everything the dashboard of
+OpenShift AI creates. [`scripts/rhoai-project.sh`](scripts/rhoai-project.sh) creates a project with a
+connection, a workbench and a pipeline server with REST calls to the API of the spoke, the way the deepdive
+guide drives the Assisted Installer with `curl`: useful to see each call, or for a project that does not
+belong in Git. A second project needs about 3 vCPU of requests (workbench and pipeline server): on the
+single node of spoke03, run it in place of the workload above, not next to it.
 
 ```bash
 scripts/rhoai-project.sh spoke03 demo-ai
@@ -1486,6 +1706,8 @@ Everything goes through commits; Argo CD and TALM do the rest.
 | --- | --- | --- |
 | Add a cluster | Copy a folder of `siteconfig/`, change the names, release, BMC and labels in `clusterinstance.yaml`, the MACs and addresses in `network.yaml`, and list it in `siteconfig/kustomization.yaml`. Before the commit: its VM, BMC entry, DNS records and secrets (Steps 3 to 6, or Step 12) | Installs it, then TALM applies the policies that match its labels |
 | Change the configuration of a kind of cluster | Edit `policies/sno-odh.yaml` or its `source-crs/` | The `inform` policies report the drift; to enforce it, create a `ClusterGroupUpgrade` (below) |
+| Give a workload to a cluster | Add its label (`ztp-workloads: rhoai-demo`) to `extraLabels` of its ClusterInstance | The Placement selects it, ACM registers it in Argo CD, the ApplicationSet creates its Application (part 10) |
+| Change a workload on every cluster that has it | Edit `workloads/<workload>/` | Argo CD syncs each spoke; Jobs changed in Git run again |
 | Give a cluster another configuration | Change its `ztp-profile` label in its ClusterInstance and add a generator for that profile | The placements follow the labels |
 | Remove a cluster | Remove its line from `siteconfig/kustomization.yaml` | Argo CD deletes the ClusterInstance and the namespace (prune); the hub detaches the cluster and deletes its objects, but leaves the server running (part 8) |
 | Replace a cluster | One commit that removes it, one that adds the new one | Part 8 |
@@ -1528,6 +1750,12 @@ spec:
 | The host never registers, the BareMetalHost stays `provisioning` | Static network of the discovery ISO wrong: MAC address not matching the VM, typo in an interface name used by the bond or the route | `virsh console <vm>`, then `ip -br addr` and `nmcli con`; compare `virsh domiflist <vm>` with `interfaces` in `siteconfig/<cluster>/network.yaml` |
 | The node address is on the wrong NIC, or the installation stops in `Waiting for control plane` | `machineNetwork` does not contain the address of the NIC with the default route | One NIC in `machineNetwork`, the default route on it |
 | A VLAN on the bond does not answer | VLAN ports of the host without address after a reboot, or the legs not on the trunk port group | `setup-ovs.sh` of the deepdive guide; `port_group = "vlan-all"` in the tfvars; `oc get nncp` and `nnce` on the spoke |
+| InferenceService not ready: `storage type must be one of [s3, hdfs, webhdfs]. storage type [] is not supported` | The connection Secret has no annotation `opendatahub.io/connection-type`: the entry of `storage-config` has an empty type | Both annotations, `opendatahub.io/connection-type` and `opendatahub.io/connection-type-ref`, set to `s3` |
+| A Job changed in Git does not run again | It is an Argo CD hook (hooks are not compared with Git), or a former hook still carries the annotation on the cluster | Ordinary Job with `argocd.argoproj.io/sync-options: Force=true,Replace=true`; delete once a Job created as a hook |
+| Sync fails: `Job.batch ... is invalid: spec.selector: Required value` | `Replace=true` alone replaces the Job in place, which Kubernetes refuses | `Force=true,Replace=true`: delete, then create |
+| Pods `Pending`: `Insufficient cpu` on a spoke | The requests of OpenShift AI, ODF and the workloads exceed the 16 vCPU of the node (94 % here) | Smaller requests in `workloads/`, one data science project at a time, or a bigger VM |
+| A new predictor pod stays `Pending` after a change, the old one keeps running | Rolling update on a full node | `deploymentStrategy: {type: Recreate}` in the InferenceService |
+| The Application of a new spoke appears only after a few minutes | The ApplicationSet reads the PlacementDecisions every `requeueAfterSeconds` (180 s) | Wait, or lower the value |
 | Policies stay `inform` and never apply | No ClusterGroupUpgrade: the cluster already has `ztp-done`, or the policies are not in a `ztp*` namespace | Create a ClusterGroupUpgrade (part 12) |
 
 To start over: remove `spoke01` from `siteconfig/kustomization.yaml` (or delete the ClusterInstance),
