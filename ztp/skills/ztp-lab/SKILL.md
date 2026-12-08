@@ -159,7 +159,7 @@ BuildConfigs `rag-chat-base`, `rag-pipeline-base` (needs the internal registry: 
 BuildConfig ConfigChange only at creation (`oc start-build`). The app enforces the LLM rule (2 at a time, none
 23:00-06:30 Paris). Needs ~8 vCPU / 12 GiB of requests: spoke03 at 28 vCPU / 96 GiB with the hub off.
 
-RAG of OpenShift AI (steps 29-33): OGX = Llama Stack renamed in RHOAI 3.5 (DSC component `ogx`; `llamastackoperator`
+RAG of OpenShift AI (steps 29-34, architecture and upstream projects in `docs/rag-on-openshift-ai.md`, point readers there): OGX = Llama Stack renamed (upstream github.com/ogx-ai/ogx, MIT; Technology Preview in RHOAI 3.5) (DSC component `ogx`; `llamastackoperator`
 is deprecated and installs nothing) + `trustyai` (the Gen AI Studio playground fails every answer without the
 TrustyAI APIs). OGXServer `rag-ogx` (`ogx-server.yaml`) with `spec.overrideConfig` = ConfigMap `rag-ogx-config` from
 `ogx/config.yaml` (the declarative `spec.providers` of operator 0.13 produce configs OGX 1.2.5 refuses: OCI labels
@@ -194,6 +194,8 @@ Kubernetes API of the spoke, then an S3 PUT/GET from the workbench. Connection a
 - Do not create a second spoke while one is running unless the user agrees (memory).
 
 ## References (in the repo)
+- `docs/rag-on-openshift-ai.md`: how the RAG of OpenShift AI works (OGX, KServe/vLLM, pgvector, Docling, KFP, Gen AI
+  Studio, TrustyAI; ingestion and question flows; lessons of the Technology Preview)
 - `README.md` parts 1-2 (concepts, lab), 3 (hub), 4-5 (bare metal, ClusterInstance), 6 (policies, TALM),
   7 (first spoke), 8 (replace a spoke, S3 object storage), 9 (spoke with the network of the hub: bond, VLAN,
   secondary NIC), 10 (workloads from Git, external model, OpenShift AI through the API),
