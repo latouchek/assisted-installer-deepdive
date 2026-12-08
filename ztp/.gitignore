@@ -7,3 +7,5 @@ lab/terraform/**/terraform.tfstate*
 *.kubeconfig
 kubeconfig*
 kubeadmin-password*
+# Python
+__pycache__/

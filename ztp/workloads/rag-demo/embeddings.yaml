@@ -1,0 +1,129 @@
+# Embedding model: intfloat/multilingual-e5-small (118 M parameters, vectors of 384 dimensions, about 100
+# languages: a question in French finds an answer in a document in English). Served on CPU by vLLM, the runtime
+# that OpenShift AI provides (template vllm-cpu-x86-runtime-template), behind the OpenAI API /v1/embeddings.
+# E5 expects a prefix: "query: " before a question, "passage: " before a chunk of document.
+#
+# 1. a Job copies the model from Hugging Face into the bucket (models/multilingual-e5-small)
+# 2. the ServingRuntime describes how to run vLLM on CPU
+# 3. the InferenceService serves the model from the bucket, in RawDeployment mode
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: embedding-model-upload
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+    argocd.argoproj.io/sync-options: Force=true,Replace=true
+spec:
+  backoffLimit: 4
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: upload
+          image: registry.redhat.io/ubi9/python-312:latest
+          env:
+            - name: MODEL_ID
+              value: intfloat/multilingual-e5-small
+            - name: PREFIX
+              value: models/multilingual-e5-small
+            - name: HF_HOME
+              value: /tmp/hf
+          envFrom:
+            - secretRef: {name: rag-demo-bucket}       # AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+            - configMapRef: {name: rag-demo-bucket}    # BUCKET_NAME
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: "1", memory: 2Gi}
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              pip install --quiet --no-cache-dir boto3 huggingface_hub
+              python3 - <<'PY'
+              import os, boto3
+              from huggingface_hub import snapshot_download
+              path = snapshot_download(os.environ["MODEL_ID"], local_dir="/tmp/model",
+                                       allow_patterns=["*.json", "*.safetensors", "sentencepiece.bpe.model", "*.txt"])
+              s3 = boto3.client("s3", endpoint_url="http://s3.openshift-storage.svc", region_name="us-east-1")
+              bucket, prefix = os.environ["BUCKET_NAME"], os.environ["PREFIX"]
+              for root, _, files in os.walk(path):
+                  for f in files:
+                      full = os.path.join(root, f)
+                      key = f"{prefix}/{os.path.relpath(full, path)}"
+                      if "/.cache/" in key:
+                          continue
+                      s3.upload_file(full, bucket, key)
+                      print(f"s3://{bucket}/{key}: {os.path.getsize(full)} bytes")
+              PY
+---
+apiVersion: serving.kserve.io/v1alpha1
+kind: ServingRuntime
+metadata:
+  name: vllm-cpu
+  labels:
+    opendatahub.io/dashboard: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+    openshift.io/display-name: vLLM CPU (x86)
+    opendatahub.io/template-name: vllm-cpu-x86-runtime-template
+    opendatahub.io/runtime-version: v0.24.0
+    opendatahub.io/apiProtocol: REST
+spec:
+  annotations:
+    prometheus.io/path: /metrics
+    prometheus.io/port: "8080"
+  multiModel: false
+  supportedModelFormats:
+    - {name: vLLM, autoSelect: true}
+  containers:
+    - name: kserve-container
+      image: registry.redhat.io/rhaii/vllm-cpu-rhel9@sha256:cdfad10bf27a59831e3c235e4c5d8c31c2595485702c2cf8079fec7d599af7df
+      command: ["python", "-m", "vllm.entrypoints.openai.api_server"]
+      args:
+        - --port=8080
+        - --model=/mnt/models
+        - --served-model-name={{.Name}}
+      env:
+        - name: HF_HOME
+          value: /tmp/hf_home
+      ports:
+        - containerPort: 8080
+          protocol: TCP
+---
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: embeddings
+  labels:
+    opendatahub.io/dashboard: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    openshift.io/display-name: multilingual-e5-small
+    serving.kserve.io/deploymentMode: RawDeployment
+spec:
+  predictor:
+    minReplicas: 1
+    maxReplicas: 1
+    deploymentStrategy:
+      type: Recreate
+    model:
+      runtime: vllm-cpu
+      modelFormat:
+        name: vLLM
+      args:
+        - --max-model-len=512
+        - --dtype=float32
+        # On CPU this flag is the share of the container memory vLLM reserves (0.92 by default): far too much for
+        # an embedding model, and more than what is free at startup with a limit of 8 GiB.
+        - --gpu-memory-utilization=0.5
+      env:
+        # vLLM binds its OpenMP threads to every core of the node by default (27 here); the container has 4.
+        - name: VLLM_CPU_OMP_THREADS_BIND
+          value: "0-3"
+      storage:
+        key: s3-rag-demo
+        path: models/multilingual-e5-small
+      resources:
+        requests: {cpu: "2", memory: 4Gi}
+        limits: {cpu: "4", memory: 8Gi}
