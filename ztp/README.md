@@ -137,6 +137,12 @@ The hub and one spoke use 96 GiB of the 128: stop memory-hungry services on the 
 server, for example) while the lab runs. The spokes never run at the same time: each one replaces the
 previous one.
 
+Once a spoke is installed and configured, it does not need the hub to run: the hub can be powered off and
+the spoke made bigger, for heavier workloads. `lab/terraform/spoke/spoke03.tfvars` gives spoke03 28 vCPU /
+96 GiB for that (an in-place change of the VM, `terraform apply` while it is off). While the hub is off,
+ACM and Argo CD do not manage the spoke: the policies stay as they are, and changes in Git wait for the hub
+to come back. With the hub running, go back to 16 vCPU / 48 GiB.
+
 Repository layout:
 
 ```text

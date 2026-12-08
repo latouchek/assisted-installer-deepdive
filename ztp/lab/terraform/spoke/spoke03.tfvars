@@ -6,7 +6,11 @@
 #   terraform -chdir=lab/terraform/spoke apply -var-file=spoke03.tfvars
 # The MACs must match the nodeNetwork interfaces of the ClusterInstance.
 name = "spoke03-node0"
-mac  = "ba:bb:cc:11:92:20"
+# Bigger than the other spokes, to build AI applications on it while the hub is off (2026-12-08):
+# 28 vCPU / 96 GiB leave ~27 GiB to a 128 GiB host. With the hub running too, go back to 16 / 48.
+vcpu       = 28
+memory_mib = 98304
+mac        = "ba:bb:cc:11:92:20"
 extra_nics = [
   { mac = "ba:bb:cc:11:93:20", network = "osp-trunk-network", port_group = "vlan-all" }, # ens4, bond2 leg
   { mac = "ba:bb:cc:11:94:20", network = "osp-trunk-network", port_group = "vlan-all" }, # ens5, bond2 leg
