@@ -3,7 +3,7 @@
 # Description: Documentation of the lab -> files and vector store of the OGX server (Llama Stack)
 # Inputs:
 #    branch: str [Default: 'main']
-#    embedding_model: str [Default: '']
+#    embedding_model: str [Default: 'vllm-embedding/embeddings']
 #    ogx_url: str [Default: 'http://rag-ogx-service.rag-demo.svc.cluster.local:8321']
 #    repos: list [Default: ['latouchek/ztp-blog', 'latouchek/assisted-installer-deepdive']]
 #    vector_store: str [Default: 'lab-guides']
@@ -39,7 +39,7 @@ components:
           isOptional: true
           parameterType: NUMBER_INTEGER
         embedding_model:
-          defaultValue: ''
+          defaultValue: vllm-embedding/embeddings
           isOptional: true
           parameterType: STRING
         ogx_url:
@@ -116,38 +116,39 @@ deploymentSpec:
           '
         - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
           \ *\n\ndef index_in_ogx(documents: dsl.Input[dsl.Dataset], ogx_url: str,\
-          \ vector_store: str, embedding_model: str = \"\",\n                 chunk_tokens:\
-          \ int = 200, overlap_tokens: int = 40) -> int:\n    \"\"\"Files and a vector\
-          \ store on the OGX server: OGX chunks, embeds and stores.\"\"\"\n    import\
-          \ json\n\n    import requests\n\n    api = ogx_url.rstrip(\"/\") + \"/v1\"\
-          \n\n    def call(method, path, **kw):\n        r = requests.request(method,\
-          \ api + path, timeout=900, **kw)\n        if r.status_code >= 300:\n   \
-          \         raise RuntimeError(f\"{method} {path}: HTTP {r.status_code}: {r.text[:500]}\"\
-          )\n        return r.json() if r.content else {}\n\n    stores = [s for s\
-          \ in call(\"GET\", \"/vector_stores\", params={\"limit\": 100})[\"data\"\
-          ] if s[\"name\"] == vector_store]\n    if stores:\n        store = stores[0]\n\
-          \        files, after = [], None\n        while True:\n            page\
-          \ = call(\"GET\", f\"/vector_stores/{store['id']}/files\",\n           \
-          \             params={\"limit\": 100, **({\"after\": after} if after else\
-          \ {})})\n            files += page[\"data\"]\n            if not page.get(\"\
-          has_more\") or not page[\"data\"]:\n                break\n            after\
-          \ = page[\"data\"][-1][\"id\"]\n        removed = 0\n        for f in files:\n\
-          \            a = f.get(\"attributes\") or {}\n            if a.get(\"origin\"\
-          ) == \"pipeline\" or (\"repo\" in a and \"document\" not in a):\n      \
-          \          call(\"DELETE\", f\"/vector_stores/{store['id']}/files/{f['id']}\"\
-          )\n                requests.delete(f\"{api}/files/{f['id']}\", timeout=60)\n\
-          \                removed += 1\n        print(f\"vector store {vector_store}\
-          \ ({store['id']}): {removed} files of the previous run removed\")\n    else:\n\
-          \        body = {\"name\": vector_store, \"metadata\": {\"source\": \"pipeline\
-          \ rag-ingest-ogx\"}}\n        if embedding_model:\n            body[\"embedding_model\"\
-          ] = embedding_model\n        store = call(\"POST\", \"/vector_stores\",\
-          \ json=body)\n        print(f\"vector store {vector_store} ({store['id']})\
-          \ created\")\n    print(f\"embedding model: {store['metadata'].get('embedding_model')}\"\
-          )\n\n    failed, count = [], 0\n    for line in open(documents.path):\n\
-          \        doc = json.loads(line)\n        name = f\"{doc['repo'].split('/')[-1]}/{doc['path']}\"\
-          \n        f = call(\"POST\", \"/files\", data={\"purpose\": \"assistants\"\
-          },\n                 files={\"file\": (name, doc[\"text\"].encode(), \"\
-          text/markdown\")})\n        vsf = call(\"POST\", f\"/vector_stores/{store['id']}/files\"\
+          \ vector_store: str,\n                 embedding_model: str = \"vllm-embedding/embeddings\"\
+          ,\n                 chunk_tokens: int = 200, overlap_tokens: int = 40) ->\
+          \ int:\n    \"\"\"Files and a vector store on the OGX server: OGX chunks,\
+          \ embeds and stores.\"\"\"\n    import json\n\n    import requests\n\n \
+          \   api = ogx_url.rstrip(\"/\") + \"/v1\"\n\n    def call(method, path,\
+          \ **kw):\n        r = requests.request(method, api + path, timeout=900,\
+          \ **kw)\n        if r.status_code >= 300:\n            raise RuntimeError(f\"\
+          {method} {path}: HTTP {r.status_code}: {r.text[:500]}\")\n        return\
+          \ r.json() if r.content else {}\n\n    stores = [s for s in call(\"GET\"\
+          , \"/vector_stores\", params={\"limit\": 100})[\"data\"] if s[\"name\"]\
+          \ == vector_store]\n    if stores:\n        store = stores[0]\n        files,\
+          \ after = [], None\n        while True:\n            page = call(\"GET\"\
+          , f\"/vector_stores/{store['id']}/files\",\n                        params={\"\
+          limit\": 100, **({\"after\": after} if after else {})})\n            files\
+          \ += page[\"data\"]\n            if not page.get(\"has_more\") or not page[\"\
+          data\"]:\n                break\n            after = page[\"data\"][-1][\"\
+          id\"]\n        removed = 0\n        for f in files:\n            a = f.get(\"\
+          attributes\") or {}\n            if a.get(\"origin\") == \"pipeline\" or\
+          \ (\"repo\" in a and \"document\" not in a):\n                call(\"DELETE\"\
+          , f\"/vector_stores/{store['id']}/files/{f['id']}\")\n                requests.delete(f\"\
+          {api}/files/{f['id']}\", timeout=60)\n                removed += 1\n   \
+          \     print(f\"vector store {vector_store} ({store['id']}): {removed} files\
+          \ of the previous run removed\")\n    else:\n        body = {\"name\": vector_store,\
+          \ \"metadata\": {\"source\": \"pipeline rag-ingest-ogx\"}}\n        if embedding_model:\n\
+          \            body[\"embedding_model\"] = embedding_model\n        store\
+          \ = call(\"POST\", \"/vector_stores\", json=body)\n        print(f\"vector\
+          \ store {vector_store} ({store['id']}) created\")\n    print(f\"embedding\
+          \ model: {store['metadata'].get('embedding_model')}\")\n\n    failed, count\
+          \ = [], 0\n    for line in open(documents.path):\n        doc = json.loads(line)\n\
+          \        name = f\"{doc['repo'].split('/')[-1]}/{doc['path']}\"\n      \
+          \  f = call(\"POST\", \"/files\", data={\"purpose\": \"assistants\"},\n\
+          \                 files={\"file\": (name, doc[\"text\"].encode(), \"text/markdown\"\
+          )})\n        vsf = call(\"POST\", f\"/vector_stores/{store['id']}/files\"\
           , json={\n            \"file_id\": f[\"id\"],\n            \"attributes\"\
           : {\"source\": doc[\"source\"], \"repo\": doc[\"repo\"], \"path\": doc[\"\
           path\"], \"origin\": \"pipeline\"},\n            \"chunking_strategy\":\
@@ -209,7 +210,7 @@ root:
         isOptional: true
         parameterType: STRING
       embedding_model:
-        defaultValue: ''
+        defaultValue: vllm-embedding/embeddings
         isOptional: true
         parameterType: STRING
       ogx_url:

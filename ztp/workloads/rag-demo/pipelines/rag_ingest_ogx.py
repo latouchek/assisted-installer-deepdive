@@ -16,7 +16,11 @@ and Markdown or French text takes more of them.
 Compile:  python3 rag_ingest_ogx.py        -> rag_ingest_ogx.yaml
 Run:      scripts/rag-ingest.sh spoke03 rag-ingest-ogx
           scripts/rag-ingest.sh spoke03 rag-ingest-ogx \
-            ogx_url=http://lsd-genai-playground-service.rag-demo.svc.cluster.local:8321   (the playground)
+            ogx_url=http://lsd-genai-playground-service.rag-demo.svc.cluster.local:8321 \
+            embedding_model=vllm-inference-2/embeddings                                   (the playground)
+
+The embedding model of a new vector store must be given: the configuration of the distribution rh has no default
+one. A vector store keeps the model it was created with.
 """
 from kfp import compiler, dsl, kubernetes
 
@@ -24,7 +28,8 @@ from rag_ingest import BASE_IMAGE, fetch_documents
 
 
 @dsl.component(base_image=BASE_IMAGE, install_kfp_package=False)
-def index_in_ogx(documents: dsl.Input[dsl.Dataset], ogx_url: str, vector_store: str, embedding_model: str = "",
+def index_in_ogx(documents: dsl.Input[dsl.Dataset], ogx_url: str, vector_store: str,
+                 embedding_model: str = "vllm-embedding/embeddings",
                  chunk_tokens: int = 200, overlap_tokens: int = 40) -> int:
     """Files and a vector store on the OGX server: OGX chunks, embeds and stores."""
     import json
@@ -95,7 +100,7 @@ def rag_ingest_ogx(repos: list = ["latouchek/ztp-blog", "latouchek/assisted-inst
                    branch: str = "main",
                    ogx_url: str = "http://rag-ogx-service.rag-demo.svc.cluster.local:8321",
                    vector_store: str = "lab-guides",
-                   embedding_model: str = ""):
+                   embedding_model: str = "vllm-embedding/embeddings"):
     fetch = fetch_documents(repos=repos, branch=branch)
     kubernetes.use_secret_as_env(fetch, secret_name="s3-rag-demo", secret_key_to_env={
         "AWS_ACCESS_KEY_ID": "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY": "AWS_SECRET_ACCESS_KEY",
