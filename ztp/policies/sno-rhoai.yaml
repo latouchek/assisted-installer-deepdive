@@ -66,3 +66,8 @@ policies:
       ran.openshift.io/ztp-deploy-wave: "65"
     manifests:
       - path: source-crs/registry/registry.yaml
+  - name: sno-rhoai-genai-studio
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "66"
+    manifests:
+      - path: source-crs/rhoai/dashboard-genai-studio.yaml

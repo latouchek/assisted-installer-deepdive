@@ -18,7 +18,9 @@ oc --kubeconfig "$KUBE" get namespace "$NS" >/dev/null \
 
 # Server-side apply from a generated manifest: the key is not in the process list, and no
 # last-applied-configuration annotation keeps it in clear text.
+# Label ogx.io/watch: the OGX server of the project (Llama Stack) may read the key too.
 oc --kubeconfig "$KUBE" -n "$NS" create secret generic remote-llm-key \
   --from-file=OPENAI_API_KEY="$KEY_FILE" --dry-run=client -o yaml \
+  | oc label --local -f - ogx.io/watch=true -o yaml \
   | oc --kubeconfig "$KUBE" apply --server-side --force-conflicts --field-manager=llm-key-secret -f - >/dev/null
 echo "Secret remote-llm-key in $NS on $SPOKE"

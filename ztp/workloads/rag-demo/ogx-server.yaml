@@ -1,0 +1,40 @@
+# The RAG of OpenShift AI: an OGX server (OGX is the new name of Llama Stack in OpenShift AI 3.5, component `ogx` of
+# the DataScienceCluster). It gives the project the OpenAI APIs of a RAG: files, vector stores, Responses with the
+# tool file_search (search + citations), on top of services the project already has:
+#   inference   the external LLM (Service remote-llm) and the embedding model served by KServe (embeddings)
+#   vector_io   the PostgreSQL + pgvector database of the demo (its own tables, next to rag_chunks)
+#   files       the bucket rag-demo
+# Its configuration is given whole, in ogx/config.yaml (ConfigMap rag-ogx-config), as the dashboard does for its
+# playground: the declarative fields (spec.providers) of the operator 0.13 generate a configuration OGX 1.2 refuses.
+apiVersion: ogx.io/v1beta1
+kind: OGXServer
+metadata:
+  name: rag-ogx
+  labels:
+    opendatahub.io/dashboard: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "7"
+    openshift.io/display-name: RAG server (OGX)
+spec:
+  distribution:
+    name: rh                          # the distribution of Red Hat (image odh-ogx-core)
+  overrideConfig:
+    name: rag-ogx-config
+    key: config.yaml
+  workload:
+    replicas: 1
+    resources:
+      requests: {cpu: 250m, memory: 1Gi}
+      limits: {cpu: "2", memory: 4Gi}
+    storage:                          # /.ogx: registry of files and vector stores, responses, across restarts
+      size: 2Gi
+    overrides:
+      env:                            # the Secrets need the label ogx.io/watch: "true"
+        - name: GEMMA_API_TOKEN
+          valueFrom: {secretKeyRef: {name: remote-llm-key, key: OPENAI_API_KEY}}
+        - name: PGVECTOR_PASSWORD
+          valueFrom: {secretKeyRef: {name: rag-db, key: password}}
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom: {secretKeyRef: {name: s3-rag-demo, key: AWS_ACCESS_KEY_ID}}
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom: {secretKeyRef: {name: s3-rag-demo, key: AWS_SECRET_ACCESS_KEY}}

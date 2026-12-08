@@ -1,0 +1,244 @@
+# PIPELINE DEFINITION
+# Name: rag-ingest-ogx
+# Description: Documentation of the lab -> files and vector store of the OGX server (Llama Stack)
+# Inputs:
+#    branch: str [Default: 'main']
+#    embedding_model: str [Default: '']
+#    ogx_url: str [Default: 'http://rag-ogx-service.rag-demo.svc.cluster.local:8321']
+#    repos: list [Default: ['latouchek/ztp-blog', 'latouchek/assisted-installer-deepdive']]
+#    vector_store: str [Default: 'lab-guides']
+components:
+  comp-fetch-documents:
+    executorLabel: exec-fetch-documents
+    inputDefinitions:
+      parameters:
+        branch:
+          parameterType: STRING
+        repos:
+          parameterType: LIST
+    outputDefinitions:
+      artifacts:
+        documents:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        Output:
+          parameterType: NUMBER_INTEGER
+  comp-index-in-ogx:
+    executorLabel: exec-index-in-ogx
+    inputDefinitions:
+      artifacts:
+        documents:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        chunk_tokens:
+          defaultValue: 200.0
+          isOptional: true
+          parameterType: NUMBER_INTEGER
+        embedding_model:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+        ogx_url:
+          parameterType: STRING
+        overlap_tokens:
+          defaultValue: 40.0
+          isOptional: true
+          parameterType: NUMBER_INTEGER
+        vector_store:
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        Output:
+          parameterType: NUMBER_INTEGER
+deploymentSpec:
+  executors:
+    exec-fetch-documents:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - fetch_documents
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef fetch_documents(repos: list, branch: str, documents: dsl.Output[dsl.Dataset])\
+          \ -> int:\n    \"\"\"README.md and docs/*.md of each repository, through\
+          \ the GitHub API (public repositories, no token).\"\"\"\n    import json\n\
+          \    import os\n\n    import boto3\n    import requests\n\n    s3 = boto3.client(\"\
+          s3\", endpoint_url=os.environ[\"AWS_S3_ENDPOINT\"], region_name=\"us-east-1\"\
+          )\n    bucket = os.environ[\"AWS_S3_BUCKET\"]\n    count = 0\n    with open(documents.path,\
+          \ \"w\") as out:\n        for repo in repos:\n            paths = [\"README.md\"\
+          ]\n            listing = requests.get(f\"https://api.github.com/repos/{repo}/contents/docs?ref={branch}\"\
+          , timeout=30)\n            if listing.status_code == 200:\n            \
+          \    paths += [f[\"path\"] for f in listing.json() if f[\"name\"].endswith(\"\
+          .md\")]\n            for path in paths:\n                url = f\"https://raw.githubusercontent.com/{repo}/{branch}/{path}\"\
+          \n                r = requests.get(url, timeout=30)\n                if\
+          \ r.status_code != 200:\n                    print(f\"skip {url}: HTTP {r.status_code}\"\
+          )\n                    continue\n                key = f\"docs/{repo}/{path}\"\
+          \n                s3.put_object(Bucket=bucket, Key=key, Body=r.content)\n\
+          \                link = f\"https://github.com/{repo}/blob/{branch}/{path}\"\
+          \n                out.write(json.dumps({\"source\": link, \"repo\": repo,\
+          \ \"path\": path, \"text\": r.text}) + \"\\n\")\n                count +=\
+          \ 1\n                print(f\"{link}: {len(r.text)} characters -> s3://{bucket}/{key}\"\
+          )\n    return count\n\n"
+        image: image-registry.openshift-image-registry.svc:5000/rag-demo/rag-pipeline-base:latest
+    exec-index-in-ogx:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - index_in_ogx
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef index_in_ogx(documents: dsl.Input[dsl.Dataset], ogx_url: str,\
+          \ vector_store: str, embedding_model: str = \"\",\n                 chunk_tokens:\
+          \ int = 200, overlap_tokens: int = 40) -> int:\n    \"\"\"Files and a vector\
+          \ store on the OGX server: OGX chunks, embeds and stores.\"\"\"\n    import\
+          \ json\n\n    import requests\n\n    api = ogx_url.rstrip(\"/\") + \"/v1\"\
+          \n\n    def call(method, path, **kw):\n        r = requests.request(method,\
+          \ api + path, timeout=900, **kw)\n        if r.status_code >= 300:\n   \
+          \         raise RuntimeError(f\"{method} {path}: HTTP {r.status_code}: {r.text[:500]}\"\
+          )\n        return r.json() if r.content else {}\n\n    stores = [s for s\
+          \ in call(\"GET\", \"/vector_stores\", params={\"limit\": 100})[\"data\"\
+          ] if s[\"name\"] == vector_store]\n    if stores:\n        store = stores[0]\n\
+          \        for f in call(\"GET\", f\"/vector_stores/{store['id']}/files\"\
+          , params={\"limit\": 100})[\"data\"]:\n            call(\"DELETE\", f\"\
+          /vector_stores/{store['id']}/files/{f['id']}\")\n            requests.delete(f\"\
+          {api}/files/{f['id']}\", timeout=60)\n        print(f\"vector store {vector_store}\
+          \ ({store['id']}): previous files removed\")\n    else:\n        body =\
+          \ {\"name\": vector_store, \"metadata\": {\"source\": \"pipeline rag-ingest-ogx\"\
+          }}\n        if embedding_model:\n            body[\"embedding_model\"] =\
+          \ embedding_model\n        store = call(\"POST\", \"/vector_stores\", json=body)\n\
+          \        print(f\"vector store {vector_store} ({store['id']}) created\"\
+          )\n    print(f\"embedding model: {store['metadata'].get('embedding_model')}\"\
+          )\n\n    failed, count = [], 0\n    for line in open(documents.path):\n\
+          \        doc = json.loads(line)\n        name = f\"{doc['repo'].split('/')[-1]}/{doc['path']}\"\
+          \n        f = call(\"POST\", \"/files\", data={\"purpose\": \"assistants\"\
+          },\n                 files={\"file\": (name, doc[\"text\"].encode(), \"\
+          text/markdown\")})\n        vsf = call(\"POST\", f\"/vector_stores/{store['id']}/files\"\
+          , json={\n            \"file_id\": f[\"id\"],\n            \"attributes\"\
+          : {\"source\": doc[\"source\"], \"repo\": doc[\"repo\"], \"path\": doc[\"\
+          path\"]},\n            \"chunking_strategy\": {\"type\": \"static\", \"\
+          static\": {\"max_chunk_size_tokens\": chunk_tokens,\n                  \
+          \                                             \"chunk_overlap_tokens\":\
+          \ overlap_tokens}}})\n        if vsf.get(\"status\") == \"failed\":\n  \
+          \          failed.append(f\"{name}: {(vsf.get('last_error') or {}).get('message',\
+          \ '')[:200]}\")\n        else:\n            count += 1\n        print(f\"\
+          {name}: {len(doc['text'])} characters, {vsf.get('status')}\")\n    counts\
+          \ = call(\"GET\", f\"/vector_stores/{store['id']}\")[\"file_counts\"]\n\
+          \    print(f\"vector store {vector_store}: {counts}\")\n    if failed:\n\
+          \        raise RuntimeError(\"files not indexed:\\n\" + \"\\n\".join(failed))\n\
+          \    return count\n\n"
+        image: image-registry.openshift-image-registry.svc:5000/rag-demo/rag-pipeline-base:latest
+pipelineInfo:
+  description: Documentation of the lab -> files and vector store of the OGX server
+    (Llama Stack)
+  name: rag-ingest-ogx
+root:
+  dag:
+    tasks:
+      fetch-documents:
+        cachingOptions: {}
+        componentRef:
+          name: comp-fetch-documents
+        inputs:
+          parameters:
+            branch:
+              componentInputParameter: branch
+            repos:
+              componentInputParameter: repos
+        taskInfo:
+          name: fetch-documents
+      index-in-ogx:
+        cachingOptions: {}
+        componentRef:
+          name: comp-index-in-ogx
+        dependentTasks:
+        - fetch-documents
+        inputs:
+          artifacts:
+            documents:
+              taskOutputArtifact:
+                outputArtifactKey: documents
+                producerTask: fetch-documents
+          parameters:
+            embedding_model:
+              componentInputParameter: embedding_model
+            ogx_url:
+              componentInputParameter: ogx_url
+            vector_store:
+              componentInputParameter: vector_store
+        taskInfo:
+          name: index-in-ogx
+  inputDefinitions:
+    parameters:
+      branch:
+        defaultValue: main
+        isOptional: true
+        parameterType: STRING
+      embedding_model:
+        defaultValue: ''
+        isOptional: true
+        parameterType: STRING
+      ogx_url:
+        defaultValue: http://rag-ogx-service.rag-demo.svc.cluster.local:8321
+        isOptional: true
+        parameterType: STRING
+      repos:
+        defaultValue:
+        - latouchek/ztp-blog
+        - latouchek/assisted-installer-deepdive
+        isOptional: true
+        parameterType: LIST
+      vector_store:
+        defaultValue: lab-guides
+        isOptional: true
+        parameterType: STRING
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.18.3
+---
+platforms:
+  kubernetes:
+    deploymentSpec:
+      executors:
+        exec-fetch-documents:
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            - envVar: AWS_S3_ENDPOINT
+              secretKey: AWS_S3_ENDPOINT
+            - envVar: AWS_S3_BUCKET
+              secretKey: AWS_S3_BUCKET
+            optional: false
+            secretName: s3-rag-demo
+            secretNameParameter:
+              runtimeValue:
+                constant: s3-rag-demo

@@ -1,7 +1,7 @@
 ---
 name: ztp-lab
 description: "Install, replace, watch, debug and remove OpenShift spoke clusters, their configuration and their workloads with GitOps Zero Touch Provisioning on the local KVM lab: a SNO hub (ACM, MCE, SiteConfig, TALM, OpenShift GitOps) installs spokes described in Git (ClusterInstance) on libvirt VMs whose BMC is emulated by sushy-tools, then applies their configuration with PolicyGenerator policies in TALM waves (LVM Storage, OpenShift AI or Open Data Hub, S3 object storage). Use when asked to prepare the ZTP hub, add/replace/remove a spoke, change a spoke's version or configuration, follow or debug a ZTP installation, check policies, or create OpenShift AI projects, connections and workbenches on a spoke through the API."
-version: 1.1.0
+version: 1.2.0
 author: ztp-blog
 platforms: [linux]
 prerequisites:
@@ -158,6 +158,20 @@ BuildConfigs `rag-chat-base`, `rag-pipeline-base` (needs the internal registry: 
 `--gpu-memory-utilization=0.5`; `truncate_prompt_tokens`; NooBaa backing store OOM (memory in the BackingStore);
 BuildConfig ConfigChange only at creation (`oc start-build`). The app enforces the LLM rule (2 at a time, none
 23:00-06:30 Paris). Needs ~8 vCPU / 12 GiB of requests: spoke03 at 28 vCPU / 96 GiB with the hub off.
+
+RAG of OpenShift AI (steps 29-33): OGX = Llama Stack renamed in RHOAI 3.5 (DSC component `ogx`; `llamastackoperator`
+is deprecated and installs nothing) + `trustyai` (the Gen AI Studio playground fails every answer without the
+TrustyAI APIs). OGXServer `rag-ogx` (`ogx-server.yaml`) with `spec.overrideConfig` = ConfigMap `rag-ogx-config` from
+`ogx/config.yaml` (the declarative `spec.providers` of operator 0.13 produce configs OGX 1.2.5 refuses: OCI labels
+HTTP 401, `inline::rag-runtime`, S3 `metadata_store`). Providers: gemma (remote::vllm via remote-llm), e5
+(remote::vllm, InferenceService embeddings, needs `--hf-overrides={"is_matryoshka": true}`), pgvector (db rag),
+files on S3; state SQLite on PVC `/.ogx`; Service `rag-ogx-service:8321`. Secrets need label `ogx.io/watch=true`.
+Fill: `scripts/rag-ingest.sh <spoke> rag-ingest-ogx` (vector store lab-guides, static chunks 200/40 tokens). Ask:
+POST /v1/responses with tools file_search + `instructions` asking to search first (tool_choice required is
+ignored); citations are markers `<|doc id|>`, real file in results[].attributes. App: engine radio "OpenShift AI
+(OGX)" / "Hand-made". Playground: dashboard creates `lsd-genai-playground` + `genai-pgvector` (ephemeral state,
+BFF hard-codes that name); fill its store with `ogx_url=http://lsd-genai-playground-service...:8321`. Endpoint
+**Verify** times out (NetworkPolicy gen-ai-allow-ports: 80/443/6443 only): register without verifying.
 
 ### 8. OpenShift AI on a spoke through the API
 `scripts/rhoai-project.sh <spoke> [project]` (README part 10, step 23): data science project, bucket (ObjectBucketClaim)

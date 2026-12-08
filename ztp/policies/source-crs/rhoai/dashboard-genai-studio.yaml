@@ -1,0 +1,17 @@
+# Gen AI Studio in the dashboard of OpenShift AI (Technology Preview in 3.5, off by default): the pages "AI asset
+# endpoints" and "Playground" of a project. The custom endpoints let a project declare a model served outside
+# the cluster (the external vLLM of the lab) next to the models it serves. A merge on the object the dashboard
+# creates.
+apiVersion: opendatahub.io/v1alpha
+kind: OdhDashboardConfig
+metadata:
+  name: odh-dashboard-config
+  namespace: redhat-ods-applications
+spec:
+  dashboardConfig:
+    genAiStudio: true
+    aiAssetCustomEndpoints: true
+  genAiStudioConfig:
+    aiAssetCustomEndpoints:
+      externalProviders: true
+      clusterDomains: [cluster.local]

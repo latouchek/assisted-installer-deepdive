@@ -76,6 +76,7 @@ spec:
                 labels:
                   opendatahub.io/dashboard: "true"
                   opendatahub.io/managed: "true"
+                  ogx.io/watch: "true"                            # read by the OGX server (files on S3)
                 annotations:
                   opendatahub.io/connection-type-ref: s3
                   opendatahub.io/connection-type: s3              # read by the model controller to build storage-config
