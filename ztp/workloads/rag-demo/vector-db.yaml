@@ -1,0 +1,164 @@
+# Vector database: PostgreSQL 16 of Red Hat (registry.redhat.io/rhel9/postgresql-16), which ships the extension
+# pgvector. The chunks of the documents and their embeddings go into one table, searched by cosine distance.
+#
+# The passwords are generated on the spoke by the Job below, never in Git: it creates the Secret rag-db once,
+# with random values, and leaves it alone afterwards.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rag-db-secret-builder
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: rag-db-secret-builder
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: rag-db-secret-builder
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: rag-db-secret-builder
+subjects:
+  - kind: ServiceAccount
+    name: rag-db-secret-builder
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rag-db-secret
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-options: Force=true,Replace=true
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      serviceAccountName: rag-db-secret-builder
+      restartPolicy: OnFailure
+      containers:
+        - name: build
+          image: registry.redhat.io/openshift4/ose-cli-rhel9:latest
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              if oc get secret rag-db >/dev/null 2>&1; then echo "Secret rag-db already there"; exit 0; fi
+              oc create secret generic rag-db \
+                --from-literal=database=rag \
+                --from-literal=user=rag \
+                --from-literal=password="$(head -c 24 /dev/urandom | base64 | tr -d '/+=')" \
+                --from-literal=admin-password="$(head -c 24 /dev/urandom | base64 | tr -d '/+=')"
+              echo "Secret rag-db created"
+---
+# Run at each start of the server, as the database superuser: enable pgvector in the database of the app.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rag-db-start
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+data:
+  enable-vector.sh: |
+    psql -v ON_ERROR_STOP=1 -d "$POSTGRESQL_DATABASE" -c 'CREATE EXTENSION IF NOT EXISTS vector;'
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: rag-db
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
+  storageClassName: lvms-vg1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rag-db
+  labels:
+    app: rag-db
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: rag-db
+  template:
+    metadata:
+      labels:
+        app: rag-db
+    spec:
+      containers:
+        - name: postgresql
+          image: registry.redhat.io/rhel9/postgresql-16:latest
+          env:
+            - name: POSTGRESQL_DATABASE
+              valueFrom: {secretKeyRef: {name: rag-db, key: database}}
+            - name: POSTGRESQL_USER
+              valueFrom: {secretKeyRef: {name: rag-db, key: user}}
+            - name: POSTGRESQL_PASSWORD
+              valueFrom: {secretKeyRef: {name: rag-db, key: password}}
+            - name: POSTGRESQL_ADMIN_PASSWORD
+              valueFrom: {secretKeyRef: {name: rag-db, key: admin-password}}
+          ports:
+            - name: postgresql
+              containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["/usr/libexec/check-container"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["/usr/libexec/check-container", "--live"]
+            initialDelaySeconds: 120
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: "2", memory: 2Gi}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/pgsql/data
+            - name: start
+              mountPath: /opt/app-root/src/postgresql-start
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: rag-db
+        - name: start
+          configMap:
+            name: rag-db-start
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rag-db
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  selector:
+    app: rag-db
+  ports:
+    - name: postgresql
+      port: 5432
+      targetPort: 5432

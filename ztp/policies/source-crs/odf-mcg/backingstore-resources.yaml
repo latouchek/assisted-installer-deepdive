@@ -1,0 +1,13 @@
+# The pod of the default backing store of NooBaa (a PV pool) gets 400 MiB and 0.1 CPU by default: an upload of a
+# file of a few hundred MB (a model) gets it OOMKilled, the backing store goes Rejected and the buckets refuse
+# writes (InvalidBucketState). A merge on the backing store the operator created, with more memory.
+apiVersion: noobaa.io/v1alpha1
+kind: BackingStore
+metadata:
+  name: noobaa-default-backing-store
+  namespace: openshift-storage
+spec:
+  pvPool:
+    resources:
+      requests: {cpu: 250m, memory: 1Gi, storage: 50Gi}
+      limits: {cpu: "1", memory: 2Gi}

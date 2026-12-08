@@ -1,7 +1,7 @@
 ---
 name: ztp-lab
 description: "Install, replace, watch, debug and remove OpenShift spoke clusters, their configuration and their workloads with GitOps Zero Touch Provisioning on the local KVM lab: a SNO hub (ACM, MCE, SiteConfig, TALM, OpenShift GitOps) installs spokes described in Git (ClusterInstance) on libvirt VMs whose BMC is emulated by sushy-tools, then applies their configuration with PolicyGenerator policies in TALM waves (LVM Storage, OpenShift AI or Open Data Hub, S3 object storage). Use when asked to prepare the ZTP hub, add/replace/remove a spoke, change a spoke's version or configuration, follow or debug a ZTP installation, check policies, or create OpenShift AI projects, connections and workbenches on a spoke through the API."
-version: 1.0.1
+version: 1.1.0
 author: ztp-blog
 platforms: [linux]
 prerequisites:
@@ -102,7 +102,7 @@ After `ztp-done`, store the credentials: `scripts/spoke-credentials.sh <spoke>`,
 - Render locally before pushing (plugin from the ACM image, README part 6). Channels follow the catalog of the
   spoke's version: check with `oc get packagemanifest <pkg> -n openshift-marketplace` on the spoke.
 - New or changed policies on a cluster that is already `ztp-done` are not enforced by themselves: create a
-  `ClusterGroupUpgrade` in `ztp-install` listing them (README part 12), and watch it.
+  `ClusterGroupUpgrade` in `ztp-install` listing them (README part 13), and watch it.
 
 ### Network of a spoke (README part 9)
 Install-time network = `siteconfig/<spoke>/network.yaml`, a JSON patch (`/spec/nodes/0/nodeNetwork`) that
@@ -114,7 +114,7 @@ of `machineNetwork`. Day-2 network = NodeNetworkConfigurationPolicies from a pol
 and `192.168.122.<n>` from the host. VLAN dead after a host reboot: the host VLAN ports lost their addresses,
 `/opt/assisted-installer-deepdive/terraform/network/setup-ovs.sh` (changes host networking: ask first).
 
-### 5. Debug (README part 11): find the first layer that is not done
+### 5. Debug (README part 12): find the first layer that is not done
 | Layer | Look at |
 | --- | --- |
 | Argo CD | `.status.sync`, `.status.conditions`, `.status.operationState.syncResult.resources` of the Application |
@@ -123,7 +123,7 @@ and `192.168.122.<n>` from the host. VLAN dead after a host reboot: the host VLA
 | Assisted Installer | Agent validations (`.status.validationsInfo`, non-success only); AgentClusterInstall `.status.debugInfo` (`eventsURL`, `logsURL`: they carry a token, never paste them); `ssh core@<spoke ip>`, `journalctl -u agent` |
 | ACM | ManagedCluster conditions, `oc get managedclusteraddon -n <spoke>` |
 | TALM / policies | `oc -n ztp-install get cgu <spoke> -o json | jq .status`; `.status.details` of the policy in the namespace `<spoke>`; `configurationpolicies` and `config-policy-controller` logs on the spoke |
-Known problems: README part 13.
+Known problems: README part 14.
 
 ### 6. Workloads from Git (README part 10)
 `workloads/rhoai-demo` (project, bucket, S3 connection Job, model upload Job, workbench, pipeline server,
@@ -146,8 +146,21 @@ the workbench to reload. **Never open SSH to the GPU machine and never read anyt
 research platform first, 4 requests at a time: no lab load between 23:00 and 06:30 Paris time, no load test,
 short requests only.
 
-### 7. OpenShift AI on a spoke through the API
-`scripts/rhoai-project.sh <spoke> [project]` (README part 10, step 22): data science project, bucket (ObjectBucketClaim)
+### 7. RAG application on OpenShift AI (README part 11)
+`workloads/rag-demo` (project `rag-demo`): bucket + connection `s3-rag-demo`; PostgreSQL 16 + pgvector (Secret `rag-db`
+generated on the spoke); InferenceService `embeddings` (intfloat/multilingual-e5-small, runtime vLLM CPU, 384 dims);
+DSPA + pipeline `pipelines/rag_ingest.py` (compiled `rag_ingest.yaml`; run: `scripts/rag-ingest.sh <spoke>`);
+BuildConfigs `rag-chat-base`, `rag-pipeline-base` (needs the internal registry: `CLUSTER_NAME=<spoke>
+/opt/assisted-installer-deepdive/scripts/registry-setup.sh lvm` or policy `sno-rhoai-registry`); app `rag-chat`
+(Gradio, Route `rag-chat-rag-demo.apps.<spoke>.lab.test`); workbench with `rag-demo/rag-walkthrough.ipynb`. Deployed with
+`oc kustomize workloads/rag-demo | oc apply --server-side --force-conflicts -f -` (no ApplicationSet yet), then
+`scripts/llm-key-secret.sh <spoke> rag-demo`. Pitfalls: headless predictor Service (use `:8080`); vLLM CPU
+`--gpu-memory-utilization=0.5`; `truncate_prompt_tokens`; NooBaa backing store OOM (memory in the BackingStore);
+BuildConfig ConfigChange only at creation (`oc start-build`). The app enforces the LLM rule (2 at a time, none
+23:00-06:30 Paris). Needs ~8 vCPU / 12 GiB of requests: spoke03 at 28 vCPU / 96 GiB with the hub off.
+
+### 8. OpenShift AI on a spoke through the API
+`scripts/rhoai-project.sh <spoke> [project]` (README part 10, step 23): data science project, bucket (ObjectBucketClaim)
 and S3 connection, workbench (Notebook + PVC), pipeline server, with server-side apply calls to the
 Kubernetes API of the spoke, then an S3 PUT/GET from the workbench. Connection annotation on a Notebook:
 `<project>/<secret>`. Dashboard: `https://rh-ai.apps.<spoke>.lab.test`. Needs the profile `sno-rhoai` compliant (DSC Ready, StorageCluster Ready).
@@ -165,6 +178,7 @@ Kubernetes API of the spoke, then an S3 PUT/GET from the workbench. Connection a
 ## References (in the repo)
 - `README.md` parts 1-2 (concepts, lab), 3 (hub), 4-5 (bare metal, ClusterInstance), 6 (policies, TALM),
   7 (first spoke), 8 (replace a spoke, S3 object storage), 9 (spoke with the network of the hub: bond, VLAN,
-  secondary NIC), 10 (OpenShift AI through the API), 11 (monitor and debug), 12 (living with Git),
-  13 (troubleshooting), 14 (this skill); workloads/ = the third layer (part 10)
+  secondary NIC), 10 (workloads from Git, external model, OpenShift AI through the API),
+  11 (RAG application), 12 (monitor and debug), 13 (living with Git), 14 (troubleshooting), 15 (this skill);
+  workloads/ = the third layer (parts 10, 11)
 - `skills/ztp-lab/README.md` user guide of this skill

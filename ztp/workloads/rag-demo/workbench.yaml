@@ -1,0 +1,91 @@
+# Workbench of the RAG demo: Jupyter (Data Science image of OpenShift AI) with the connection variables of the
+# demo, and the notebook notebooks/rag-walkthrough.ipynb mounted read only in rag-demo/ (copy it to edit it).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: workbench-storage
+  labels:
+    opendatahub.io/dashboard: "true"
+  annotations:
+    openshift.io/display-name: workbench-storage
+    argocd.argoproj.io/sync-wave: "6"
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 20Gi
+  storageClassName: lvms-vg1
+---
+apiVersion: kubeflow.org/v1
+kind: Notebook
+metadata:
+  name: workbench
+  labels:
+    app: workbench
+    opendatahub.io/dashboard: "true"
+    opendatahub.io/odh-managed: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+    openshift.io/display-name: workbench
+    notebooks.opendatahub.io/inject-auth: "true"
+    notebooks.opendatahub.io/last-image-selection: s2i-generic-data-science-notebook:3.5
+    opendatahub.io/image-display-name: Jupyter | Data Science | CPU | Python 3.12
+    opendatahub.io/connections: rag-demo/s3-rag-demo
+spec:
+  template:
+    spec:
+      containers:
+        - name: workbench
+          image: s2i-generic-data-science-notebook:3.5
+          imagePullPolicy: IfNotPresent
+          workingDir: /opt/app-root/src
+          env:
+            - name: NOTEBOOK_ARGS
+              value: "--ServerApp.port=8888 --ServerApp.token='' --ServerApp.password='' --ServerApp.base_url=/notebook/rag-demo/workbench --ServerApp.quit_button=False"
+            - name: EMBEDDINGS_URL
+              value: http://embeddings-predictor.rag-demo.svc.cluster.local:8080
+            - name: DB_HOST
+              value: rag-db.rag-demo.svc
+            - name: DB_NAME
+              valueFrom: {secretKeyRef: {name: rag-db, key: database}}
+            - name: DB_USER
+              valueFrom: {secretKeyRef: {name: rag-db, key: user}}
+            - name: DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: rag-db, key: password}}
+          envFrom:
+            - secretRef: {name: s3-rag-demo}                           # the bucket (AWS_*)
+            - configMapRef: {name: remote-llm}                         # OPENAI_BASE_URL, OPENAI_MODEL
+            - secretRef: {name: remote-llm-key, optional: true}        # OPENAI_API_KEY
+          ports:
+            - name: notebook-port
+              containerPort: 8888
+              protocol: TCP
+          resources:
+            requests: {cpu: 500m, memory: 2Gi}
+            limits: {cpu: "2", memory: 4Gi}
+          readinessProbe:
+            httpGet: {path: /notebook/rag-demo/workbench/api, port: notebook-port, scheme: HTTP}
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /notebook/rag-demo/workbench/api, port: notebook-port, scheme: HTTP}
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          volumeMounts:
+            - name: workbench-storage
+              mountPath: /opt/app-root/src
+            - name: notebooks
+              mountPath: /opt/app-root/src/rag-demo
+              readOnly: true
+            - name: shm
+              mountPath: /dev/shm
+      volumes:
+        - name: workbench-storage
+          persistentVolumeClaim:
+            claimName: workbench-storage
+        - name: notebooks
+          configMap:
+            name: rag-notebooks
+        - name: shm
+          emptyDir:
+            medium: Memory

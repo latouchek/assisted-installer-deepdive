@@ -1,0 +1,11 @@
+# Bucket of the project: the documents fetched by the ingestion pipeline (docs/), the embedding model
+# (models/), the artifacts of the pipeline server (pipelines/).
+apiVersion: objectbucket.io/v1alpha1
+kind: ObjectBucketClaim
+metadata:
+  name: rag-demo-bucket
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  bucketName: rag-demo
+  storageClassName: openshift-storage.noobaa.io

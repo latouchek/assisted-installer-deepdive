@@ -23,11 +23,12 @@ which deploys the SNO used as the hub (`scripts/deploy-sno-hub.sh`).
 | Add a spoke: VM, BMC, DNS, secrets, ClusterInstance | terraform, `lab/setup-sushy.sh`, `scripts/create-spoke-secrets.sh`, a commit | parts 4, 5, 8 | ~45 min install + ~10 min policies |
 | Remove or replace a spoke | a commit, then terraform and host cleanup | part 8 | ~2 min on the hub |
 | A spoke with several NICs: bond, VLANs on a trunk, secondary network; check it | terraform `extra_nics`, `siteconfig/<spoke>/network.yaml`, policies `bond2-trunk` | part 9 | as a spoke |
-| Follow an installation | `scripts/status.sh <spoke>` | parts 7, 11 | - |
+| Follow an installation | `scripts/status.sh <spoke>` | parts 7, 12 | - |
 | Store the credentials of a spoke next to those of the hub (`kube/config-<spoke>`, `credentials/pwd-<spoke>`) | `scripts/spoke-credentials.sh <spoke>` | parts 7, 8 | < 1 min |
-| Debug a stalled installation, layer by layer | `oc`, `journalctl`, `virsh`, the Assisted Installer events and logs | parts 11, 13 | - |
-| Apply a policy change to an installed spoke | a `ClusterGroupUpgrade` | part 12 | minutes |
+| Debug a stalled installation, layer by layer | `oc`, `journalctl`, `virsh`, the Assisted Installer events and logs | parts 12, 14 | - |
+| Apply a policy change to an installed spoke | a `ClusterGroupUpgrade` | part 13 | minutes |
 | Workloads from Git: data science project and inference service on the spokes labelled `ztp-workloads` | a label in the ClusterInstance, then Argo CD (ApplicationSet) | part 10 | ~5 min |
+| RAG application on OpenShift AI: embeddings model, pgvector, ingestion pipeline, chat app, notebook | `workloads/rag-demo`, `scripts/rag-ingest.sh <spoke>` | part 11 | ~20 min |
 | OpenShift AI on a spoke: project, S3 connection, workbench, pipeline server | `scripts/rhoai-project.sh <spoke> [project]` | part 10, step 22 | ~1 min |
 
 ## Installation
@@ -56,6 +57,7 @@ The agent runs commands as root on the lab host, with `KUBECONFIG` pointing at t
 - "Remove spoke03 through Git and clean up the host."
 - "Show me the network of spoke03: bond, active leg, VLANs, and test the VLAN 21 from the host."
 - "Give spoke03 the workload rhoai-demo and test its inference service."
+- "Run the ingestion pipeline of the RAG demo again and ask the chatbot how to add a spoke."
 - "Create a data science project with a workbench and an S3 connection on spoke03 through the API."
 - "Show me the policies of spoke03 that are not compliant and the message of each."
 

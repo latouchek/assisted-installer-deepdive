@@ -1,0 +1,23 @@
+# Pipeline server of the project: runs the ingestion pipeline (pipelines/rag_ingest.py), stores its artifacts
+# in the bucket.
+apiVersion: datasciencepipelinesapplications.opendatahub.io/v1
+kind: DataSciencePipelinesApplication
+metadata:
+  name: dspa
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+spec:
+  dspVersion: v2
+  apiServer:
+    deploy: true
+    enableSamplePipeline: false
+  objectStorage:
+    externalStorage:
+      host: s3.openshift-storage.svc
+      scheme: http
+      bucket: rag-demo
+      region: us-east-1
+      s3CredentialsSecret:
+        secretName: s3-rag-demo
+        accessKey: AWS_ACCESS_KEY_ID
+        secretKey: AWS_SECRET_ACCESS_KEY

@@ -1,0 +1,33 @@
+# Workload rag-demo: retrieval-augmented generation on the documentation of this lab (README part 10).
+# Waves: 0 project  1 bucket, remote LLM  2 S3 connection, database secret  3 database, embedding model upload
+#        4 pipeline server, model server  5 embedding model  6 workbench, chat app
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: rag-demo
+resources:
+  - project.yaml
+  - bucket.yaml
+  - remote-llm.yaml
+  - s3-connection-job.yaml
+  - vector-db.yaml
+  - embeddings.yaml
+  - pipeline-server.yaml
+  - builds.yaml
+  - chat-app.yaml
+  - workbench.yaml
+# The code of the chat app, from app/app.py: a new ConfigMap (and a rollout) at each change of the file
+configMapGenerator:
+  - name: rag-notebooks
+    files:
+      - notebooks/rag-walkthrough.ipynb
+    options:
+      # A Notebook is a custom resource: kustomize does not rewrite its references to the hashed name
+      disableNameSuffixHash: true
+      annotations:
+        argocd.argoproj.io/sync-wave: "5"
+  - name: rag-chat-app
+    files:
+      - app/app.py
+    options:
+      annotations:
+        argocd.argoproj.io/sync-wave: "5"
