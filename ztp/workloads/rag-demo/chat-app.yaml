@@ -90,6 +90,7 @@ metadata:
   name: rag-chat
   annotations:
     argocd.argoproj.io/sync-wave: "6"
+    haproxy.router.openshift.io/timeout: 10m    # indexing a large document in the tab Documents takes minutes
 spec:
   to:
     kind: Service

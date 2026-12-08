@@ -29,6 +29,7 @@ configMapGenerator:
   - name: rag-chat-app
     files:
       - app/app.py
+      - app/openapi_docs.py
     options:
       annotations:
         argocd.argoproj.io/sync-wave: "5"

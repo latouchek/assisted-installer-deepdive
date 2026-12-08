@@ -7,8 +7,8 @@
 2. index_in_ogx: through the OpenAI API of the OGX server of the project, each document becomes a file (POST
    /v1/files, kept in the bucket by the server) added to a vector store (POST /v1/vector_stores/{id}/files). The
    server cuts it into chunks, gets their vectors from the embedding model it is configured with (the E5 served by
-   KServe) and writes them into pgvector. The previous files of the store are removed first: a run replaces the
-   content of the store.
+   KServe) and writes them into pgvector. The files of the previous run are removed first (attribute
+   origin=pipeline); the documents added in the tab Documents of the chat app stay.
 
 Chunks of 200 tokens (counted by OGX with the tokenizer of OpenAI): E5 reads 512 tokens of its own tokenizer at most,
 and Markdown or French text takes more of them.
@@ -42,10 +42,22 @@ def index_in_ogx(documents: dsl.Input[dsl.Dataset], ogx_url: str, vector_store: 
     stores = [s for s in call("GET", "/vector_stores", params={"limit": 100})["data"] if s["name"] == vector_store]
     if stores:
         store = stores[0]
-        for f in call("GET", f"/vector_stores/{store['id']}/files", params={"limit": 100})["data"]:
-            call("DELETE", f"/vector_stores/{store['id']}/files/{f['id']}")
-            requests.delete(f"{api}/files/{f['id']}", timeout=60)
-        print(f"vector store {vector_store} ({store['id']}): previous files removed")
+        files, after = [], None
+        while True:
+            page = call("GET", f"/vector_stores/{store['id']}/files",
+                        params={"limit": 100, **({"after": after} if after else {})})
+            files += page["data"]
+            if not page.get("has_more") or not page["data"]:
+                break
+            after = page["data"][-1]["id"]
+        removed = 0
+        for f in files:
+            a = f.get("attributes") or {}
+            if a.get("origin") == "pipeline" or ("repo" in a and "document" not in a):
+                call("DELETE", f"/vector_stores/{store['id']}/files/{f['id']}")
+                requests.delete(f"{api}/files/{f['id']}", timeout=60)
+                removed += 1
+        print(f"vector store {vector_store} ({store['id']}): {removed} files of the previous run removed")
     else:
         body = {"name": vector_store, "metadata": {"source": "pipeline rag-ingest-ogx"}}
         if embedding_model:
@@ -62,7 +74,7 @@ def index_in_ogx(documents: dsl.Input[dsl.Dataset], ogx_url: str, vector_store: 
                  files={"file": (name, doc["text"].encode(), "text/markdown")})
         vsf = call("POST", f"/vector_stores/{store['id']}/files", json={
             "file_id": f["id"],
-            "attributes": {"source": doc["source"], "repo": doc["repo"], "path": doc["path"]},
+            "attributes": {"source": doc["source"], "repo": doc["repo"], "path": doc["path"], "origin": "pipeline"},
             "chunking_strategy": {"type": "static", "static": {"max_chunk_size_tokens": chunk_tokens,
                                                                "chunk_overlap_tokens": overlap_tokens}}})
         if vsf.get("status") == "failed":

@@ -37,7 +37,7 @@ your own fork of this repository and give its URL to the bootstrap script (`GIT_
 | [8. Replace the cluster](#8-replace-the-cluster) | [10](#step-10-remove-spoke01-from-git) Remove spoke01 from Git · [11](#step-11-clean-up-the-host) Clean up the host · [12](#step-12-prepare-the-machine-of-spoke02) Machine of spoke02 · [13](#step-13-add-spoke02-to-git) Add spoke02 to Git · [14](#step-14-watch-and-check-spoke02) Watch and check | spoke02 (OpenShift 4.22, OpenShift AI) in place of spoke01 |
 | [9. A spoke with the network of the hub](#9-a-spoke-with-the-network-of-the-hub) | [15](#step-15-remove-spoke02) Remove spoke02 · [16](#step-16-prepare-a-machine-with-four-nics) Machine with four NICs · [17](#step-17-add-spoke03-to-git) Add spoke03 · [18](#step-18-check-the-network-of-spoke03) Check its network | spoke03: bond, VLAN, secondary network, OpenShift AI |
 | [10. Workloads from Git](#10-workloads-from-git) | [19](#step-19-give-argo-cd-access-to-the-spokes) Argo CD access to the spokes · [20](#step-20-label-the-spoke-and-watch-the-sync) Label the spoke, watch · [21](#step-21-query-the-model) Query the model · [22](#step-22-use-an-external-model) External model · [23](#step-23-the-same-objects-through-the-api) The same through the API | A data science project, an inference service and an external LLM on spoke03, from Git |
-| [11. A RAG application on OpenShift AI](#11-a-rag-application-on-openshift-ai) | [24](#step-24-deploy-the-building-blocks) Building blocks · [25](#step-25-build-the-images) Images · [26](#step-26-run-the-ingestion-pipeline) Ingestion pipeline · [27](#step-27-chat-with-the-documentation) Chat · [28](#step-28-follow-the-notebook) Notebook · [29](#step-29-turn-on-ogx-and-gen-ai-studio) OGX and Gen AI Studio · [30](#step-30-the-ogx-server-of-the-project) OGX server · [31](#step-31-fill-the-vector-store) Vector store · [32](#step-32-ask-through-the-responses-api) Responses API · [33](#step-33-the-playground-of-the-dashboard) Playground | A chatbot that answers on the guides of this lab, with its sources: written by hand, then with the RAG of OpenShift AI |
+| [11. A RAG application on OpenShift AI](#11-a-rag-application-on-openshift-ai) | [24](#step-24-deploy-the-building-blocks) Building blocks · [25](#step-25-build-the-images) Images · [26](#step-26-run-the-ingestion-pipeline) Ingestion pipeline · [27](#step-27-chat-with-the-documentation) Chat · [28](#step-28-follow-the-notebook) Notebook · [29](#step-29-turn-on-ogx-and-gen-ai-studio) OGX and Gen AI Studio · [30](#step-30-the-ogx-server-of-the-project) OGX server · [31](#step-31-fill-the-vector-store) Vector store · [32](#step-32-ask-through-the-responses-api) Responses API · [33](#step-33-the-playground-of-the-dashboard) Playground · [34](#step-34-add-your-own-documents-a-swagger) Your own documents | A chatbot that answers on the guides of this lab, with its sources: written by hand, then with the RAG of OpenShift AI |
 | [12. Monitor and debug](#12-monitor-and-debug) | | Where to look at each layer, from Git to the policies |
 | [13. Living with Git](#13-living-with-git) | | Change, add, remove clusters |
 | [14. Troubleshooting](#14-troubleshooting) | | Known problems and their fixes |
@@ -2024,6 +2024,61 @@ container (a restart forgets the vector stores, the vectors stay in `genai-pgvec
 from the dashboard takes the embedding model of the playground (`granite-embedding-125m-english`, inside the pod)
 whatever model is asked. The server of the demo, `rag-ogx`, is the one in Git.
 
+### Step 34. Add your own documents (a Swagger)
+
+The chatbot only knows what is in its knowledge base. For the engine **OpenShift AI (OGX)**, that is the vector
+store `lab-guides`: the guides loaded by the pipeline, and whatever you add in the tab **Documents** of the chat
+page. Example: the API of Assisted Installer, from its Swagger file.
+
+1. Get the file: `curl -LO https://raw.githubusercontent.com/openshift/assisted-service/master/swagger.yaml`
+   (260 KB, Swagger 2.0, 82 operations, 182 schemas).
+2. Tab **Documents** > drop `swagger.yaml` > **Add to the knowledge base**. The table lists the documents of the
+   store; **Remove** takes an uploaded document out again.
+3. Tab **Chat**, engine **OpenShift AI (OGX)**, ask about the API.
+
+```text
+swagger.yaml: OpenAPI 2.0, 264 documents (one per operation and per schema)
+264/264 indexed                                                   (64 s)
+
+QUESTION: Which API call starts the installation of a cluster, and what does it need?   (11.4 s)
+The API call used to start the installation of an OpenShift cluster is:
+`POST /api/assisted-install/v2/clusters/{cluster_id}/actions/install` [1]
+Requirements: Path Parameter: it requires the `cluster_id` (string), which identifies the specific cluster [1].
+Sources
+[1] swagger.yaml > POST /v2/clusters/{cluster_id}/actions/install (uploaded)
+
+QUESTION: Comment créer un infra-env avec une configuration réseau statique par l'API ?   (25.5 s)
+Pour créer un `infra-env` avec une configuration réseau statique via l'API, vous devez utiliser le schéma
+`infra-env-create-params` [1]. Le corps de la requête doit inclure : `name` (requis), `pull_secret` (requis),
+`static_network_config` (array de `host_static_network_config`) [1]. [...]
+Sources
+[1] swagger.yaml > schema infra-env-create-params (uploaded)
+[2] swagger.yaml > GET /v2/infra-envs/{infra_env_id}/downloads/files (uploaded)
+```
+
+### How it works: chunking a Swagger
+
+Any text file goes into the store as it is: OGX cuts it every 200 tokens. A Swagger does not survive that. OGX does
+not even read YAML (`File type 'unknown' is not supported`), and as text the chunks are slices of YAML that have
+lost the operation they belong to: the operations point to their schemas with `$ref`, hundreds of lines further.
+On three test questions, the search on the raw file returned none of the expected operations in its first three results.
+
+[`app/openapi_docs.py`](workloads/rag-demo/app/openapi_docs.py) turns a Swagger 2.0 or OpenAPI 3 file into one short
+Markdown document per operation and per schema. Each one starts with a line that says what it is, and an operation
+lists the fields of its request body:
+
+```text
+AssistedInstall API: POST /api/assisted-install/v2/clusters/{cluster_id}/actions/install (operation
+v2InstallCluster, tags installer). Installs the OpenShift cluster.
+- path parameter `cluster_id` (string, required): The cluster to be installed.
+Responses: 202 cluster, 400 error, 401 infra_error, 403 infra_error, 404 error, 405 error, 409 error, 500 error
+```
+
+With these documents, "Comment lancer l'installation d'un cluster ?" finds `v2InstallCluster` first. The same idea
+applies to any structured document: cut it along its structure before the vector store cuts it by size. The engine
+*Hand-made* does not see the uploads: it only reads the table of its own pipeline. The pipeline `rag-ingest-ogx`
+replaces only its own files (attribute `origin: pipeline`), not the uploads.
+
 ### How it works: from a demo to GitOps
 
 The demo was deployed with `oc apply` because the hub was off. The files are ready for Argo CD (sync waves,
@@ -2288,6 +2343,8 @@ spec:
 | Responses API: an answer without `file_search_call`, not about the documents | The model chooses not to call the tool; `tool_choice: "required"` is ignored by OGX 1.2.5 | An instruction that asks to search first (`instructions`, or the system instruction of the playground) |
 | Playground: every answer fails (HTTP 500), `gen-ai-ui` logs `failed to list NemoGuardrails CRs ... no matches for trustyai.opendatahub.io` | The module looks for guardrails before each answer | Component `trustyai` `Managed` |
 | Gen AI Studio: **Verify** of an endpoint ends in `TIMEOUT` | NetworkPolicy `gen-ai-allow-ports`: outside the cluster, ports 80, 443 and 6443 only | Register the endpoint without verifying it: the OGX server calls the model, not the dashboard |
+| Upload of a YAML file into a vector store: `File type 'unknown' is not supported` | OGX reads text, Markdown, JSON, PDF, office files, not YAML | Upload it as `.txt`; a Swagger / OpenAPI file is converted to Markdown by the tab Documents of the chat app |
+| A large upload in the chat page ends in `504 Gateway Time-out` | The router closes a request after 30 s by default | Annotation `haproxy.router.openshift.io/timeout: 10m` on the Route `rag-chat` |
 | `llamastackoperator: Managed` installs nothing | Renamed `ogx` in OpenShift AI 3.5 | Component `ogx` |
 | Policies stay `inform` and never apply | No ClusterGroupUpgrade: the cluster already has `ztp-done`, or the policies are not in a `ztp*` namespace | Create a ClusterGroupUpgrade (part 13) |
 
