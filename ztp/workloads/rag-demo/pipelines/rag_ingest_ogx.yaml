@@ -126,16 +126,23 @@ deploymentSpec:
           )\n        return r.json() if r.content else {}\n\n    stores = [s for s\
           \ in call(\"GET\", \"/vector_stores\", params={\"limit\": 100})[\"data\"\
           ] if s[\"name\"] == vector_store]\n    if stores:\n        store = stores[0]\n\
-          \        for f in call(\"GET\", f\"/vector_stores/{store['id']}/files\"\
-          , params={\"limit\": 100})[\"data\"]:\n            call(\"DELETE\", f\"\
-          /vector_stores/{store['id']}/files/{f['id']}\")\n            requests.delete(f\"\
-          {api}/files/{f['id']}\", timeout=60)\n        print(f\"vector store {vector_store}\
-          \ ({store['id']}): previous files removed\")\n    else:\n        body =\
-          \ {\"name\": vector_store, \"metadata\": {\"source\": \"pipeline rag-ingest-ogx\"\
-          }}\n        if embedding_model:\n            body[\"embedding_model\"] =\
-          \ embedding_model\n        store = call(\"POST\", \"/vector_stores\", json=body)\n\
-          \        print(f\"vector store {vector_store} ({store['id']}) created\"\
-          )\n    print(f\"embedding model: {store['metadata'].get('embedding_model')}\"\
+          \        files, after = [], None\n        while True:\n            page\
+          \ = call(\"GET\", f\"/vector_stores/{store['id']}/files\",\n           \
+          \             params={\"limit\": 100, **({\"after\": after} if after else\
+          \ {})})\n            files += page[\"data\"]\n            if not page.get(\"\
+          has_more\") or not page[\"data\"]:\n                break\n            after\
+          \ = page[\"data\"][-1][\"id\"]\n        removed = 0\n        for f in files:\n\
+          \            a = f.get(\"attributes\") or {}\n            if a.get(\"origin\"\
+          ) == \"pipeline\" or (\"repo\" in a and \"document\" not in a):\n      \
+          \          call(\"DELETE\", f\"/vector_stores/{store['id']}/files/{f['id']}\"\
+          )\n                requests.delete(f\"{api}/files/{f['id']}\", timeout=60)\n\
+          \                removed += 1\n        print(f\"vector store {vector_store}\
+          \ ({store['id']}): {removed} files of the previous run removed\")\n    else:\n\
+          \        body = {\"name\": vector_store, \"metadata\": {\"source\": \"pipeline\
+          \ rag-ingest-ogx\"}}\n        if embedding_model:\n            body[\"embedding_model\"\
+          ] = embedding_model\n        store = call(\"POST\", \"/vector_stores\",\
+          \ json=body)\n        print(f\"vector store {vector_store} ({store['id']})\
+          \ created\")\n    print(f\"embedding model: {store['metadata'].get('embedding_model')}\"\
           )\n\n    failed, count = [], 0\n    for line in open(documents.path):\n\
           \        doc = json.loads(line)\n        name = f\"{doc['repo'].split('/')[-1]}/{doc['path']}\"\
           \n        f = call(\"POST\", \"/files\", data={\"purpose\": \"assistants\"\
@@ -143,10 +150,10 @@ deploymentSpec:
           text/markdown\")})\n        vsf = call(\"POST\", f\"/vector_stores/{store['id']}/files\"\
           , json={\n            \"file_id\": f[\"id\"],\n            \"attributes\"\
           : {\"source\": doc[\"source\"], \"repo\": doc[\"repo\"], \"path\": doc[\"\
-          path\"]},\n            \"chunking_strategy\": {\"type\": \"static\", \"\
-          static\": {\"max_chunk_size_tokens\": chunk_tokens,\n                  \
-          \                                             \"chunk_overlap_tokens\":\
-          \ overlap_tokens}}})\n        if vsf.get(\"status\") == \"failed\":\n  \
+          path\"], \"origin\": \"pipeline\"},\n            \"chunking_strategy\":\
+          \ {\"type\": \"static\", \"static\": {\"max_chunk_size_tokens\": chunk_tokens,\n\
+          \                                                               \"chunk_overlap_tokens\"\
+          : overlap_tokens}}})\n        if vsf.get(\"status\") == \"failed\":\n  \
           \          failed.append(f\"{name}: {(vsf.get('last_error') or {}).get('message',\
           \ '')[:200]}\")\n        else:\n            count += 1\n        print(f\"\
           {name}: {len(doc['text'])} characters, {vsf.get('status')}\")\n    counts\

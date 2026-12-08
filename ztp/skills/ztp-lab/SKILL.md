@@ -172,6 +172,10 @@ ignored); citations are markers `<|doc id|>`, real file in results[].attributes.
 (OGX)" / "Hand-made". Playground: dashboard creates `lsd-genai-playground` + `genai-pgvector` (ephemeral state,
 BFF hard-codes that name); fill its store with `ogx_url=http://lsd-genai-playground-service...:8321`. Endpoint
 **Verify** times out (NetworkPolicy gen-ai-allow-ports: 80/443/6443 only): register without verifying.
+Own documents: tab **Documents** of the chat app (OGX engine only) uploads into lab-guides (attributes document,
+part, source=uploaded); a Swagger/OpenAPI (YAML/JSON) is split by `app/openapi_docs.py` into one doc per operation
+and per schema (assisted-service swagger.yaml: 264 docs, 64 s). OGX rejects .yaml as a file type (upload as .txt).
+The pipeline only replaces its own files (origin=pipeline).
 
 ### 8. OpenShift AI on a spoke through the API
 `scripts/rhoai-project.sh <spoke> [project]` (README part 10, step 23): data science project, bucket (ObjectBucketClaim)
