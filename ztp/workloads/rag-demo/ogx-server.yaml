@@ -14,8 +14,9 @@ apiVersion: ogx.io/v1beta1
 kind: OGXServer
 metadata:
   name: rag-ogx
-  labels:
-    opendatahub.io/dashboard: "true"
+  # No label opendatahub.io/dashboard: in OpenShift AI 3.6 the Gen AI Studio module adopts a labelled OGX server as
+  # the server of its playground, and needs an embedding model inside it that this configuration does not have
+  # (docs/openshift-ai-3.6-early-access.md). The playground gets its own server.
   annotations:
     argocd.argoproj.io/sync-wave: "7"
     openshift.io/display-name: RAG server (OGX)
