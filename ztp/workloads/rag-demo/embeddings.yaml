@@ -97,8 +97,10 @@ metadata:
   name: embeddings
   labels:
     opendatahub.io/dashboard: "true"
+    opendatahub.io/genai-asset: "true"        # listed in Gen AI Studio > AI asset endpoints
   annotations:
     argocd.argoproj.io/sync-wave: "5"
+    opendatahub.io/genai-use-case: Embeddings for RAG (multilingual, 384 dimensions)
     openshift.io/display-name: multilingual-e5-small
     serving.kserve.io/deploymentMode: RawDeployment
 spec:
@@ -117,6 +119,9 @@ spec:
         # On CPU this flag is the share of the container memory vLLM reserves (0.92 by default): far too much for
         # an embedding model, and more than what is free at startup with a limit of 8 GiB.
         - --gpu-memory-utilization=0.5
+        # OGX (Llama Stack) always sends "dimensions" in its embedding requests, and vLLM refuses that parameter for
+        # a model that is not matryoshka, even at its native size. 384 is the native size: the vectors do not change.
+        - '--hf-overrides={"is_matryoshka": true}'
       env:
         # vLLM binds its OpenMP threads to every core of the node by default (27 here); the container has 4.
         - name: VLLM_CPU_OMP_THREADS_BIND

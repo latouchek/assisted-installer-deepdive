@@ -28,7 +28,7 @@ which deploys the SNO used as the hub (`scripts/deploy-sno-hub.sh`).
 | Debug a stalled installation, layer by layer | `oc`, `journalctl`, `virsh`, the Assisted Installer events and logs | parts 12, 14 | - |
 | Apply a policy change to an installed spoke | a `ClusterGroupUpgrade` | part 13 | minutes |
 | Workloads from Git: data science project and inference service on the spokes labelled `ztp-workloads` | a label in the ClusterInstance, then Argo CD (ApplicationSet) | part 10 | ~5 min |
-| RAG application on OpenShift AI: embeddings model, pgvector, ingestion pipeline, chat app, notebook | `workloads/rag-demo`, `scripts/rag-ingest.sh <spoke>` | part 11 | ~20 min |
+| RAG application on OpenShift AI: embeddings model, pgvector, ingestion pipelines, chat app, notebook, OGX (Llama Stack) server and Gen AI Studio playground | `workloads/rag-demo`, `scripts/rag-ingest.sh <spoke> [rag-ingest-ogx]` | part 11 | ~20 min |
 | OpenShift AI on a spoke: project, S3 connection, workbench, pipeline server | `scripts/rhoai-project.sh <spoke> [project]` | part 10, step 22 | ~1 min |
 
 ## Installation
@@ -58,6 +58,7 @@ The agent runs commands as root on the lab host, with `KUBECONFIG` pointing at t
 - "Show me the network of spoke03: bond, active leg, VLANs, and test the VLAN 21 from the host."
 - "Give spoke03 the workload rhoai-demo and test its inference service."
 - "Run the ingestion pipeline of the RAG demo again and ask the chatbot how to add a spoke."
+- "Fill the OGX vector store again and compare the two RAG engines of the chat on one question."
 - "Create a data science project with a workbench and an S3 connection on spoke03 through the API."
 - "Show me the policies of spoke03 that are not compliant and the message of each."
 
