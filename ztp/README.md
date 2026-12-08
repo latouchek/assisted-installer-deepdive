@@ -155,6 +155,7 @@ deployment/   the Argo CD objects that connect the hub to siteconfig/ and polici
 scripts/      prepare-hub.sh, create-spoke-secrets.sh, bootstrap-gitops.sh, status.sh, spoke-credentials.sh,
               rhoai-project.sh, llm-key-secret.sh, rag-ingest.sh
 skills/       ztp-lab, a skill that lets an AI agent drive this lab
+docs/         rag-on-openshift-ai.md: how the RAG of OpenShift AI works (components, upstream projects, flows)
 ```
 
 ---
@@ -1629,7 +1630,9 @@ The demo has two engines, and the chat page lets you pick one:
   it behind the OpenAI API: files, vector stores, and the Responses API with the tool `file_search`. The app makes
   one call. The dashboard shows the same RAG in its playground (Gen AI Studio).
 
-Both use the same embedding model served by KServe, the same PostgreSQL and the same external LLM.
+Both use the same embedding model served by KServe, the same PostgreSQL and the same external LLM. How the RAG of
+OpenShift AI works inside, its components and the open source projects they come from:
+[docs/rag-on-openshift-ai.md](docs/rag-on-openshift-ai.md).
 
 ```mermaid
 graph LR
@@ -1832,8 +1835,9 @@ and virtual media [4].
 
 ### Step 29. Turn on OGX and Gen AI Studio
 
-OpenShift AI 3.5 renamed Llama Stack to OGX: the component `llamastackoperator` of the DataScienceCluster is
-deprecated (`Deprecated: Use OGX instead`) and setting it to `Managed` installs nothing. The component is `ogx`.
+OpenShift AI 3.5 renamed Llama Stack to OGX (the upstream project [ogx-ai/ogx](https://github.com/ogx-ai/ogx)
+changed its name; Red Hat documents its integration as a Technology Preview in 3.5): the component
+`llamastackoperator` of the DataScienceCluster is deprecated (`Deprecated: Use OGX instead`) and setting it to `Managed` installs nothing. The component is `ogx`.
 The playground of the dashboard also needs `trustyai`: before each answer it looks for NeMo Guardrails, and without
 the TrustyAI APIs every answer fails. Gen AI Studio is a switch of the dashboard (Technology Preview).
 
