@@ -156,6 +156,7 @@ scripts/      prepare-hub.sh, create-spoke-secrets.sh, bootstrap-gitops.sh, stat
               rhoai-project.sh, llm-key-secret.sh, rag-ingest.sh
 skills/       ztp-lab, a skill that lets an AI agent drive this lab
 docs/         rag-on-openshift-ai.md: how the RAG of OpenShift AI works (components, upstream projects, flows)
+              openshift-ai-3.6-early-access.md: OpenShift AI 3.6 Early Access in place of 3.5, what changed
 ```
 
 ---
