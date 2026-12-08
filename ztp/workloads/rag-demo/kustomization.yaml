@@ -33,13 +33,3 @@ configMapGenerator:
     options:
       annotations:
         argocd.argoproj.io/sync-wave: "5"
-  # Configuration of the OGX server (ogx-server.yaml)
-  - name: rag-ogx-config
-    files:
-      - config.yaml=ogx/config.yaml
-    options:
-      disableNameSuffixHash: true     # referenced by the OGXServer, a custom resource
-      labels:
-        ogx.io/watch: "true"
-      annotations:
-        argocd.argoproj.io/sync-wave: "6"

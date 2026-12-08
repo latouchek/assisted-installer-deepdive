@@ -43,7 +43,7 @@ spec:
             - name: OGX_URL                   # the OGX server of the project (ogx-server.yaml)
               value: http://rag-ogx-service.rag-demo.svc.cluster.local:8321
             - name: OGX_MODEL
-              value: gemma/corpes-local
+              value: vllm-inference/corpes-local
             - name: OGX_VECTOR_STORE          # filled by the pipeline rag-ingest-ogx
               value: lab-guides
             - name: HOME

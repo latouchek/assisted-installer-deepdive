@@ -1836,10 +1836,12 @@ and virtual media [4].
 ### Step 29. Turn on OGX and Gen AI Studio
 
 OpenShift AI 3.5 renamed Llama Stack to OGX (the upstream project [ogx-ai/ogx](https://github.com/ogx-ai/ogx)
-changed its name; Red Hat documents its integration as a Technology Preview in 3.5): the component
-`llamastackoperator` of the DataScienceCluster is deprecated (`Deprecated: Use OGX instead`) and setting it to `Managed` installs nothing. The component is `ogx`.
+changed its name). The guide of Red Hat is [Working with OGX](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/working_with_ogx/overview-of-ogx_rag); it documents the integration of OGX as a Technology Preview in
+3.5. The component of the DataScienceCluster is `ogx` (chapter 5 of the guide); the old one, `llamastackoperator`,
+is deprecated (`Deprecated: Use OGX instead`) and setting it to `Managed` installs nothing. The guide lists GPUs
+among the prerequisites; this lab runs OGX on a node without GPU, the LLM being served elsewhere.
 The playground of the dashboard also needs `trustyai`: before each answer it looks for NeMo Guardrails, and without
-the TrustyAI APIs every answer fails. Gen AI Studio is a switch of the dashboard (Technology Preview).
+the TrustyAI APIs every answer fails. Gen AI Studio is a switch of the dashboard.
 
 ```bash
 oc patch datasciencecluster default-dsc --type merge \
@@ -1863,17 +1865,20 @@ same settings: `ogx` and `trustyai` in `source-crs/rhoai/datasciencecluster.yaml
 ### Step 30. The OGX server of the project
 
 [`ogx-server.yaml`](workloads/rag-demo/ogx-server.yaml) creates an `OGXServer` (the old `LlamaStackDistribution`)
-named `rag-ogx`; its configuration is [`ogx/config.yaml`](workloads/rag-demo/ogx/config.yaml):
+named `rag-ogx`, configured as in chapters 6 and 10 of the guide: the distribution `rh` brings its configuration,
+and environment variables turn its providers on.
 
-| API | Provider | Uses |
+| Variables | Provider | Uses |
 | --- | --- | --- |
-| inference | `remote::vllm` `gemma` | the external LLM, through the Service `remote-llm` (key from the Secret `remote-llm-key`) |
-| inference | `remote::vllm` `e5` | the InferenceService `embeddings` (step 24), default embedding model of the vector stores |
-| vector_io | `remote::pgvector` | the database `rag` of the demo: OGX creates its own tables (`vs_<id>`) next to `rag_chunks` |
-| files | `remote::s3` | the bucket `rag-demo` |
-| file_processors | `inline::auto` | text extraction and chunking |
-| tool_runtime | `inline::file-search` | the tool `file_search` of the Responses API |
-| responses | `inline::builtin` | the Responses API (search, prompt, call of the LLM, citations) |
+| `VLLM_URL`, `VLLM_API_TOKEN`, `INFERENCE_MODEL` | inference `vllm-inference` (`remote::vllm`) | the external LLM, through the Service `remote-llm` |
+| `VLLM_EMBEDDING_URL`, `EMBEDDING_MODEL`, `EMBEDDING_DIMENSION` | inference `vllm-embedding` (`remote::vllm`) | the InferenceService `embeddings` (step 24) |
+| `POSTGRES_HOST`, `POSTGRES_DB`, ... | metadata store (`kv_postgres`, `sql_postgres`) | the database `ogx` of the PostgreSQL of the demo: vector stores, files, responses, conversations |
+| `ENABLE_PGVECTOR`, `PGVECTOR_*` | vector_io `pgvector` (`remote::pgvector`) | the database `rag`: OGX creates one table per vector store (`vs_<id>`) next to `rag_chunks` |
+| `ENABLE_S3`, `S3_*`, `AWS_*` | files `s3` (`remote::s3`) | the bucket `rag-demo` |
+| on by default | file_processors `auto`, tool_runtime `file-search`, responses `meta-reference` | extraction and chunking, the tool `file_search`, the Responses API |
+
+PostgreSQL is required as the metadata store in OpenShift AI (guide, section 10.3.1); the database `ogx` is created
+by the start script of the PostgreSQL of the demo. One instance serves both roles here, the guide allows it.
 
 ```bash
 oc kustomize workloads/rag-demo | oc apply --server-side --force-conflicts --field-manager=rag-demo -f -
@@ -1884,19 +1889,27 @@ oc -n rag-demo exec deploy/rag-chat -- python3 -c "import requests; \
 
 ```text
 NAME      PHASE   PROVIDERS   AVAILABLE   AGE
-rag-ogx   Ready               1           27s
-['gemma/corpes-local', 'e5/embeddings', 'gemma/gemma-4-31b']
+rag-ogx   Ready               1           31s
+['vllm-embedding/embeddings', 'vllm-inference/gemma-4-31b', 'vllm-inference/corpes-local']
 ```
 
-The server listens on port 8321 of the Service `rag-ogx-service`; the operator adds a NetworkPolicy that lets in
-the pods of the project and the dashboard only. Its state (registry of files and vector stores, responses) is in
-SQLite on a PVC (`/.ogx`): it survives a restart.
+The server listens on port 8321 of the Service `rag-ogx-service` (OpenAI clients use the base URL
+`http://rag-ogx-service:8321/v1`, with `/v1`); the operator adds a NetworkPolicy that lets in the pods of the project
+and the dashboard only. The models are named after their provider: `vllm-inference/corpes-local` for the LLM,
+`vllm-embedding/embeddings` for the embedding model. The vLLM server of the LLM serves two models, both are listed.
 
 ### How it works: OGX in OpenShift AI 3.5
 
-The `OGXServer` has declarative fields (`spec.providers`, `spec.resources`, `spec.storage`) from which the
-operator writes the configuration. With the operator 0.13 and OGX 1.2.5 of OpenShift AI 3.5.4, the configuration it
-writes does not start, one problem after another:
+An `OGXServer` can be configured three ways:
+
+| Way | In the guide | In this lab |
+| --- | --- | --- |
+| Environment variables on the configuration of the distribution (`workload.overrides.env`) | yes, the method of chapters 6 and 10 | used: it works as documented |
+| A whole configuration file in a ConfigMap (`spec.overrideConfig`) | yes, for the providers marked "dependency only" (Docling, MarkItDown, pypdf, inline FAISS and Milvus...) | works; the playground of the dashboard is built this way |
+| Declarative fields (`spec.providers`, `spec.resources`, `spec.storage`) | no | fails with the operator 0.13 and OGX 1.2.5, see below |
+
+The declarative fields exist in the CRD, and the operator writes a configuration from them, but on OpenShift AI
+3.5.4 that configuration did not start, one problem after another:
 
 | Symptom | Cause |
 | --- | --- |
@@ -1904,12 +1917,12 @@ writes does not start, one problem after another:
 | `Provider inline::rag-runtime is not available for API Api.tool_runtime` | `spec.providers.toolRuntime.inline.fileSearch` becomes a provider OGX 1.2 no longer has (`inline::file-search`) |
 | `1 validation error for S3FilesImplConfig metadata_store Field required` | the S3 provider written without its metadata store |
 
-`spec.overrideConfig` avoids all of it: the configuration is given whole, in a ConfigMap. The dashboard does the
-same for its playground. The OGXServer keeps the rest: image of the distribution `rh`, PVC, resources, and the
-Secrets passed as environment variables (`workload.overrides.env`). The Secrets and the ConfigMap it reads need the
-label `ogx.io/watch: "true"`: the Jobs and `scripts/llm-key-secret.sh` add it.
+The Secrets the server reads (here the API key of the LLM, the password of PostgreSQL, the keys of the bucket) need
+the label `ogx.io/watch: "true"`: the Jobs and `scripts/llm-key-secret.sh` add it.
 
-Two settings come from the embedding model:
+The configuration of the distribution has no default embedding model for vector stores: a vector store is created
+with its model (`"embedding_model": "vllm-embedding/embeddings"`), and keeps it. Two more settings come from the
+embedding model:
 
 - OGX always sends `dimensions` in its embedding requests, and vLLM refuses that parameter for a model that is not
   "matryoshka", even at its native size: `Model "embeddings" does not support matryoshka representation`. The
@@ -1938,8 +1951,9 @@ run state: SUCCEEDED
   index-in-ogx: SUCCEEDED
 ```
 
-The vector store `lab-guides`: 16 files, 449 chunks in the table `vs_vs_fbaae0c5_...` of the database `rag`,
-embedding model `e5/embeddings`. A new run replaces the files of the store.
+The vector store `lab-guides`: 16 files, 449 chunks in a table `vs_vs_<id>` of the database `rag`, embedding model
+`vllm-embedding/embeddings` (parameter `embedding_model` of the pipeline, used when the store is created). A new run
+replaces the files of its previous run, not the documents added from the chat page (step 34).
 
 ### Step 32. Ask through the Responses API
 
@@ -1953,7 +1967,7 @@ import requests
 ogx = "http://rag-ogx-service.rag-demo.svc.cluster.local:8321/v1"
 store = next(s["id"] for s in requests.get(f"{ogx}/vector_stores").json()["data"] if s["name"] == "lab-guides")
 r = requests.post(f"{ogx}/responses", timeout=300, json={
-    "model": "gemma/corpes-local", "max_output_tokens": 500, "temperature": 0.2,
+    "model": "vllm-inference/corpes-local", "max_output_tokens": 500, "temperature": 0.2,
     "input": "Comment le hub démarre-t-il un spoke sans console, et quel BMC utilise le lab ?",
     "instructions": "Always search the lab documentation with the file_search tool before answering, "
                     "answer only from what it returns, briefly, and cite the sources.",
@@ -1970,8 +1984,11 @@ média virtuel (Virtual Media) <|cb2d5b70-...|>.
 Le lab utilise un BMC émulé via `sushy-tools` <|cb2d5b70-...|>.
 ```
 
-The answer cites the chunks with markers `<|id|>`. With pgvector, OGX 1.2.5 puts an internal document id in
-`file_id` and `filename` of each result, and the real file in `attributes` (`file_id`, `filename`, and the
+The guide (section 4.4) describes citations as OpenAI `file_citation` annotations, with the id and the name of the
+source file, in the `annotations` of the answer. In this lab the annotations stay empty and the text carries markers
+`<|id|>` instead, with both server configurations tried (environment variables and whole file), Gemma as the LLM
+and pgvector as the store: the id is an internal document id, which is also what OGX 1.2.5 puts in `file_id` and
+`filename` of each result. The real file is in the `attributes` of the results (`file_id`, `filename`, and the
 `source`, `repo`, `path` the pipeline attached): the clients replace the markers with [1], [2] and list the files.
 
 In the chat page (step 27), the engine **OpenShift AI (OGX)** is this call, streamed (`"stream": true`); the
@@ -1984,7 +2001,7 @@ engine **Hand-made** is the code of step 27. Same question, both engines:
 | Time of an answer | 3.5 s | 13 to 18 s (the model first writes the call of the tool, then the answer) |
 | Context sent to the LLM | 5 chunks, 4 539 characters in the notebook run | 3 141 tokens (instructions, description of the tool, 5 chunks) |
 | Night (23:00 to 06:30) | passages from pgvector | passages from `/v1/vector_stores/{id}/search` |
-| Status | code of the demo | Technology Preview |
+| Support | code of the demo | OGX: Technology Preview; per API, see [docs/rag-on-openshift-ai.md](docs/rag-on-openshift-ai.md) |
 
 The notebook of step 28 has a section 5 with the same two calls (search, then Responses API).
 
@@ -2340,8 +2357,9 @@ spec:
 | `oc apply --server-side`: `conflict with "openshift-controller-manager" ... .image` | The image trigger of the Deployment owns the field | `--force-conflicts` once; in Argo CD, ignore that field |
 | A BuildConfig changed but no build started | The trigger `ConfigChange` fires only when the BuildConfig is created | `oc start-build <name> --follow` |
 | A podman container on the host does not resolve `*.lab.test` | Its own network namespace has no access to the DNS of the host | `podman run --network host` |
-| `OGXServer` `Failed`: `failed to fetch OCI labels ... HTTP 401` | The operator reads the base configuration from the image without the pull secret | `spec.overrideConfig` (or `spec.baseConfig`) with a ConfigMap |
-| OGX pod in `CrashLoopBackOff`: `Provider inline::rag-runtime is not available` or `S3FilesImplConfig metadata_store Field required` | The declarative fields of the operator 0.13 write a configuration OGX 1.2 refuses | `spec.overrideConfig` with a whole configuration (`workloads/rag-demo/ogx/config.yaml`) |
+| `OGXServer` `Failed`: `failed to fetch OCI labels ... HTTP 401` | The declarative fields (`spec.providers`): the operator reads the base configuration from the image without the pull secret | Configure the server with environment variables, as in the guide of Red Hat (`workloads/rag-demo/ogx-server.yaml`) |
+| OGX pod in `CrashLoopBackOff`: `Provider inline::rag-runtime is not available` or `S3FilesImplConfig metadata_store Field required` | The declarative fields of the operator 0.13 write a configuration OGX 1.2 refuses | Environment variables, or a whole `config.yaml` in `spec.overrideConfig` |
+| Creating a vector store: `Model 'None' not found` | The configuration of the distribution `rh` has no default embedding model | Give `embedding_model` (`vllm-embedding/embeddings`) when creating the store |
 | A file of a vector store `failed`: `does not support matryoshka representation` | OGX sends `dimensions`; vLLM refuses it for a model that is not matryoshka | `--hf-overrides={"is_matryoshka": true}` in the InferenceService (native size only) |
 | A file of a vector store `failed`: `maximum context length is 512 tokens` | Chunks counted with the tokenizer of OpenAI, too long for E5 | Static chunking of 200 tokens (`chunking_strategy`) |
 | Responses API: an answer without `file_search_call`, not about the documents | The model chooses not to call the tool; `tool_choice: "required"` is ignored by OGX 1.2.5 | An instruction that asks to search first (`instructions`, or the system instruction of the playground) |

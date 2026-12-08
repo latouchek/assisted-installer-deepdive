@@ -40,7 +40,7 @@ TOP_K = int(os.environ.get("TOP_K", "5"))
 LLM_SLOTS = threading.BoundedSemaphore(int(os.environ.get("LLM_MAX_CONCURRENT", "2")))
 PARIS = zoneinfo.ZoneInfo("Europe/Paris")
 OGX_URL = os.environ.get("OGX_URL", "http://rag-ogx-service.rag-demo.svc.cluster.local:8321").rstrip("/")
-OGX_MODEL = os.environ.get("OGX_MODEL", "gemma/corpes-local")
+OGX_MODEL = os.environ.get("OGX_MODEL", "vllm-inference/corpes-local")
 OGX_VECTOR_STORE = os.environ.get("OGX_VECTOR_STORE", "lab-guides")
 ENGINES = ["OpenShift AI (OGX)", "Hand-made"]
 
