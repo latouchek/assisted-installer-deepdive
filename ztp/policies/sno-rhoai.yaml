@@ -60,3 +60,9 @@ policies:
       ran.openshift.io/ztp-deploy-wave: "60"
     manifests:
       - path: source-crs/odf-mcg/storagecluster.yaml
+      - path: source-crs/odf-mcg/backingstore-resources.yaml
+  - name: sno-rhoai-registry
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "65"
+    manifests:
+      - path: source-crs/registry/registry.yaml

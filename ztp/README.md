@@ -37,10 +37,11 @@ your own fork of this repository and give its URL to the bootstrap script (`GIT_
 | [8. Replace the cluster](#8-replace-the-cluster) | [10](#step-10-remove-spoke01-from-git) Remove spoke01 from Git · [11](#step-11-clean-up-the-host) Clean up the host · [12](#step-12-prepare-the-machine-of-spoke02) Machine of spoke02 · [13](#step-13-add-spoke02-to-git) Add spoke02 to Git · [14](#step-14-watch-and-check-spoke02) Watch and check | spoke02 (OpenShift 4.22, OpenShift AI) in place of spoke01 |
 | [9. A spoke with the network of the hub](#9-a-spoke-with-the-network-of-the-hub) | [15](#step-15-remove-spoke02) Remove spoke02 · [16](#step-16-prepare-a-machine-with-four-nics) Machine with four NICs · [17](#step-17-add-spoke03-to-git) Add spoke03 · [18](#step-18-check-the-network-of-spoke03) Check its network | spoke03: bond, VLAN, secondary network, OpenShift AI |
 | [10. Workloads from Git](#10-workloads-from-git) | [19](#step-19-give-argo-cd-access-to-the-spokes) Argo CD access to the spokes · [20](#step-20-label-the-spoke-and-watch-the-sync) Label the spoke, watch · [21](#step-21-query-the-model) Query the model · [22](#step-22-use-an-external-model) External model · [23](#step-23-the-same-objects-through-the-api) The same through the API | A data science project, an inference service and an external LLM on spoke03, from Git |
-| [11. Monitor and debug](#11-monitor-and-debug) | | Where to look at each layer, from Git to the policies |
-| [12. Living with Git](#12-living-with-git) | | Change, add, remove clusters |
-| [13. Troubleshooting](#13-troubleshooting) | | Known problems and their fixes |
-| [14. An agent for this lab](#14-an-agent-for-this-lab) | | The skill `ztp-lab` for Hermes |
+| [11. A RAG application on OpenShift AI](#11-a-rag-application-on-openshift-ai) | [24](#step-24-deploy-the-building-blocks) Building blocks · [25](#step-25-build-the-images) Images · [26](#step-26-run-the-ingestion-pipeline) Ingestion pipeline · [27](#step-27-chat-with-the-documentation) Chat · [28](#step-28-follow-the-notebook) Notebook | A chatbot that answers on the guides of this lab, with its sources |
+| [12. Monitor and debug](#12-monitor-and-debug) | | Where to look at each layer, from Git to the policies |
+| [13. Living with Git](#13-living-with-git) | | Change, add, remove clusters |
+| [14. Troubleshooting](#14-troubleshooting) | | Known problems and their fixes |
+| [15. An agent for this lab](#15-an-agent-for-this-lab) | | The skill `ztp-lab` for Hermes |
 
 ---
 
@@ -84,7 +85,7 @@ ZTP manages a cluster from the bare metal up, and every layer is a folder of thi
 | Workloads | What runs on the cluster: data science projects, workbenches, pipelines, inference services | `workloads/` (one folder per workload) | Argo CD of the hub, one Application per spoke (ApplicationSet + ACM Placement) |
 
 Changing any of them is a commit. The parts of this guide follow these layers: the hub (3), the bare
-metal and the cluster (4, 5, 9), the configuration (6, 8, 9), the workloads from Git (10).
+metal and the cluster (4, 5, 9), the configuration (6, 8, 9), the workloads from Git (10), an AI application (11).
 
 ### How it works: from one file to many objects
 
@@ -128,7 +129,7 @@ does not have. This version follows the current way:
 | Hub | SNO `hub-cluster.lab.test`, VM `sno-hub`, `10.17.3.10`, 16 vCPU / 48 GiB, OpenShift 5.0.1 |
 | First spoke | SNO `spoke01.lab.test`, VM `spoke01-node0`, `10.17.3.30`, 16 vCPU / 48 GiB, disks 120 GiB (system) + 100 GiB (LVM), OpenShift 5.0.1, Open Data Hub 2.35 |
 | Second spoke | SNO `spoke02.lab.test`, VM `spoke02-node0`, `10.17.3.31`, same size, OpenShift 4.22.22, OpenShift AI 3.5.4, S3 object storage (ODF 4.22 Multicloud Object Gateway) |
-| Third spoke | SNO `spoke03.lab.test`, VM `spoke03-node0`, same size and software as spoke02, the workload `rhoai-demo` (part 10), the four NICs of the hub: `ens3` `10.17.3.32` (lab-net), `bond2` = `ens4` + `ens5` on the Open vSwitch trunk with VLAN 21 `10.21.0.32`, `ens6` `192.168.122.32` (rhoso-ctlplane) |
+| Third spoke | SNO `spoke03.lab.test`, VM `spoke03-node0`, same size and software as spoke02, the workloads `rhoai-demo` (part 10) and `rag-demo` (part 11), the four NICs of the hub: `ens3` `10.17.3.32` (lab-net), `bond2` = `ens4` + `ens5` on the Open vSwitch trunk with VLAN 21 `10.21.0.32`, `ens6` `192.168.122.32` (rhoso-ctlplane) |
 | BMC | sushy-tools on the host, `http://10.17.3.1:8100`, one Redfish system per allowed VM |
 | Git | This repository on GitHub, read by Argo CD over HTTPS |
 | Credentials | Next to each other in the deepdive repository (folders ignored by Git): hub `kube/config-hub-cluster` and `credentials/pwd-hub-cluster`, each spoke `kube/config-<spoke>` and `credentials/pwd-<spoke>` (`scripts/spoke-credentials.sh`) |
@@ -146,7 +147,7 @@ siteconfig/   day 1, read by Argo CD: which clusters exist (ClusterImageSet + on
 policies/     day 2, read by Argo CD: the configuration of the clusters (PolicyGenerator)
 deployment/   the Argo CD objects that connect the hub to siteconfig/ and policies/
 scripts/      prepare-hub.sh, create-spoke-secrets.sh, bootstrap-gitops.sh, status.sh, spoke-credentials.sh,
-              rhoai-project.sh
+              rhoai-project.sh, llm-key-secret.sh, rag-ingest.sh
 skills/       ztp-lab, a skill that lets an AI agent drive this lab
 ```
 
@@ -1336,7 +1337,7 @@ Reference run (2026-12-07), from the push:
 | +3 min 15 | Waves 0 to 3: project, bucket, connection (Job, 8 s), model (Job, 16 s) |
 | +4 min | Wave 4: workbench, pipeline server, runtime; then wave 5, the inference service |
 
-The first run in the lab then met a few problems, described in [part 13](#13-troubleshooting) (CPU of the
+The first run in the lab then met a few problems, described in [part 14](#14-troubleshooting) (CPU of the
 single node, annotation of the connection, hooks of Argo CD): the files of the repository are the
 corrected ones. Expected at the end:
 
@@ -1608,7 +1609,224 @@ oc -n redhat-ods-applications get imagestreams -l opendatahub.io/notebook-image=
 
 ---
 
-## 11. Monitor and debug
+## 11. A RAG application on OpenShift AI
+
+A chatbot that answers questions on the guides of this lab (the README of this repository and the docs of
+assisted-installer-deepdive), with the passages it used as sources: retrieval-augmented generation (RAG).
+Each piece of it is a feature of OpenShift AI or OpenShift, and every object is in Git, in
+[`workloads/rag-demo`](workloads/rag-demo/).
+
+```mermaid
+graph LR
+  GH[GitHub: guides of the lab] --> P1
+  subgraph PIPE [Pipeline server: rag-ingest]
+    P1[fetch documents] --> P2[chunk] --> P3[embed and store]
+  end
+  P1 --> S3[(bucket rag-demo)]
+  P3 --> EMB[embeddings: multilingual-e5-small, KServe + vLLM CPU]
+  P3 --> DB[(PostgreSQL + pgvector)]
+  U[user] --> APP[rag-chat: Gradio]
+  APP --> EMB
+  APP --> DB
+  APP --> LLM[external LLM: vLLM on GPUs]
+  WB[workbench: notebook step by step] --> EMB
+  WB --> DB
+  WB --> LLM
+```
+
+| Piece | Object | Feature shown |
+| --- | --- | --- |
+| Project `rag-demo` | Namespace, label `opendatahub.io/dashboard` | data science project |
+| Bucket `rag-demo` | ObjectBucketClaim + connection `s3-rag-demo` | connection to S3 (Multicloud Object Gateway) |
+| Embedding model | InferenceService `embeddings`, runtime vLLM CPU, model `intfloat/multilingual-e5-small` copied into the bucket | model serving (KServe RawDeployment), OpenAI API `/v1/embeddings` |
+| Vector database | PostgreSQL 16 of Red Hat with pgvector 0.8, password generated on the spoke | a database next to the models |
+| Ingestion | DataSciencePipelinesApplication + pipeline `rag-ingest` (Kubeflow Pipelines v2) | data science pipelines: runs, artifacts and logs in the dashboard |
+| Images | BuildConfigs `rag-chat-base`, `rag-pipeline-base`, pushed into the internal registry | OpenShift Builds |
+| Chat | Deployment `rag-chat` (Gradio), Route | an application of the project |
+| Explanation | Notebook `workbench`, notebook `rag-demo/rag-walkthrough.ipynb` | workbench |
+| Generation | Service `remote-llm` (part 10, step 22) | external model |
+
+The spoke runs it next to the workload `rhoai-demo`: with the demo, the node has 70 % of its CPU and 58 % of
+its memory requested. It runs on spoke03 enlarged to 28 vCPU / 96 GiB, with the hub off (part 2).
+
+### Step 24. Deploy the building blocks
+
+The internal registry first (a bare metal cluster has none), then the workload. While the hub is off,
+`oc apply` replaces Argo CD; the sync waves of the files only matter for Argo CD, and the objects converge
+without them (Jobs wait for the bucket, pods restart until their Secret exists).
+
+```bash
+export KUBECONFIG=/opt/assisted-installer-deepdive/kube/config-spoke03
+CLUSTER_NAME=spoke03 /opt/assisted-installer-deepdive/scripts/registry-setup.sh lvm
+oc kustomize workloads/rag-demo | oc apply --server-side --force-conflicts --field-manager=rag-demo -f -
+scripts/llm-key-secret.sh spoke03 rag-demo         # the key of the external LLM, in the project
+oc -n rag-demo get job,isvc,dspa,pods
+```
+
+Expected after a few minutes:
+
+```text
+NAME                               STATUS     COMPLETIONS
+job.batch/embedding-model-upload   Complete   1/1
+job.batch/rag-db-secret            Complete   1/1
+job.batch/s3-connection            Complete   1/1
+NAME                                         URL                                                    READY
+inferenceservice.serving.kserve.io/embeddings   http://embeddings-predictor.rag-demo.svc.cluster.local   True
+```
+
+A query of the embedding model, from any pod of the cluster:
+
+```python
+import requests, math
+u = "http://embeddings-predictor.rag-demo.svc.cluster.local:8080/v1/embeddings"
+texts = ["query: Comment ajouter un cluster spoke ?",
+         "passage: To add a spoke, copy a folder of siteconfig/, change names, IP, MAC and BMC, ...",
+         "passage: The OpenShift AI dashboard is served behind the data-science-gateway."]
+v = [d["embedding"] for d in requests.post(u, json={"model": "embeddings", "input": texts}).json()["data"]]
+```
+
+```text
+HTTP 200 | 0.03 s for 3 texts
+dimension: 384
+question FR vs relevant passage (EN): 0.881
+question FR vs unrelated passage (EN): 0.733
+```
+
+A question in French finds a passage in English: the model is multilingual.
+
+### How it works: an embedding model on CPU
+
+[`embeddings.yaml`](workloads/rag-demo/embeddings.yaml) holds three objects: a Job that copies the model from
+Hugging Face into the bucket (470 MB of weights), the ServingRuntime `vllm-cpu` (taken from the template
+`vllm-cpu-x86-runtime-template` of OpenShift AI, vLLM 0.24), and the InferenceService. vLLM recognises an
+embedding model by itself (`Resolved --runner auto to --runner pooling`, architecture BertModel). Three settings
+matter on CPU:
+
+- `--gpu-memory-utilization=0.5`: on CPU, the share of the container memory vLLM reserves. The default, 0.92,
+  is more than what is free at startup: `Available memory on node 0 (5.42/8.0 GiB) on startup is less than
+  desired CPU memory utilization (0.92, 7.36 GiB)`.
+- `VLLM_CPU_OMP_THREADS_BIND=0-3`: vLLM binds its OpenMP threads to every core of the node (27 here); the
+  container has 4.
+- `truncate_prompt_tokens` in the requests (the pipeline sets it to 510): E5 reads 512 tokens, and vLLM answers
+  `400 Bad Request` to a longer input instead of truncating it.
+
+The Service of a RawDeployment InferenceService is **headless** on OpenShift AI 3.x: its name resolves to the
+pod, and the port it announces (80) leads nowhere. The URL uses the port of the container:
+`http://embeddings-predictor.rag-demo.svc.cluster.local:8080`.
+
+### Step 25. Build the images
+
+[`builds.yaml`](workloads/rag-demo/builds.yaml) builds two images on the spoke, from inline Dockerfiles, into the
+internal registry: `rag-chat-base` (Gradio, OpenAI client, psycopg) for the app, `rag-pipeline-base` (kfp,
+requests, boto3, psycopg) for the steps of the pipeline. They hold the libraries only; the code stays in Git.
+The first build starts when the BuildConfig is created; after a change of a Dockerfile:
+
+```bash
+oc -n rag-demo start-build rag-pipeline-base --follow
+oc -n rag-demo get builds,istag
+```
+
+```text
+rag-chat-base-1       Complete
+rag-pipeline-base-2   Complete
+rag-chat-base:latest       image-registry.openshift-image-registry.svc:5000/rag-demo/rag-chat-base@sha256:a75692...
+rag-pipeline-base:latest   image-registry.openshift-image-registry.svc:5000/rag-demo/rag-pipeline-base@sha256:6c4279...
+```
+
+A new image of `rag-chat-base` redeploys the app (annotation `image.openshift.io/triggers` on the
+Deployment). The steps of the pipeline start without installing anything (`install_kfp_package=False`, kfp is
+in the image).
+
+### Step 26. Run the ingestion pipeline
+
+[`pipelines/rag_ingest.py`](workloads/rag-demo/pipelines/rag_ingest.py) is a Kubeflow Pipelines v2 pipeline in
+three steps; `rag_ingest.yaml` is its compiled form (`python3 rag_ingest.py`, with `kfp` and `kfp-kubernetes`).
+[`scripts/rag-ingest.sh`](scripts/rag-ingest.sh) uploads it to the pipeline server of the project, starts a run
+and waits, through the API the dashboard uses:
+
+```bash
+scripts/rag-ingest.sh spoke03
+```
+
+```text
+pipeline server: https://ds-pipeline-dspa-rag-demo.apps.spoke03.lab.test
+pipeline rag-ingest: uploaded
+run 5a9e293c-077f-4d2c-9552-de276b2bfc64 started
+run state: SUCCEEDED
+  fetch-documents: SUCCEEDED
+  chunk-documents: SUCCEEDED
+  embed-and-store: SUCCEEDED
+```
+
+| Step | Does | In the reference run |
+| --- | --- | --- |
+| `fetch-documents` | README.md and docs/*.md of the two repositories (GitHub API), copied into the bucket (`docs/`) | 16 documents |
+| `chunk-documents` | split by Markdown headings, then pieces of 1200 characters overlapping by 200; each keeps the path of its headings as a title | 324 chunks |
+| `embed-and-store` | vectors from the served model (prefix `passage: `), a fresh table `rag_chunks` with an HNSW index (cosine) | 324 vectors of 384 dimensions |
+
+The run, its graph, its logs and its artifacts are in the dashboard (project `rag-demo` > Pipelines). The
+secrets of the steps (bucket, database) come from Kubernetes Secrets (`kubernetes.use_secret_as_env`), never
+from the pipeline definition. Run it again when the guides change: it rebuilds the table.
+
+### Step 27. Chat with the documentation
+
+```bash
+oc -n rag-demo get route rag-chat -o jsonpath='https://{.spec.host}{"\n"}'
+```
+
+`https://rag-chat-rag-demo.apps.spoke03.lab.test`: a chat page. A question of the reference run:
+
+```text
+QUESTION: Comment le hub démarre-t-il un spoke sans console, et quel BMC utilise le lab ?
+  passage 1: 0.83 | GitOps Zero Touch Provisioning on a single KVM host > 8. Replace the c... | README.md
+  passage 2: 0.83 | GitOps Zero Touch Provisioning on a single KVM host > 4. The bare meta... | README.md
+  passage 3: 0.83 | A SNO hub for GitOps ZTP > What comes next | docs/12-sno-hub.md
+  ...
+RÉPONSE (3.5 s):
+Le hub démarre le spoke en insérant un média virtuel [2]. Le lab utilise un BMC émulé par `sushy-tools` [3].
+
+Sources
+[1] GitOps Zero Touch Provisioning on a single KVM host > 8. Replace the cluster > Step 12. ...
+[2] GitOps Zero Touch Provisioning on a single KVM host > 4. The bare metal > Step 3. Create the spoke machine
+[3] A SNO hub for GitOps ZTP > What comes next
+```
+
+[`app/app.py`](workloads/rag-demo/app/app.py): the question is embedded (prefix `query: `), the 5 nearest
+chunks come from pgvector (`ORDER BY embedding <=> query`), and the LLM answers from them only, citing them. The
+app enforces the rule of the shared LLM server: at most 2 requests at a time, none between 23:00 and 06:30
+(Paris time). During those hours it answers with the passages it found, without the LLM: the retrieval half of
+RAG still works at night.
+
+### Step 28. Follow the notebook
+
+In the dashboard, project `rag-demo` > Workbenches > `workbench` > Open, then `rag-demo/rag-walkthrough.ipynb`
+(read only: copy it to change it). The same RAG in four cells: embed the question, search pgvector in SQL, build
+the prompt, call the LLM on its OpenAI API. The last cell of the reference run:
+
+```text
+The hub reaches the BMC of the server via metal3 (Ironic), which talks to the BMC to manage power, boot device,
+and virtual media [4].
+```
+
+### How it works: from a demo to GitOps
+
+The demo was deployed with `oc apply` because the hub was off. The files are ready for Argo CD (sync waves,
+Jobs as ordinary resources, secrets generated on the spoke), but three things remain to do before an
+ApplicationSet deploys `workloads/rag-demo` like `workloads/rhoai-demo` (part 10):
+
+- the AppProject `ztp-workloads` and the ClusterPermission of Argo CD must allow the new kinds (Deployment,
+  Route, BuildConfig, ImageStream, the namespace `rag-demo`);
+- the Application must ignore the `image` of the Deployment `rag-chat`, which the image trigger owns (the same
+  conflict appeared with `oc apply`: `conflict with "openshift-controller-manager" ... .containers[name="chat"].image`);
+- the pipeline run is an action, not a state: a Job or a scheduled run would start it after a sync.
+
+The two settings of the spoke the demo needed are already in Git, in the profile `sno-rhoai`: more memory for
+the backing store of NooBaa (`source-crs/odf-mcg/backingstore-resources.yaml`) and the internal registry
+(policy `sno-rhoai-registry`, wave 65).
+
+---
+
+## 12. Monitor and debug
 
 A ZTP installation crosses six layers, and each one has its own objects, status and logs. When something
 stalls, find the first layer that is not done, from top to bottom: `scripts/status.sh <cluster>` prints
@@ -1775,7 +1993,7 @@ oc --kubeconfig /opt/assisted-installer-deepdive/kube/config-spoke03 adm must-ga
 
 ---
 
-## 12. Living with Git
+## 13. Living with Git
 
 Everything goes through commits; Argo CD and TALM do the rest.
 
@@ -1809,7 +2027,7 @@ spec:
 
 ---
 
-## 13. Troubleshooting
+## 14. Troubleshooting
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
@@ -1836,7 +2054,15 @@ spec:
 | A Service without selector points nowhere; its EndpointSlice (or Endpoints) is in Git, the Application is `Synced`, but the object does not exist | Argo CD excludes Endpoints and EndpointSlices by default | An ExternalName Service to a DNS name (`remote-llm.yaml`), or change `resourceExclusions` of Argo CD |
 | The external model answers 401 | No key, or an old one: the workbench reads `OPENAI_API_KEY` at startup | `scripts/llm-key-secret.sh <spoke>`, then restart the workbench |
 | The external model does not answer at all from a pod | The Tailscale router of the LAN is down, or the tailnet does not route to the machine; or `llm-tunnel.lab.test` has an old address | `curl http://llm-tunnel.lab.test:8090/health` from the host; `getent hosts <machine>.<tailnet>.ts.net` and `/etc/dnsmasq.d/ztp-llm-tunnel.conf` |
-| Policies stay `inform` and never apply | No ClusterGroupUpgrade: the cluster already has `ztp-done`, or the policies are not in a `ztp*` namespace | Create a ClusterGroupUpgrade (part 12) |
+| Uploads of large files into a bucket fail: `InvalidBucketState` on `UploadPart`; backing store `Rejected`, `ALL_NODES_OFFLINE` | The pod of the default backing store of NooBaa is `OOMKilled` (400 MiB by default) | More memory in `spec.pvPool.resources` of the BackingStore (`source-crs/odf-mcg/backingstore-resources.yaml`) |
+| vLLM on CPU does not start: `Available memory on node 0 ... is less than desired CPU memory utilization (0.92 ...)` | On CPU, `--gpu-memory-utilization` is the share of the container memory vLLM reserves | `--gpu-memory-utilization=0.5` (or less) in the InferenceService |
+| `Connection refused` on the Service of an InferenceService | RawDeployment Services are headless on OpenShift AI 3.x: no port translation | Use the port of the container (`:8080` for vLLM, `:8888` for OVMS) |
+| Embeddings: `400 Bad Request` from vLLM | An input longer than the model reads (512 tokens for E5) | `"truncate_prompt_tokens": 510` in the request, or smaller chunks |
+| A workbench stays `ContainerCreating`: `configmap "<name>" not found` | kustomize adds a hash to generated ConfigMaps and does not rewrite the references in custom resources (Notebook) | `disableNameSuffixHash: true` for that generator |
+| `oc apply --server-side`: `conflict with "openshift-controller-manager" ... .image` | The image trigger of the Deployment owns the field | `--force-conflicts` once; in Argo CD, ignore that field |
+| A BuildConfig changed but no build started | The trigger `ConfigChange` fires only when the BuildConfig is created | `oc start-build <name> --follow` |
+| A podman container on the host does not resolve `*.lab.test` | Its own network namespace has no access to the DNS of the host | `podman run --network host` |
+| Policies stay `inform` and never apply | No ClusterGroupUpgrade: the cluster already has `ztp-done`, or the policies are not in a `ztp*` namespace | Create a ClusterGroupUpgrade (part 13) |
 
 To start over: remove `spoke01` from `siteconfig/kustomization.yaml` (or delete the ClusterInstance),
 wait until the objects of its namespace are gone, then `terraform -chdir=lab/terraform/spoke destroy`
@@ -1844,7 +2070,7 @@ and `apply`, and `lab/setup-sushy.sh` again for the new UUID.
 
 ---
 
-## 14. An agent for this lab
+## 15. An agent for this lab
 
 [`skills/ztp-lab`](skills/ztp-lab/README.md) is a skill ([agentskills.io](https://agentskills.io) format)
 that lets an AI agent such as Hermes run this guide for you: state of the lab, prepare the hub, add,
