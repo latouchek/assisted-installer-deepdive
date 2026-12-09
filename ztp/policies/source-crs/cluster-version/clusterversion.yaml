@@ -10,6 +10,9 @@ kind: ClusterVersion
 metadata:
   name: version
 spec:
+  # TALM refuses a ClusterVersion policy without upstream, channel and version (or an image):
+  # Validated=InvalidPlatformImage on the ClusterGroupUpgrade. The update service of Red Hat:
+  upstream: https://api.openshift.com/api/upgrades_info/v1/graph
   channel: stable-5.0
   desiredUpdate:
     version: 5.0.4
