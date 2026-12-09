@@ -8,6 +8,7 @@ resources:
   - project.yaml
   - bucket.yaml
   - remote-llm.yaml
+  - llm-relay.yaml
   - s3-connection-job.yaml
   - vector-db.yaml
   - embeddings.yaml
