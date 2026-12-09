@@ -77,7 +77,7 @@ if ai_ready; then
   [ -z "$(cluster_id_by_name "$CLUSTER_NAME")" ] && ok "no cluster named $CLUSTER_NAME" \
     || ko "a cluster named $CLUSTER_NAME already exists (scripts/destroy-cluster.sh $TOPO)"
 else
-  ko "assisted-service not reachable at $AI_URL (cd assisted-installer && podman play kube --configmap configmap.yml pod.yml)"
+  ko "assisted-service not reachable at $AI_URL (scripts/ai-pod.sh up)"
 fi
 
 # VMs

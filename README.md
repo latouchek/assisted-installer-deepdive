@@ -219,7 +219,7 @@ a central installer.
 ### Step 6. Start the Assisted Installer
 
 ```bash
-(cd assisted-installer && podman play kube --configmap configmap.yml pod.yml)
+scripts/ai-pod.sh up        # = cd assisted-installer && podman play kube --configmap configmap.yml pod.yml
 ```
 
 The image-service downloads the RHCOS ISOs before it answers, which takes a few minutes. Expected,
@@ -748,6 +748,7 @@ In the order of this guide:
 | [06-destroy](docs/06-destroy.md) | Deleting a cluster with the API |
 | [11-okd-sno](docs/11-okd-sno.md) | OKD, the community distribution: release, SCOS boot image, operators that replace the Red Hat ones |
 | [12-sno-hub](docs/12-sno-hub.md) | A smaller SNO used as the hub that installs other clusters with GitOps ZTP |
+| [13-lab-subnet](docs/13-lab-subnet.md) | Another lab subnet, or a second lab host reachable from the first one |
 | [troubleshooting](docs/troubleshooting.md) | Problems met and their fixes |
 
 Repository layout:

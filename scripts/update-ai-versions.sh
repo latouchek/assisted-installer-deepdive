@@ -102,7 +102,7 @@ log "Updated $CM"
 
 if [ $RESTART = 0 ]; then
   echo "Restart the pod to use it (it forgets every cluster it holds):"
-  echo "  cd assisted-installer && podman play kube --down pod.yml && podman play kube --configmap configmap.yml pod.yml"
+  echo "  scripts/ai-pod.sh restart"
   exit 0
 fi
 if ai_ready; then
@@ -110,8 +110,7 @@ if ai_ready; then
   [ "${N:-0}" = 0 ] || die "the Assisted Installer holds $N cluster(s): destroy them first (scripts/destroy-cluster.sh), or restart by hand"
 fi
 log "Restarting the Assisted Installer pod (new images are pulled)"
-(cd "$REPO_DIR/assisted-installer" && podman play kube --down pod.yml >/dev/null 2>&1; podman play kube --configmap configmap.yml pod.yml) \
-  || die "podman play kube failed"
+"$REPO_DIR/scripts/ai-pod.sh" restart || die "scripts/ai-pod.sh restart failed"
 # The image-service downloads every ISO of OS_IMAGES before it answers
 wait_for 1200 "image-service ready (ISO downloads)" \
   bash -c "[ \"\$(curl -s -m5 -o /dev/null -w '%{http_code}' $IMAGE_SERVICE_URL/health)\" = 200 ]" \

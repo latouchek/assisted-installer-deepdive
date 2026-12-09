@@ -1,4 +1,5 @@
-# Secrets: never commit
+# Secrets and settings of this host: never commit
+config/local.env
 pull-secret.json
 *.pull-secret*
 kube/

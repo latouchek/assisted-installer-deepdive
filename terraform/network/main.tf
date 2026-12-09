@@ -2,6 +2,8 @@
 #
 #   lab-net            NAT, 10.17.3.0/24, no DHCP. OpenShift machine network: every node, API, Ingress.
 #                      The host (10.17.3.1) is the gateway, DNS (dnsmasq) and NTP (chronyd) of the lab.
+#                      Variables: lab_subnet_prefix (another /24, same value as LAB_SUBNET_PREFIX in
+#                      config/lab.env) and lab_forward_mode (open: reachable from other hosts, docs/13-lab-subnet.md).
 #   osp-trunk-network  Open vSwitch bridge ovsbr0. Port group vlan-native (default, untagged) or vlan-all
 #                      (trunk, VLANs 20-25). The SNO bonds two NICs on it (bond2): VLAN networks for
 #                      OVN-Kubernetes localnet / User Defined Networks, or OpenStack (RHOSO) networks.
@@ -33,14 +35,34 @@ provider "libvirt" {
   uri = "qemu:///system"
 }
 
+variable "lab_subnet_prefix" {
+  description = "First three bytes of lab-net (/24). The host takes .1. Same value as LAB_SUBNET_PREFIX in config/lab.env."
+  type        = string
+  default     = "10.17.3"
+  validation {
+    condition     = can(regex("^[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}$", var.lab_subnet_prefix))
+    error_message = "lab_subnet_prefix: three bytes, such as 10.17.4."
+  }
+}
+
+variable "lab_forward_mode" {
+  description = "Forward mode of lab-net: nat (default, unreachable from outside the host), open (routed, no firewall rule from libvirt: the host provides NAT to the Internet and the routes)."
+  type        = string
+  default     = "nat"
+  validation {
+    condition     = contains(["nat", "open", "route"], var.lab_forward_mode)
+    error_message = "lab_forward_mode: nat, open or route."
+  }
+}
+
 resource "libvirt_network" "lab" {
   name      = "lab-net"
   autostart = true
   forward = {
-    mode = "nat"
+    mode = var.lab_forward_mode
   }
   ips = [{
-    address = "10.17.3.1"
+    address = "${var.lab_subnet_prefix}.1"
     prefix  = 24
     family  = "ipv4"
   }]

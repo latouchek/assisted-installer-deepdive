@@ -147,6 +147,9 @@ curl -s http://10.17.3.1:8090/api/assisted-install/v2/openshift-versions | jq 'k
 Four containers: PostgreSQL, the UI (`http://10.17.3.1:8080`), `assisted-service` (REST API) and
 `assisted-image-service` (builds the discovery ISOs).
 
+`scripts/ai-pod.sh up|down|restart` runs the same commands, with `SERVICE_BASE_URL` taken from the lab
+subnet of the host ([docs/13-lab-subnet.md](13-lab-subnet.md)).
+
 What to know about `configmap.yml`:
 
 - **No persistent volume, on purpose.** The images are `:latest` and move fast: every
