@@ -4,6 +4,8 @@
 #
 # Usage: scripts/day2.sh <sno|sno-ai|compact|compact-ai>
 #
+#   0. DAY2_UPDATE:           update to the latest recommended version of the channel (update-cluster.sh):
+#                             latest (default), or no to stay on the installed release
 #   1. all clusters:          clean up an image-pruner job that failed during the installation
 #   2. odf in OLM_OPERATORS:  wait for the StorageCluster, DAY2_ODF_PROFILE (lean|balanced|performance),
 #                             Ceph HEALTH_OK, ocs-storagecluster-ceph-rbd default StorageClass if none
@@ -26,14 +28,23 @@ set -o pipefail
 SCRIPTS="$(dirname "$(readlink -f "$0")")"
 source "$SCRIPTS/lib/common.sh"
 TOPO=${1:-}
-[ -n "$TOPO" ] || { sed -n '2,24p' "$0"; exit 2; }
+[ -n "$TOPO" ] || { sed -n '2,26p' "$0"; exit 2; }
 load_config "$TOPO"
 export KUBECONFIG="${KUBECONFIG:-$KUBE_DIR/config-$CLUSTER_NAME}"
 export CLUSTER_NAME
 oc whoami >/dev/null 2>&1 || die "oc is not logged in (KUBECONFIG=$KUBECONFIG)"
 ERRORS=0
 fail() { warn "$*"; ERRORS=$((ERRORS + 1)); }
-log "Day 2 for $CLUSTER_NAME ($TOPO): operators [${OLM_OPERATORS}], day-2 operators [${DAY2_OPERATORS:-}], OpenShift AI on day 2 ${DAY2_OPENSHIFT_AI:-no}, S3 ${DAY2_S3:-no}, registry ${DAY2_REGISTRY:-auto}"
+log "Day 2 for $CLUSTER_NAME ($TOPO): update ${DAY2_UPDATE:-latest}, operators [${OLM_OPERATORS}], day-2 operators [${DAY2_OPERATORS:-}], OpenShift AI on day 2 ${DAY2_OPENSHIFT_AI:-no}, S3 ${DAY2_S3:-no}, registry ${DAY2_REGISTRY:-auto}"
+
+#### 0. Update to the latest recommended version of the channel ####
+# The Assisted Installer installs the release of its configmap, often a few z-streams behind the channel.
+# First step, so that the rest of day 2 and the final check run on the version the cluster keeps.
+case "${DAY2_UPDATE:-latest}" in
+  latest) bash "$SCRIPTS/update-cluster.sh" "$TOPO" || fail "update to the latest version (update-cluster.sh) failed" ;;
+  no) log "Update skipped (DAY2_UPDATE=no): $(oc get clusterversion version -o jsonpath='{.status.desired.version}')" ;;
+  *) fail "DAY2_UPDATE=${DAY2_UPDATE}: expected latest or no" ;;
+esac
 
 #### 1. image-pruner job failed during the installation ####
 # The pruner CronJob runs daily at 00:00 UTC. If that falls during the installation (API not ready),
