@@ -123,6 +123,21 @@ spec:
                       - apiGroups: ["serving.kserve.io"]
                         resources: ["servingruntimes", "inferenceservices"]
                         verbs: ["create", "update", "patch", "delete"]
+                      - apiGroups: ["apps"]
+                        resources: ["deployments"]
+                        verbs: ["create", "update", "patch", "delete"]
+                      - apiGroups: ["route.openshift.io"]
+                        resources: ["routes", "routes/custom-host"]
+                        verbs: ["create", "update", "patch", "delete"]
+                      - apiGroups: ["build.openshift.io"]
+                        resources: ["buildconfigs"]
+                        verbs: ["create", "update", "patch", "delete"]
+                      - apiGroups: ["image.openshift.io"]
+                        resources: ["imagestreams"]
+                        verbs: ["create", "update", "patch", "delete"]
+                      - apiGroups: ["ogx.io"]
+                        resources: ["ogxservers"]
+                        verbs: ["create", "update", "patch", "delete"]
                   clusterRoleBinding:
                     subject:
                       kind: ServiceAccount
