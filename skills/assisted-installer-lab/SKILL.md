@@ -31,7 +31,7 @@ Run everything from `$REPO_DIR`, as root.
 | Item | Value |
 | --- | --- |
 | Assisted Installer | API `http://10.17.3.1:8090/api/assisted-install/v2`, UI `:8080`, image-service `:8888` |
-| Networks | libvirt `lab-net` 10.17.3.0/24, no DHCP, host = gateway/DNS/NTP `10.17.3.1` (another /24 on a host: `LAB_SUBNET_PREFIX` in `config/local.env`, every address follows, `docs/13-lab-subnet.md`); `osp-trunk-network` (Open vSwitch `ovsbr0`, VLANs 20-25, host = `10.<vlan>.0.1`); `rhoso-ctlplane` 192.168.122.0/24 (`terraform/network`, `docs/10-ovs-vlans.md`) |
+| Networks | libvirt `lab-net` 10.17.3.0/24, no DHCP, host = gateway/DNS/NTP `10.17.3.1` (another /24, or lab-net bridged on the LAN with `terraform/network/lan-bridge.sh`: `LAB_SUBNET_PREFIX`, `LAB_HOST_IP`, `SNO_IP` in `config/local.env`, `docs/13-lab-subnet.md`); `osp-trunk-network` (Open vSwitch `ovsbr0`, VLANs 20-25, host = `10.<vlan>.0.1`); `rhoso-ctlplane` 192.168.122.0/24 (`terraform/network`, `docs/10-ovs-vlans.md`) |
 | SNO | `hub-cluster.lab.test`, VM `sno-hub` = `10.17.3.10`, 24 vCPU / ~94 GiB, 4 NICs (`ens3` lab-net, `ens4`+`ens5` = `bond2` on the trunk, `ens6` rhoso-ctlplane; single NIC: `examples/sno-1nic`), default operators `lvm,nmstate` |
 | SNO AI (`sno-ai`) | same cluster and VM as SNO, `lvm,openshift-ai`, S3 on day 2 |
 | SNO hub (`sno-hub`) | same cluster and VM as SNO, OpenShift 5.0 (`HUB_OCP_VERSION`), 16 vCPU / 48 GiB, `lvm` only: the hub of the GitOps ZTP guide (github.com/latouchek/ztp-blog, `docs/12-sno-hub.md`) |
