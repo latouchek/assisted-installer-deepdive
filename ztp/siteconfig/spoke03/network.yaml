@@ -1,5 +1,5 @@
 # Network of the node of spoke03: four NICs, the network of the hub (README part 9).
-#   ens3          lab-net               machine network, 10.17.3.32, default route
+#   ens3          lab-net               machine network, 192.168.8.52 (lab-net bridged on the LAN, README part 16), default route via the router
 #   ens4 + ens5   osp-trunk-network     Open vSwitch trunk: the legs of bond2 (VLANs added by policies/bond2-trunk.yaml)
 #   ens6          rhoso-ctlplane        secondary network, 192.168.122.32
 # kustomization.yaml applies this file to the ClusterInstance as a JSON patch: it adds the field
@@ -34,7 +34,7 @@
             enabled: true
             dhcp: false
             address:
-              - ip: 10.17.3.32
+              - ip: 192.168.8.52
                 prefix-length: 24
           ipv6:
             enabled: false
@@ -89,10 +89,10 @@
       dns-resolver:
         config:
           server:
-            - 10.17.3.1
+            - 192.168.8.83                # dnsmasq of the spokes host
       routes:
         config:
           - destination: 0.0.0.0/0
-            next-hop-address: 10.17.3.1
+            next-hop-address: 192.168.8.1     # router of the LAN
             next-hop-interface: ens3
             table-id: 254
