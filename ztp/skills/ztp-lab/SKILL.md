@@ -1,7 +1,7 @@
 ---
 name: ztp-lab
 description: "Install, replace, watch, debug and remove OpenShift spoke clusters, their configuration and their workloads with GitOps Zero Touch Provisioning on the local KVM lab: a SNO hub (ACM, MCE, SiteConfig, TALM, OpenShift GitOps) installs spokes described in Git (ClusterInstance) on libvirt VMs whose BMC is emulated by sushy-tools, then applies their configuration with PolicyGenerator policies in TALM waves (LVM Storage, OpenShift AI or Open Data Hub, S3 object storage). Use when asked to prepare the ZTP hub, add/replace/remove a spoke, change a spoke's version or configuration, follow or debug a ZTP installation, check policies, or create OpenShift AI projects, connections and workbenches on a spoke through the API."
-version: 1.5.0
+version: 1.7.0
 author: ztp-blog
 platforms: [linux]
 prerequisites:
@@ -31,12 +31,14 @@ Run everything from `$REPO_DIR`, as root.
 
 | Item | Value |
 | --- | --- |
-| Hub | SNO `hub-cluster.lab.test`, VM `sno-hub`, `10.17.3.10`, OpenShift 5.0.1, 16 vCPU / 48 GiB, ACM 5.0 (`release-5.0`), GitOps `gitops-1.22`, TALM `stable` |
-| Spokes | one at a time. `spoke01` = `10.17.3.30`, OpenShift 5.0.1, profile `sno-odh` (removed, folder kept, line commented); `spoke02` = `10.17.3.31`, OpenShift 4.22.22, `sno-rhoai` (removed, folder kept); `spoke03` = the network of the hub: `ens3` `10.17.3.32` (lab-net, MAC `ba:bb:cc:11:92:20`), `bond2` = `ens4`+`ens5` active-backup on the trunk `osp-trunk-network`/`vlan-all` with VLAN 21 `10.21.0.32` (added by policy), `ens6` `192.168.122.32` (rhoso-ctlplane); labels `ztp-profile=sno-rhoai` + `ztp-network=bond2-trunk`, OpenShift 4.22.22. VMs `<spoke>-node0`, 16 vCPU / 48 GiB, disks vda 120 GiB + vdb 100 GiB (LVM) |
-| BMC | sushy-tools (service `sushy-tools`, Quadlet), `http://10.17.3.1:8100`, user `admin`, password `/etc/sushy/bmc-password` (never print it). Address in Git: `redfish-virtualmedia+http://10.17.3.1:8100/redfish/v1/Systems/<vm-name>` |
+| Hosts | two, on the LAN `192.168.8.0/24` (router `192.168.8.1`), `lab-net` bridged on `br0` on both (README part 16): **hub host** `192.168.8.80` (VM `sno-hub`, its Assisted Installer, `/opt/assisted-installer-deepdive` with `config/local.env`, reached with `ssh root@192.168.8.80`); **spokes host** `192.168.8.83` (spoke VMs, sushy-tools, this repo, the credentials). Run this skill on the spokes host |
+| Hub | SNO `hub-cluster.lab.test`, VM `sno-hub` on the hub host, `192.168.8.51`, OpenShift 5.0.1, 16 vCPU / 48 GiB, ACM 5.0 (`release-5.0`), GitOps `gitops-1.22`, TALM `stable` |
+| Spokes | one at a time. `spoke01` = `10.17.3.30`, OpenShift 5.0.1, profile `sno-odh` (removed, folder kept, line commented); `spoke02` = `10.17.3.31`, OpenShift 4.22.22, `sno-rhoai` (removed, folder kept); `spoke03` = the network of the hub: `ens3` `192.168.8.52` (lab-net bridged on the LAN, MAC `ba:bb:cc:11:92:20`, gateway the router, DNS and NTP `192.168.8.83`), `bond2` = `ens4`+`ens5` active-backup on the trunk `osp-trunk-network`/`vlan-all` with VLAN 21 `10.21.0.52` (added by policy), `ens6` `192.168.122.32` (rhoso-ctlplane); labels `ztp-profile=sno-rhoai` + `ztp-network=bond2-trunk`, OpenShift 4.22.22, OpenShift AI 3.6 Early Access (channel `beta`), workloads `rhoai-demo` and `rag-demo`. VMs `<spoke>-node0` on the spokes host, 16 vCPU / 48 GiB (spoke03: 28 vCPU / 96 GiB), disks vda 120 GiB + vdb 100 GiB (LVM) |
+| BMC | sushy-tools on the spokes host (service `sushy-tools`, Quadlet), `http://192.168.8.83:8100` (`SUSHY_LISTEN_IP=192.168.8.83 lab/setup-sushy.sh <vm>`), user `admin`, password `/etc/sushy/bmc-password` (never print it). Address in Git: `redfish-virtualmedia+http://192.168.8.83:8100/redfish/v1/Systems/<vm-name>` |
+| DNS | dnsmasq on each host (`lab/two-hosts/`): the hub host answers for `hub-cluster.lab.test`, the spokes host for the spokes (`/etc/dnsmasq.d/ztp-<spoke>.conf`) and forwards `hub-cluster` to the hub host. Laptop: `lab/two-hosts/dnsmasq-laptop.conf` |
 | Git | Argo CD Applications `clusters` (`siteconfig/`) and `policies` (`policies/`), repo and branch shown by `oc -n openshift-gitops get applications.argoproj.io -o custom-columns=APP:.metadata.name,REV:.spec.source.targetRevision` |
 | Credentials | hub: `/opt/assisted-installer-deepdive/kube/config-hub-cluster`, `.../credentials/pwd-hub-cluster`; spokes, same place and names: `kube/config-<spoke>`, `credentials/pwd-<spoke>`, written by `scripts/spoke-credentials.sh <spoke>` from the Secrets `<spoke>-admin-kubeconfig` / `<spoke>-admin-password` of the hub (run it after each install, `--remove` after a removal). Never print the passwords |
-| Memory | hub + one spoke = 96 GiB of 128: **one spoke at a time**; stop Ollama (`systemctl stop ollama`) before installing a spoke, after asking |
+| Memory | the spokes host (128 GiB) runs the spokes only: **one spoke at a time** at 28 vCPU / 96 GiB; stop Ollama (`systemctl stop ollama`) before installing a spoke, after asking. The hub host (93 GiB) runs the hub |
 
 ## Long steps: detached, polled
 
@@ -53,9 +55,9 @@ Normal plateaus: BareMetalHost `inspecting` ~7 min; AgentClusterInstall `finaliz
 ```bash
 oc get clusterversion; oc get mch -A; oc get managedcluster
 oc -n openshift-gitops get applications.argoproj.io
-virsh list --all; systemctl is-active sushy-tools
+virsh list --all; systemctl is-active sushy-tools; ssh root@192.168.8.80 virsh list --all
 ```
-If the hub is missing: deploy it with the skill `assisted-installer-lab` (`scripts/deploy-sno-hub.sh`, ~56 min).
+If the hub is missing: deploy it on the hub host with the skill `assisted-installer-lab` (`ssh root@192.168.8.80`, `cd /opt/assisted-installer-deepdive && scripts/deploy-sno-hub.sh`, ~56 min), then copy `kube/config-hub-cluster` and `credentials/pwd-hub-cluster` to the same paths on the spokes host.
 
 ### 1. Prepare the hub (once, idempotent)
 `scripts/prepare-hub.sh` (~10 min): operators, MultiClusterHub with SiteConfig, AgentServiceConfig, metal3
@@ -97,12 +99,18 @@ After `ztp-done`, store the credentials: `scripts/spoke-credentials.sh <spoke>`,
   Software labels `ztp-profile`, network label `ztp-network` (`policies/bond2-trunk.yaml`: NMState operator
   wave 70, NMState 80, VLAN 21 on bond2 wave 90, address derived on the spoke from the node address).
 - Generators: `policies/sno-odh.yaml` (OpenShift 5.0: LVMS `stable-5.0`, Open Data Hub 2.35 from the 4.22
-  community catalog), `policies/sno-rhoai.yaml` (OpenShift 4.22: LVMS `stable-4.22`, RHOAI `stable-3.x`, DSC v2,
-  ODF MCG standalone for S3). Waves = annotation `ran.openshift.io/ztp-deploy-wave`; policies stay `inform`.
+  community catalog), `policies/sno-rhoai.yaml` (OpenShift 4.22: LVMS `stable-4.22`, RHOAI `beta` = 3.6 EA, DSC v2,
+  ODF MCG standalone for S3). **Wave 5 of each profile = `<profile>-cluster-version`**: ClusterVersion with
+  `upstream`, channel and target release (`stable-4.22` / `4.22.25`, `stable-5.0` / `5.0.4`), compliant when the history
+  shows it `Completed`: every new spoke is updated before its operators. A newer release = check it is recommended
+  (`oc adm upgrade` on a spoke), change `desiredUpdate` and `status.history` in the generator, commit, then a CGU. Waves = annotation `ran.openshift.io/ztp-deploy-wave`; policies stay `inform`.
 - Render locally before pushing (plugin from the ACM image, README part 6). Channels follow the catalog of the
   spoke's version: check with `oc get packagemanifest <pkg> -n openshift-marketplace` on the spoke.
 - New or changed policies on a cluster that is already `ztp-done` are not enforced by themselves: create a
-  `ClusterGroupUpgrade` in `ztp-install` listing them (README part 13), and watch it.
+  `ClusterGroupUpgrade` in `ztp-install` listing them (README part 13), and watch it. Keep its name short
+  (`<spoke>-update`): TALM names its Placement `<cgu>-<policy>-placement-xxxxx`, and over 63 characters no cluster is
+  ever selected (policy stays `inform`). Update of a SNO: `timeout: 120`, ~1 h. The hub itself: deepdive
+  `scripts/update-cluster.sh sno-hub` on the hub host (step 0 of its day 2).
 
 ### Network of a spoke (README part 9)
 Install-time network = `siteconfig/<spoke>/network.yaml`, a JSON patch (`/spec/nodes/0/nodeNetwork`) that
