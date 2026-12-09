@@ -8,6 +8,7 @@
 #   spoke      default spoke03
 #   pipeline   rag-ingest (default: chunks and vectors written by the pipeline into pgvector)
 #              rag-ingest-ogx (files and vector store of the OGX server of OpenShift AI)
+#              law-ingest (French codes, one document per article: docs/law-rag-api.md)
 #   example    scripts/rag-ingest.sh spoke03 rag-ingest-ogx vector_store=lab-guides
 # Needs the credentials of the spoke (scripts/spoke-credentials.sh) and podman (the kfp client runs in a container).
 set -euo pipefail
@@ -20,7 +21,15 @@ KUBE=$CREDS/kube/config-$SPOKE
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 [ -s "$KUBE" ] || { echo "no kubeconfig $KUBE: scripts/spoke-credentials.sh $SPOKE" >&2; exit 1; }
 [ -s "$HERE/workloads/rag-demo/pipelines/$PACKAGE" ] || { echo "no pipeline workloads/rag-demo/pipelines/$PACKAGE" >&2; exit 1; }
-ARGS=$(python3 -c 'import json,sys; print(json.dumps(dict(a.split("=", 1) for a in sys.argv[1:])))' "$@")
+# parameter=value; a value that is valid JSON (a list, a number) is passed decoded: 'codes=["code-civil"]'
+ARGS=$(python3 -c '
+import json, sys
+def value(v):
+    try:
+        return json.loads(v)
+    except ValueError:
+        return v
+print(json.dumps({k: value(v) for k, v in (a.split("=", 1) for a in sys.argv[1:])}))' "$@")
 
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT; chmod 700 "$WORK"
 API=$(oc --kubeconfig "$KUBE" whoami --show-server)
@@ -52,7 +61,7 @@ exp = client.create_experiment("rag-demo")
 run = client.create_run_from_pipeline_package(package, arguments=arguments, run_name=f"{name}-{version}",
                                               experiment_id=exp.experiment_id)
 print(f"run {run.run_id} started")
-done = client.wait_for_run_completion(run.run_id, timeout=3600)
+done = client.wait_for_run_completion(run.run_id, timeout=3 * 3600)  # law-ingest: about an hour
 print(f"run state: {done.state}")
 for task in (done.run_details.task_details or []):
     if task.display_name and not task.display_name.startswith(("root", "executor")):

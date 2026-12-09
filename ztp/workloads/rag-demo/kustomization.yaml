@@ -12,16 +12,19 @@ resources:
   - s3-connection-job.yaml
   - vector-db.yaml
   - embeddings.yaml
+  - embeddings-bge-m3.yaml
   - pipeline-server.yaml
   - builds.yaml
   - chat-app.yaml
   - workbench.yaml
   - ogx-server.yaml
+  - law-ogx.yaml
 # The code of the chat app, from app/app.py: a new ConfigMap (and a rollout) at each change of the file
 configMapGenerator:
   - name: rag-notebooks
     files:
       - notebooks/rag-walkthrough.ipynb
+      - notebooks/law-rag-api.ipynb
     options:
       # A Notebook is a custom resource: kustomize does not rewrite its references to the hashed name
       disableNameSuffixHash: true

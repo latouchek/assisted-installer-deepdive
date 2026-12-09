@@ -1,0 +1,333 @@
+# PIPELINE DEFINITION
+# Name: law-ingest
+# Description: French codes (Légifrance via Hugging Face) -> one document per article -> OGX vector store
+# Inputs:
+#    codes: list [Default: ['code-securite-interieure', 'code-entree-sejour-etrangers-droit-asile', 'code-relations-public-administration', 'code-collectivites-territoriales', 'code-electoral', 'code-penal', 'code-procedure-penale', 'code-route', 'code-civil', 'code-defense', 'code-justice-administrative']]
+#    embedding_model: str [Default: 'vllm-embedding/embeddings-bge-m3']
+#    mode: str [Default: 'replace']
+#    ogx_url: str [Default: 'http://law-ogx-service.rag-demo.svc.cluster.local:8321']
+#    vector_store: str [Default: 'codes-juridiques']
+#    workers: int [Default: 16.0]
+components:
+  comp-fetch-codes:
+    executorLabel: exec-fetch-codes
+    inputDefinitions:
+      parameters:
+        codes:
+          parameterType: LIST
+        in_force_only:
+          defaultValue: true
+          isOptional: true
+          parameterType: BOOLEAN
+    outputDefinitions:
+      artifacts:
+        articles:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        Output:
+          parameterType: NUMBER_INTEGER
+  comp-index-articles:
+    executorLabel: exec-index-articles
+    inputDefinitions:
+      artifacts:
+        articles:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        chunk_tokens:
+          defaultValue: 300.0
+          isOptional: true
+          parameterType: NUMBER_INTEGER
+        embedding_model:
+          parameterType: STRING
+        mode:
+          defaultValue: replace
+          isOptional: true
+          parameterType: STRING
+        ogx_url:
+          parameterType: STRING
+        overlap_tokens:
+          defaultValue: 50.0
+          isOptional: true
+          parameterType: NUMBER_INTEGER
+        vector_store:
+          parameterType: STRING
+        workers:
+          defaultValue: 16.0
+          isOptional: true
+          parameterType: NUMBER_INTEGER
+    outputDefinitions:
+      parameters:
+        Output:
+          parameterType: NUMBER_INTEGER
+deploymentSpec:
+  executors:
+    exec-fetch-codes:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - fetch_codes
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef fetch_codes(codes: list, articles: dsl.Output[dsl.Dataset], in_force_only:\
+          \ bool = True) -> int:\n    \"\"\"Parquet files of the codes -> one JSON\
+          \ line per article, with the fields the index needs.\"\"\"\n    import datetime\n\
+          \    import html\n    import io\n    import json\n    import os\n\n    import\
+          \ boto3\n    import pyarrow.parquet as pq\n    import requests\n\n    s3\
+          \ = boto3.client(\"s3\", endpoint_url=os.environ[\"AWS_S3_ENDPOINT\"], region_name=\"\
+          us-east-1\")\n    bucket = os.environ[\"AWS_S3_BUCKET\"]\n    total = 0\n\
+          \    with open(articles.path, \"w\") as out:\n        for code in codes:\n\
+          \            meta = requests.get(f\"https://huggingface.co/api/datasets/louisbrulenaudet/{code}\"\
+          , timeout=60).json()\n            files = [s[\"rfilename\"] for s in meta.get(\"\
+          siblings\", []) if s[\"rfilename\"].endswith(\".parquet\")]\n          \
+          \  kept = 0\n            for name in files:\n                url = f\"https://huggingface.co/datasets/louisbrulenaudet/{code}/resolve/main/{name}\"\
+          \n                data = requests.get(url, timeout=300).content\n      \
+          \          s3.put_object(Bucket=bucket, Key=f\"sources/legal/{code}/{os.path.basename(name)}\"\
+          , Body=data)\n                for row in pq.read_table(io.BytesIO(data)).to_pylist():\n\
+          \                    text = (row.get(\"texte\") or \"\").strip()\n     \
+          \               if not text or row.get(\"nature\") not in (None, \"Article\"\
+          ):\n                        continue\n                    if in_force_only\
+          \ and row.get(\"etat\") != \"VIGUEUR\":\n                        continue\n\
+          \                    try:\n                        since = datetime.datetime.fromtimestamp(int(row[\"\
+          dateDebut\"]) / 1000, datetime.UTC).date()\n                    except (TypeError,\
+          \ ValueError, KeyError):\n                        since = None\n       \
+          \             out.write(json.dumps({\n                        \"code\":\
+          \ row.get(\"title_main\") or code, \"slug\": code, \"num\": row.get(\"num\"\
+          ) or \"\",\n                        \"ref\": row.get(\"ref\") or \"\", \"\
+          legiarti\": row.get(\"id\") or \"\",\n                        \"path\":\
+          \ html.unescape(row.get(\"fullSectionsTitre\") or \"\"),\n             \
+          \           \"section\": html.unescape(row.get(\"sectionParentTitre\") or\
+          \ \"\"),\n                        \"since\": since.isoformat() if since\
+          \ else \"\", \"text\": text}, ensure_ascii=False) + \"\\n\")\n         \
+          \           kept += 1\n            print(f\"{code}: {kept} articles kept,\
+          \ Parquet copied to s3://{bucket}/sources/legal/{code}/\")\n           \
+          \ total += kept\n    print(f\"{total} articles\")\n    return total\n\n"
+        image: image-registry.openshift-image-registry.svc:5000/rag-demo/rag-pipeline-base:latest
+    exec-index-articles:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - index_articles
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef index_articles(articles: dsl.Input[dsl.Dataset], ogx_url: str,\
+          \ vector_store: str, embedding_model: str,\n                   mode: str\
+          \ = \"replace\", workers: int = 16, chunk_tokens: int = 300, overlap_tokens:\
+          \ int = 50) -> int:\n    \"\"\"One file per article in the vector store,\
+          \ recorded in a manifest kept in the bucket.\n\n    mode replace      the\
+          \ articles of these codes indexed before are removed, then all are indexed\
+          \ again\n    mode add-missing  only the articles not in the manifest yet\
+          \ are indexed (enrich the base, or finish a run)\n\n    The manifest (indexes/<store>/manifest.jsonl:\
+          \ L\xE9gifrance id, OGX file id, code, number) is the record of what the\n\
+          \    store holds: listing the files of a store of 28 000 files through the\
+          \ API takes minutes per page with OGX 1.4.\n    \"\"\"\n    import concurrent.futures\
+          \ as cf\n    import json\n    import os\n    import time\n\n    import boto3\n\
+          \    import requests\n\n    api = ogx_url.rstrip(\"/\") + \"/v1\"\n    s3\
+          \ = boto3.client(\"s3\", endpoint_url=os.environ[\"AWS_S3_ENDPOINT\"], region_name=\"\
+          us-east-1\")\n    bucket, key = os.environ[\"AWS_S3_BUCKET\"], f\"indexes/{vector_store}/manifest.jsonl\"\
+          \n    rows = [json.loads(line) for line in open(articles.path)]\n    codes\
+          \ = sorted({r[\"code\"] for r in rows})\n\n    stores = [s for s in requests.get(f\"\
+          {api}/vector_stores\", params={\"limit\": 100}, timeout=60).json()[\"data\"\
+          ]\n              if s[\"name\"] == vector_store]\n    if stores:\n     \
+          \   store = stores[0][\"id\"]\n    else:\n        store = requests.post(f\"\
+          {api}/vector_stores\", timeout=60, json={\n            \"name\": vector_store,\
+          \ \"embedding_model\": embedding_model,\n            \"metadata\": {\"content\"\
+          : \"French codes, one document per article in force\"}}).json()[\"id\"]\n\
+          \        print(f\"vector store {vector_store} created: {store}\")\n    try:\n\
+          \        body = s3.get_object(Bucket=bucket, Key=key)[\"Body\"].read().decode()\n\
+          \        manifest = {e[\"legiarti\"]: e for e in map(json.loads, body.splitlines())\
+          \ if e.get(\"legiarti\")}\n    except s3.exceptions.NoSuchKey:\n       \
+          \ manifest = {}\n    print(f\"manifest s3://{bucket}/{key}: {len(manifest)}\
+          \ articles\")\n\n    if mode == \"add-missing\":\n        rows = [r for\
+          \ r in rows if r[\"legiarti\"] not in manifest]\n        print(f\"{len(rows)}\
+          \ articles of {', '.join(codes)} not indexed yet\")\n    else:\n       \
+          \ old = [e for e in manifest.values() if e.get(\"code\") in codes]\n\n \
+          \       def remove(entry):\n            for url in (f\"{api}/vector_stores/{store}/files/{entry['file_id']}\"\
+          , f\"{api}/files/{entry['file_id']}\"):\n                try:\n        \
+          \            requests.delete(url, timeout=600)\n                except requests.RequestException:\n\
+          \                    return False\n            return True\n\n        with\
+          \ cf.ThreadPoolExecutor(4) as ex:\n            removed = sum(ex.map(remove,\
+          \ old))\n        for e in old:\n            manifest.pop(e[\"legiarti\"\
+          ], None)\n        print(f\"{removed}/{len(old)} articles of {', '.join(codes)}\
+          \ removed before indexing\")\n\n    def one(r):\n        doc = f\"{r['ref']}\\\
+          n{r['section']}\\n\\n{r['text']}\"\n        attributes = {\n           \
+          \ \"code\": r[\"code\"][:500], \"num\": r[\"num\"], \"ref\": r[\"ref\"][:500],\
+          \ \"legiarti\": r[\"legiarti\"],\n            \"source\": f\"https://www.legifrance.gouv.fr/codes/article_lc/{r['legiarti']}\"\
+          ,\n            \"since\": r[\"since\"], \"section\": r[\"section\"][:500],\
+          \ \"path\": r[\"path\"][:500], \"origin\": \"pipeline-law\",\n        }\n\
+          \        for attempt in range(3):\n            try:\n                f =\
+          \ requests.post(f\"{api}/files\", data={\"purpose\": \"assistants\"}, timeout=120,\n\
+          \                                  files={\"file\": (f\"{r['slug']}_{r['num']}.md\"\
+          , doc.encode(), \"text/markdown\")})\n                f.raise_for_status()\n\
+          \                v = requests.post(f\"{api}/vector_stores/{store}/files\"\
+          , timeout=600, json={\n                    \"file_id\": f.json()[\"id\"\
+          ], \"attributes\": attributes,\n                    \"chunking_strategy\"\
+          : {\"type\": \"static\", \"static\": {\"max_chunk_size_tokens\": chunk_tokens,\n\
+          \                                                                      \
+          \ \"chunk_overlap_tokens\": overlap_tokens}}})\n                if v.ok\
+          \ and v.json().get(\"status\") == \"completed\":\n                    manifest[r[\"\
+          legiarti\"]] = {\"legiarti\": r[\"legiarti\"], \"file_id\": f.json()[\"\
+          id\"],\n                                               \"code\": r[\"code\"\
+          ], \"num\": r[\"num\"]}\n                    return None\n             \
+          \   error = (v.json().get(\"last_error\") or {}).get(\"message\", v.text)[:200]\n\
+          \            except requests.RequestException as e:\n                error\
+          \ = str(e)[:200]\n            time.sleep(2 * (attempt + 1))\n        return\
+          \ f\"{r['ref']}: {error}\"\n\n    start, failed, done = time.time(), [],\
+          \ 0\n    with cf.ThreadPoolExecutor(workers) as ex:\n        for err in\
+          \ ex.map(one, rows):\n            done += 1\n            if err:\n     \
+          \           failed.append(err)\n            if done % 2000 == 0 or done\
+          \ == len(rows):\n                rate = done / (time.time() - start)\n \
+          \               print(f\"{done}/{len(rows)} articles, {rate:.1f} per second,\
+          \ {len(failed)} failed\")\n    s3.put_object(Bucket=bucket, Key=key,\n \
+          \                 Body=\"\".join(json.dumps(e, ensure_ascii=False) + \"\\\
+          n\" for e in manifest.values()).encode())\n    print(f\"manifest written:\
+          \ {len(manifest)} articles, {(time.time() - start) / 60:.1f} min\")\n  \
+          \  for err in failed[:20]:\n        print(\"failed:\", err)\n    if len(failed)\
+          \ > len(rows) // 200:  # more than 0.5 %\n        raise RuntimeError(f\"\
+          {len(failed)} articles not indexed\")\n    return done - len(failed)\n\n"
+        image: image-registry.openshift-image-registry.svc:5000/rag-demo/rag-pipeline-base:latest
+pipelineInfo:
+  description: "French codes (L\xE9gifrance via Hugging Face) -> one document per\
+    \ article -> OGX vector store"
+  name: law-ingest
+root:
+  dag:
+    tasks:
+      fetch-codes:
+        cachingOptions: {}
+        componentRef:
+          name: comp-fetch-codes
+        inputs:
+          parameters:
+            codes:
+              componentInputParameter: codes
+        taskInfo:
+          name: fetch-codes
+      index-articles:
+        cachingOptions: {}
+        componentRef:
+          name: comp-index-articles
+        dependentTasks:
+        - fetch-codes
+        inputs:
+          artifacts:
+            articles:
+              taskOutputArtifact:
+                outputArtifactKey: articles
+                producerTask: fetch-codes
+          parameters:
+            embedding_model:
+              componentInputParameter: embedding_model
+            mode:
+              componentInputParameter: mode
+            ogx_url:
+              componentInputParameter: ogx_url
+            vector_store:
+              componentInputParameter: vector_store
+            workers:
+              componentInputParameter: workers
+        taskInfo:
+          name: index-articles
+  inputDefinitions:
+    parameters:
+      codes:
+        defaultValue:
+        - code-securite-interieure
+        - code-entree-sejour-etrangers-droit-asile
+        - code-relations-public-administration
+        - code-collectivites-territoriales
+        - code-electoral
+        - code-penal
+        - code-procedure-penale
+        - code-route
+        - code-civil
+        - code-defense
+        - code-justice-administrative
+        isOptional: true
+        parameterType: LIST
+      embedding_model:
+        defaultValue: vllm-embedding/embeddings-bge-m3
+        isOptional: true
+        parameterType: STRING
+      mode:
+        defaultValue: replace
+        isOptional: true
+        parameterType: STRING
+      ogx_url:
+        defaultValue: http://law-ogx-service.rag-demo.svc.cluster.local:8321
+        isOptional: true
+        parameterType: STRING
+      vector_store:
+        defaultValue: codes-juridiques
+        isOptional: true
+        parameterType: STRING
+      workers:
+        defaultValue: 16.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.18.3
+---
+platforms:
+  kubernetes:
+    deploymentSpec:
+      executors:
+        exec-fetch-codes:
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            - envVar: AWS_S3_ENDPOINT
+              secretKey: AWS_S3_ENDPOINT
+            - envVar: AWS_S3_BUCKET
+              secretKey: AWS_S3_BUCKET
+            optional: false
+            secretName: s3-rag-demo
+            secretNameParameter:
+              runtimeValue:
+                constant: s3-rag-demo
+        exec-index-articles:
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            - envVar: AWS_S3_ENDPOINT
+              secretKey: AWS_S3_ENDPOINT
+            - envVar: AWS_S3_BUCKET
+              secretKey: AWS_S3_BUCKET
+            optional: false
+            secretName: s3-rag-demo
+            secretNameParameter:
+              runtimeValue:
+                constant: s3-rag-demo

@@ -1,7 +1,7 @@
 ---
 name: ztp-lab
 description: "Install, replace, watch, debug and remove OpenShift spoke clusters, their configuration and their workloads with GitOps Zero Touch Provisioning on the local KVM lab: a SNO hub (ACM, MCE, SiteConfig, TALM, OpenShift GitOps) installs spokes described in Git (ClusterInstance) on libvirt VMs whose BMC is emulated by sushy-tools, then applies their configuration with PolicyGenerator policies in TALM waves (LVM Storage, OpenShift AI or Open Data Hub, S3 object storage). Use when asked to prepare the ZTP hub, add/replace/remove a spoke, change a spoke's version or configuration, follow or debug a ZTP installation, check policies, or create OpenShift AI projects, connections and workbenches on a spoke through the API."
-version: 1.4.0
+version: 1.5.0
 author: ztp-blog
 platforms: [linux]
 prerequisites:
@@ -183,6 +183,19 @@ OpenShift AI 3.6 Early Access (spoke03 since 2026-12-09, `docs/openshift-ai-3.6-
 (`virsh snapshot-revert`). 3.5 workloads run unchanged; OGX 1.4.0 kept its metadata. Gen AI Studio 3.6 adopts an
 OGXServer labelled opendatahub.io/dashboard (rag-ogx is NOT labelled), external models go through the dashboard
 (genai-bff-proxy): endpoint must point to `llm-relay` (nginx, port 8090 -> 8081), not remote-llm.
+
+### 7b. Legal knowledge base through the API (README step 35, `docs/law-rag-api.md`)
+OGX server `law-ogx` (law-ogx.yaml, env vars like rag-ogx, metadata DB `law_ogx`, embeddings `vllm-embedding/embeddings-bge-m3`
+from InferenceService `embeddings-bge-m3`, 1024 dims, OMP cores 8-15, CPU limit 8). Vector store `codes-juridiques`: one file
+per article in force of 11 French codes (HF datasets louisbrulenaudet/code-*, LEGI/Légifrance, Licence Ouverte), attributes
+code/num/ref/legiarti/source/since/section/path/origin; short text (ref + section + text). Fill: `scripts/rag-ingest.sh
+<spoke> law-ingest` (28 076 articles, ~65 min, 16 parallel requests; `'codes=["code-electoral"]'` replaces one code;
+`mode=add-missing` adds only what is missing). The pipeline keeps a manifest in the bucket
+(indexes/codes-juridiques/manifest.jsonl): never list the files of the store (OGX 1.4: ~4 min per page of 100 at 28k files). Demo:
+`scripts/law-rag-demo.sh [--pause]` (port-forward + curl: models, store, add a note, search, filtered search
+{"type":"eq","key":"code","value":...}, Responses + file_search, follow-up via previous_response_id, filtered ask).
+Notebook `rag-demo/law-rag-api.ipynb`. bge-m3 chosen by evaluation (top-1 8/10 vs 5/10 E5, 3-5/10 Granite); whole corpus
+`scripts/law-rag-eval.py [--filter]`: 11/20 top-1, 16/20 top-5 (13/20 and 18/20 filtered by code).
 
 ### 8. OpenShift AI on a spoke through the API
 `scripts/rhoai-project.sh <spoke> [project]` (README part 10, step 23): data science project, bucket (ObjectBucketClaim)

@@ -1,0 +1,94 @@
+# Embedding model of the legal knowledge base (docs/law-rag-api.md): BAAI/bge-m3 (MIT, XLM-RoBERTa, 568 M
+# parameters, vectors of 1024 dimensions, no prefix to add). Chosen with an evaluation set of questions on French
+# administrative law, each with the article expected: the right article came first for 8 questions out of 10, against
+# 5 for multilingual-e5-small and 3 to 5 for IBM Granite Embedding 278M multilingual (docs/law-rag-api.md).
+# Same runtime as embeddings.yaml (vLLM CPU). OpenMP threads on cores 8-15, apart from the cores of the other model;
+# the limit of 8 CPUs matters during an ingestion (about 30 000 articles).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: embedding-bge-m3-upload
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+    argocd.argoproj.io/sync-options: Force=true,Replace=true
+spec:
+  backoffLimit: 4
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: upload
+          image: registry.redhat.io/ubi9/python-312:latest
+          env:
+            - name: MODEL_ID
+              value: BAAI/bge-m3
+            - name: PREFIX
+              value: models/bge-m3
+            - name: HF_HOME
+              value: /tmp/hf
+          envFrom:
+            - secretRef: {name: rag-demo-bucket}       # AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+            - configMapRef: {name: rag-demo-bucket}    # BUCKET_NAME
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: "1", memory: 2Gi}
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              pip install --quiet --no-cache-dir boto3 huggingface_hub
+              python3 - <<'PY'
+              import os, boto3
+              from huggingface_hub import snapshot_download
+              path = snapshot_download(os.environ["MODEL_ID"], local_dir="/tmp/model",
+                                       allow_patterns=["*.json", "pytorch_model.bin", "sentencepiece.bpe.model",
+                                                       "1_Pooling/*"])
+              s3 = boto3.client("s3", endpoint_url="http://s3.openshift-storage.svc", region_name="us-east-1")
+              bucket, prefix = os.environ["BUCKET_NAME"], os.environ["PREFIX"]
+              for root, _, files in os.walk(path):
+                  for f in files:
+                      full = os.path.join(root, f)
+                      key = f"{prefix}/{os.path.relpath(full, path)}"
+                      if "/.cache/" in key:
+                          continue
+                      s3.upload_file(full, bucket, key)
+                      print(f"s3://{bucket}/{key}: {os.path.getsize(full)} bytes")
+              PY
+---
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: embeddings-bge-m3
+  labels:
+    opendatahub.io/dashboard: "true"
+    opendatahub.io/genai-asset: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    opendatahub.io/genai-use-case: Embeddings for the legal knowledge base (multilingual, 1024 dimensions)
+    openshift.io/display-name: bge-m3
+    serving.kserve.io/deploymentMode: RawDeployment
+spec:
+  predictor:
+    minReplicas: 1
+    maxReplicas: 1
+    deploymentStrategy:
+      type: Recreate
+    model:
+      runtime: vllm-cpu
+      modelFormat:
+        name: vLLM
+      args:
+        - --max-model-len=512
+        - --dtype=float32
+        - --gpu-memory-utilization=0.5
+        - '--hf-overrides={"is_matryoshka": true}'   # OGX sends "dimensions" (1024, the native size)
+      env:
+        - name: VLLM_CPU_OMP_THREADS_BIND
+          value: "8-15"
+      storage:
+        key: s3-rag-demo
+        path: models/bge-m3
+      resources:
+        requests: {cpu: "2", memory: 4Gi}
+        limits: {cpu: "8", memory: 8Gi}
