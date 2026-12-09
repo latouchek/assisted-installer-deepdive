@@ -2,6 +2,8 @@
 #
 #   lab-net            NAT, 10.17.3.0/24, no DHCP. OpenShift machine network: every node, API, Ingress.
 #                      The host (10.17.3.1) is the gateway, DNS (dnsmasq) and NTP (chronyd) of the lab.
+#                      Variables: lab_subnet_prefix (another /24, same value as LAB_SUBNET_PREFIX in
+#                      config/lab.env), lab_forward_mode = bridge + lab_bridge: lab-net on the LAN (docs/13-lab-subnet.md).
 #   osp-trunk-network  Open vSwitch bridge ovsbr0. Port group vlan-native (default, untagged) or vlan-all
 #                      (trunk, VLANs 20-25). The SNO bonds two NICs on it (bond2): VLAN networks for
 #                      OVN-Kubernetes localnet / User Defined Networks, or OpenStack (RHOSO) networks.
@@ -33,18 +35,46 @@ provider "libvirt" {
   uri = "qemu:///system"
 }
 
+variable "lab_subnet_prefix" {
+  description = "First three bytes of lab-net (/24). Same value as LAB_SUBNET_PREFIX in config/lab.env."
+  type        = string
+  default     = "10.17.3"
+  validation {
+    condition     = can(regex("^[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}$", var.lab_subnet_prefix))
+    error_message = "lab_subnet_prefix: three bytes, such as 10.17.4."
+  }
+}
+
+variable "lab_forward_mode" {
+  description = "lab-net: nat (default, a network of the host, which is its gateway) or bridge (plugged into the Linux bridge lab_bridge of the LAN, lan-bridge.sh: the VMs get LAN addresses)."
+  type        = string
+  default     = "nat"
+  validation {
+    condition     = contains(["nat", "bridge"], var.lab_forward_mode)
+    error_message = "lab_forward_mode: nat or bridge."
+  }
+}
+
+variable "lab_bridge" {
+  description = "Linux bridge of the LAN, for lab_forward_mode = bridge (created by lan-bridge.sh)."
+  type        = string
+  default     = "br0"
+}
+
 resource "libvirt_network" "lab" {
   name      = "lab-net"
   autostart = true
   forward = {
-    mode = "nat"
+    mode = var.lab_forward_mode
   }
-  ips = [{
-    address = "10.17.3.1"
+  # bridge: no address, DHCP or DNS from libvirt, the LAN provides the gateway
+  bridge = var.lab_forward_mode == "bridge" ? { name = var.lab_bridge } : null
+  ips = var.lab_forward_mode == "bridge" ? null : [{
+    address = "${var.lab_subnet_prefix}.1"
     prefix  = 24
     family  = "ipv4"
   }]
-  dns = {
+  dns = var.lab_forward_mode == "bridge" ? null : {
     enable              = "yes"
     forward_plain_names = "yes"
   }

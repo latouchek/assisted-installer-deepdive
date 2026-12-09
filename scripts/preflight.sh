@@ -17,7 +17,16 @@ for c in podman terraform virsh curl jq oc openssl python3 dig coreos-installer;
 done
 [ -n "$PY3" ] && ok "python3 with PyYAML: $PY3" || ko "no python3 with PyYAML (dnf install python3-pyyaml, or PYTHON=/path/to/python3)"
 [ -s "$PULL_SECRET_FILE" ] && ok "pull secret $PULL_SECRET_FILE" || ko "pull secret missing: $PULL_SECRET_FILE"
-[ -s "$SSH_PUB_KEY_FILE" ] && ok "SSH key $SSH_PUB_KEY_FILE" || ko "SSH public key missing: $SSH_PUB_KEY_FILE"
+# One key only: the cluster keeps the file as one string, and on a hub the cluster-baremetal-operator puts
+# it on the kernel command line of the Ironic ramdisk (sshkey="..."): a second line makes metal3-ironic
+# crash at startup ("Kernel command line did not parse"), and no BareMetalHost is ever provisioned.
+if [ ! -s "$SSH_PUB_KEY_FILE" ]; then
+  ko "SSH public key missing: $SSH_PUB_KEY_FILE"
+elif [ "$(grep -c '^ssh-' "$SSH_PUB_KEY_FILE")" -gt 1 ]; then
+  ko "SSH key file $SSH_PUB_KEY_FILE holds several keys: keep one (metal3 of a hub fails otherwise)"
+else
+  ok "SSH key $SSH_PUB_KEY_FILE"
+fi
 
 # libvirt
 for net in ${LIBVIRT_NETWORKS:-$LAB_NETWORK}; do
@@ -37,7 +46,7 @@ API_IP=${API_VIP:-${NODE_IPS[0]}}
 APPS_IP=${INGRESS_VIP:-${NODE_IPS[0]}}
 check_dns() {
   local name=$1 want=$2 got
-  got=$(dig +short +time=2 +tries=1 @"$GATEWAY" "$name" | tail -1)
+  got=$(dig +short +time=2 +tries=1 @"$DNS_SERVER" "$name" | tail -1)
   [ "$got" = "$want" ] && ok "DNS $name -> $got" || ko "DNS $name -> '${got:-nothing}' (expected $want, see config/dnsmasq-ocp.conf)"
 }
 check_dns "api.$FQDN" "$API_IP"
@@ -77,7 +86,7 @@ if ai_ready; then
   [ -z "$(cluster_id_by_name "$CLUSTER_NAME")" ] && ok "no cluster named $CLUSTER_NAME" \
     || ko "a cluster named $CLUSTER_NAME already exists (scripts/destroy-cluster.sh $TOPO)"
 else
-  ko "assisted-service not reachable at $AI_URL (cd assisted-installer && podman play kube --configmap configmap.yml pod.yml)"
+  ko "assisted-service not reachable at $AI_URL (scripts/ai-pod.sh up)"
 fi
 
 # VMs

@@ -1,7 +1,7 @@
 ---
 name: assisted-installer-lab
 description: "Deploy, check and destroy OpenShift clusters on a local KVM lab with a podman Assisted Installer and its REST API: Single Node OpenShift or a compact 3-node cluster, operators at install time or day 2, OpenShift AI with S3 object storage (ODF MCG on SNO, full ODF on the compact cluster). Use when asked to deploy/redeploy/destroy an SNO or compact cluster, install an operator, set up OpenShift AI or S3, show or run the Assisted Installer API calls by hand, or debug an installation."
-version: 2.2.0
+version: 2.3.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -31,7 +31,7 @@ Run everything from `$REPO_DIR`, as root.
 | Item | Value |
 | --- | --- |
 | Assisted Installer | API `http://10.17.3.1:8090/api/assisted-install/v2`, UI `:8080`, image-service `:8888` |
-| Networks | libvirt `lab-net` 10.17.3.0/24, no DHCP, host = gateway/DNS/NTP `10.17.3.1`; `osp-trunk-network` (Open vSwitch `ovsbr0`, VLANs 20-25, host = `10.<vlan>.0.1`); `rhoso-ctlplane` 192.168.122.0/24 (`terraform/network`, `docs/10-ovs-vlans.md`) |
+| Networks | libvirt `lab-net` 10.17.3.0/24, no DHCP, host = gateway/DNS/NTP `10.17.3.1` (another /24, or lab-net bridged on the LAN with `terraform/network/lan-bridge.sh`: `LAB_SUBNET_PREFIX`, `LAB_HOST_IP`, `SNO_IP` in `config/local.env`, `docs/13-lab-subnet.md`); `osp-trunk-network` (Open vSwitch `ovsbr0`, VLANs 20-25, host = `10.<vlan>.0.1`); `rhoso-ctlplane` 192.168.122.0/24 (`terraform/network`, `docs/10-ovs-vlans.md`) |
 | SNO | `hub-cluster.lab.test`, VM `sno-hub` = `10.17.3.10`, 24 vCPU / ~94 GiB, 4 NICs (`ens3` lab-net, `ens4`+`ens5` = `bond2` on the trunk, `ens6` rhoso-ctlplane; single NIC: `examples/sno-1nic`), default operators `lvm,nmstate` |
 | SNO AI (`sno-ai`) | same cluster and VM as SNO, `lvm,openshift-ai`, S3 on day 2 |
 | SNO hub (`sno-hub`) | same cluster and VM as SNO, OpenShift 5.0 (`HUB_OCP_VERSION`), 16 vCPU / 48 GiB, `lvm` only: the hub of the GitOps ZTP guide (github.com/latouchek/ztp-blog, `docs/12-sno-hub.md`) |
@@ -44,7 +44,7 @@ the same VMs: one or the other.
 
 ## Long steps: always detached
 
-Deployment ~33-46 min (day 2 included), `day2.sh` / MCG alone ~6 min: longer than an agent's command timeout. Launch detached, then
+Deployment ~33-46 min (day 2 included) plus ~30-40 min when day 2 updates the cluster, `day2.sh` / MCG alone ~6 min: longer than an agent's command timeout. Launch detached, then
 poll the log with short commands; never `sleep` for minutes, never relaunch while it runs:
 ```bash
 nohup bash -c 'scripts/deploy-sno-ai.sh; echo EXIT=$?' > deploy.log 2>&1 &
@@ -63,7 +63,7 @@ ask before editing `/etc`.
 
 ### 1. Assisted Installer (if `curl -s -o /dev/null -w '%{http_code}' $AI_URL/ready` ≠ 200)
 ```bash
-cd assisted-installer && podman play kube --down pod.yml 2>/dev/null; podman play kube --configmap configmap.yml pod.yml
+scripts/ai-pod.sh restart        # = podman play kube --down / --configmap configmap.yml, SERVICE_BASE_URL from AI_URL
 ```
 No persistent volume, on purpose: never switch to one. Wait for `http://127.0.0.1:8888/health` = 200.
 Versions: `OS_IMAGES` / `RELEASE_IMAGES` in `configmap.yml` (short lists, one `"default": true`), rebuilt from
@@ -84,7 +84,7 @@ while one is installing. Cluster version: `OCP_VERSION=x.y scripts/deploy-...` (
 | Extra manifests | `EXTRA_MANIFESTS="98-var-lib-containers.yaml examples/cert-manager-operator.yaml"` (files of `manifests/`) |
 | Day-2 options | `DAY2_OPERATORS=pkg[:channel[:ns]],...`, `DAY2_S3=yes\|no`, `DAY2_REGISTRY=auto\|odf\|lvm\|no`, `DAY2_OPENSHIFT_AI=yes`, `DAY2_RHOAI_CHANNEL`, `DAY2_ODF_PROFILE=lean\|balanced\|performance`, `SKIP_DAY2=1` |
 
-Every deployment ends with `scripts/day2.sh <topology>` (`docs/07-day2.md`): failed image-pruner cleanup,
+Every deployment ends with `scripts/day2.sh <topology>` (`docs/07-day2.md`): **mandatory update to the latest recommended version of the channel first** (`scripts/update-cluster.sh <topology> [--dry-run|--to x.y.z]`, `DAY2_UPDATE=no` only if the user asks to keep the installed release), failed image-pruner cleanup,
 ODF readiness and profile, internal registry on a PVC (ODF CephFS RWX, else LVM RWO + Recreate), OpenShift AI
 (KServe fix, or full day-2 installation), day-2 operators, S3. It exits non-zero (deploy exit code 3) if a problem remains: report it. It can be run again alone,
 **with the topology of the deployment** (`sno-ai` for `deploy-sno-ai.sh`, `compact-ai` for `deploy-compact-ai.sh`): the

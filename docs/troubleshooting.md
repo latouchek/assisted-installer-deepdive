@@ -188,3 +188,18 @@ now takes a lock per cluster (`.deploy-<cluster>.lock`): a second run stops at o
 - If the shell's command line contains the pattern, it matches too. Find PIDs with
   `pgrep -af 'deploy-cluster|mcg-s3-install|terraform apply'` and kill them by PID.
 - An interrupted deployment leaves a partial cluster and running VMs: `scripts/destroy-cluster.sh <topology> -y`.
+
+## metal3-ironic in CrashLoopBackOff on a hub: "Kernel command line did not parse"
+
+The SSH key file of the cluster held two keys. The Assisted Installer keeps it as one string (install-config
+`sshKey`), and the cluster-baremetal-operator writes it into `IRONIC_RAMDISK_SSH_KEY` and the kernel command
+line of the Ironic ramdisk: the newline breaks it, Ironic never starts, the BareMetalHosts of the spokes stay
+without state (`provisioner is not ready: cannot reach ironic endpoint`). `scripts/preflight.sh` now refuses
+such a file. On a cluster already installed, keep one key in both places, then restart the operator:
+
+```bash
+oc patch mc 99-master-ssh --type=json -p '[{"op":"replace","path":"/spec/config/passwd/users/0/sshAuthorizedKeys","value":["ssh-ed25519 AAAA... user@host"]}]'
+oc -n kube-system edit cm cluster-config-v1          # install-config: sshKey, one line
+oc -n openshift-machine-api delete pod -l k8s-app=cluster-baremetal-operator
+```
+

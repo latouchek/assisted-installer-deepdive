@@ -96,8 +96,9 @@ done
 
 #### 4. Infra-env: one static network config per node ####
 STATIC_NET="[]"
-for n in "${NODE_NAMES[@]}"; do
-  STATIC_NET=$(jq --rawfile y "$NMSTATE_DIR/$n.yaml" --argjson map "$(mac_interface_map "$NMSTATE_DIR/$n.yaml")" \
+for i in "${!NODE_NAMES[@]}"; do
+  n=${NODE_NAMES[$i]}
+  STATIC_NET=$(jq --arg y "$(render_nmstate "$NMSTATE_DIR/$n.yaml" "${NODE_IPS[$i]}")" --argjson map "$(mac_interface_map "$NMSTATE_DIR/$n.yaml")" \
     '. + [{network_yaml: $y, mac_interface_map: $map}]' <<<"$STATIC_NET")
 done
 INFRAENV_JSON=$(jq -n --arg name "${CLUSTER_NAME}_infra-env" --arg cid "$CLUSTER_ID" --arg version "$OCP_VERSION" \

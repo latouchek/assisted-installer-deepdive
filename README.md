@@ -219,7 +219,7 @@ a central installer.
 ### Step 6. Start the Assisted Installer
 
 ```bash
-(cd assisted-installer && podman play kube --configmap configmap.yml pod.yml)
+scripts/ai-pod.sh up        # = cd assisted-installer && podman play kube --configmap configmap.yml pod.yml
 ```
 
 The image-service downloads the RHCOS ISOs before it answers, which takes a few minutes. Expected,
@@ -629,7 +629,8 @@ one command.
 ## 6. Day 2: after the installation
 
 The installer stops once OpenShift runs. What the cluster needs next (an image registry, networks,
-operators) is called day 2. `scripts/day2.sh` does Steps 16 and 17 for the profile of the cluster.
+operators) is called day 2. `scripts/day2.sh` does Steps 16 and 17 for the profile of the cluster, after an update to the latest
+recommended version.
 
 ### Step 16. Check that the installation is over
 
@@ -646,6 +647,22 @@ cluster operators. If not, wait a few minutes and check again.
 > installation crossed midnight UTC, a failed image pruner job keeps `image-registry` `Degraded` for 24
 > hours: delete the job ([troubleshooting](docs/troubleshooting.md)). On a single node, a change of the
 > cluster configuration restarts the only API server, and `oc` gets `connection refused` for a minute.
+
+Then the cluster is updated to the latest recommended version of its channel: the Assisted Installer
+installs the release of its configmap, often a few z-streams behind. `day2.sh` does it first
+(`DAY2_UPDATE=latest`, the default):
+
+```bash
+scripts/update-cluster.sh sno-hub
+```
+
+```text
+14:06:58 hub-cluster: version 5.0.1, channel stable-5.0, target 5.0.4
+14:06:58 Update 5.0.1 -> 5.0.4 started (SNO: the API is down while the node reboots)
+15:02:29 OK: update to 5.0.4 completed (ClusterVersion history)
+```
+
+About an hour on a single node ([docs/07-day2.md](docs/07-day2.md#0-update-to-the-latest-recommended-version)).
 
 ### Step 17. Enable the internal image registry
 
@@ -748,6 +765,7 @@ In the order of this guide:
 | [06-destroy](docs/06-destroy.md) | Deleting a cluster with the API |
 | [11-okd-sno](docs/11-okd-sno.md) | OKD, the community distribution: release, SCOS boot image, operators that replace the Red Hat ones |
 | [12-sno-hub](docs/12-sno-hub.md) | A smaller SNO used as the hub that installs other clusters with GitOps ZTP |
+| [13-lab-subnet](docs/13-lab-subnet.md) | Another lab subnet, or lab-net bridged on the LAN: VMs with LAN addresses, clusters spread over several hosts |
 | [troubleshooting](docs/troubleshooting.md) | Problems met and their fixes |
 
 Repository layout:
