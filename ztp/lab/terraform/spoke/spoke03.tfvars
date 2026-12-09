@@ -1,5 +1,5 @@
 # Third spoke (siteconfig/spoke03): the network of the hub, four NICs.
-#   ens3          lab-net                       machine network, 10.17.3.32, default route
+#   ens3          lab-net                       machine network, 192.168.8.52 (LAN), default route
 #   ens4 + ens5   osp-trunk-network, vlan-all   Open vSwitch trunk (VLANs 20-25): the legs of bond2
 #   ens6          rhoso-ctlplane                secondary network, 192.168.122.32
 #   terraform -chdir=lab/terraform/spoke workspace select -or-create spoke03

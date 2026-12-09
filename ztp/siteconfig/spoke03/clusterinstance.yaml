@@ -17,14 +17,14 @@ spec:
   # The machine network: the subnet of the NIC that carries the API, the ingress and the default route
   # (ens3 below). OVN-Kubernetes builds its bridge br-ex on the NIC of the default route.
   machineNetwork:
-    - cidr: 10.17.3.0/24
+    - cidr: 192.168.8.0/24                   # the LAN: lab-net is bridged on it (README part 16)
   clusterNetwork:
     - cidr: 10.128.0.0/14
       hostPrefix: 23
   serviceNetwork:
     - cidr: 172.30.0.0/16
   additionalNTPSources:
-    - 10.17.3.1                              # chronyd of the lab host
+    - 192.168.8.83                           # chronyd of the spokes host
   # Labels of the ManagedCluster: each label selects one generator of policies/.
   extraLabels:
     ManagedCluster:
@@ -40,7 +40,7 @@ spec:
       role: master                           # SNO: one node, control plane and worker
       # Redfish BMC emulated by sushy-tools on the host (lab/setup-sushy.sh). The VM name gives a stable
       # address; sushy-tools redirects it to the UUID of the VM.
-      bmcAddress: redfish-virtualmedia+http://10.17.3.1:8100/redfish/v1/Systems/spoke03-node0
+      bmcAddress: redfish-virtualmedia+http://192.168.8.83:8100/redfish/v1/Systems/spoke03-node0
       bmcCredentialsName:
         name: spoke03-bmc                    # created by scripts/create-spoke-secrets.sh
       bootMACAddress: ba:bb:cc:11:92:20      # the NIC that boots the discovery ISO: ens3

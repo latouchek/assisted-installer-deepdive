@@ -1,5 +1,8 @@
-# Red Hat OpenShift AI from the redhat-operators catalog of OpenShift 4.22: channel stable-3.x
-# (3.5.4 on 2026-12-07). The operator watches all namespaces (OperatorGroup without targetNamespaces).
+# Red Hat OpenShift AI from the redhat-operators catalog of OpenShift 4.22: channel beta, OpenShift AI 3.6
+# Early Access (3.6.0-ea.2 on 2026-12-09; stable-3.x still gives 3.5.4). Early Access builds are not
+# supported for production and have no upgrade path from 3.5: install them on a new cluster.
+# Back to the supported release: channel stable-3.x on a cluster installed again.
+# The operator watches all namespaces (OperatorGroup without targetNamespaces).
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -19,7 +22,7 @@ metadata:
   namespace: redhat-ods-operator
 spec:
   name: rhods-operator
-  channel: stable-3.x
+  channel: beta
   source: redhat-operators
   sourceNamespace: openshift-marketplace
   installPlanApproval: Automatic
