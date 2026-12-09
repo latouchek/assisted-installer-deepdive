@@ -1,0 +1,86 @@
+# The RAG of OpenShift AI: an OGX server (OGX is the new name of Llama Stack; component `ogx` of the
+# DataScienceCluster in OpenShift AI 3.5). It gives the project the OpenAI APIs of a RAG: files, vector stores,
+# Responses with the tool file_search, on top of services the project already has.
+#
+# Configured as in the guide "Working with OGX" of Red Hat (chapters 6 and 10): the distribution `rh` brings its own
+# configuration, and environment variables turn its providers on:
+#   VLLM_URL            inference provider vllm-inference: the external LLM, through the Service remote-llm
+#   VLLM_EMBEDDING_URL  inference provider vllm-embedding: the InferenceService embeddings (port of the container)
+#   ENABLE_PGVECTOR     vector_io provider pgvector: the database "rag" (vectors next to the table rag_chunks)
+#   POSTGRES_*          metadata store (vector stores, files, responses): the database "ogx", same PostgreSQL
+#   ENABLE_S3           files provider s3: the bucket rag-demo
+# The Secrets it reads need the label ogx.io/watch: "true" (set by the Jobs and scripts/llm-key-secret.sh).
+apiVersion: ogx.io/v1beta1
+kind: OGXServer
+metadata:
+  name: rag-ogx
+  labels:
+    opendatahub.io/dashboard: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "7"
+    openshift.io/display-name: RAG server (OGX)
+spec:
+  distribution:
+    name: rh                          # the distribution of Red Hat (image odh-ogx-core); "rh-dev" is deprecated
+  workload:
+    replicas: 1
+    resources:
+      requests: {cpu: 250m, memory: 1Gi}
+      limits: {cpu: "2", memory: 4Gi}
+    storage:
+      size: 2Gi
+    overrides:
+      env:
+        # Inference: the LLM
+        - name: VLLM_URL
+          value: http://remote-llm.rag-demo.svc.cluster.local:8090/v1
+        - name: VLLM_API_TOKEN
+          valueFrom: {secretKeyRef: {name: remote-llm-key, key: OPENAI_API_KEY}}
+        - name: INFERENCE_MODEL
+          value: corpes-local
+        - name: VLLM_MAX_TOKENS
+          value: "700"
+        # Inference: the embedding model served by KServe (headless Service: port 8080)
+        - name: VLLM_EMBEDDING_URL
+          value: http://embeddings-predictor.rag-demo.svc.cluster.local:8080/v1
+        - name: EMBEDDING_MODEL
+          value: embeddings
+        - name: EMBEDDING_PROVIDER_MODEL_ID
+          value: embeddings
+        - name: EMBEDDING_DIMENSION
+          value: "384"
+        # Metadata store: PostgreSQL, required by OpenShift AI
+        - name: POSTGRES_HOST
+          value: rag-db.rag-demo.svc
+        - name: POSTGRES_PORT
+          value: "5432"
+        - name: POSTGRES_DB
+          value: ogx
+        - name: POSTGRES_USER
+          value: rag
+        - name: POSTGRES_PASSWORD
+          valueFrom: {secretKeyRef: {name: rag-db, key: password}}
+        # Vector store: pgvector
+        - name: ENABLE_PGVECTOR
+          value: "true"
+        - name: PGVECTOR_HOST
+          value: rag-db.rag-demo.svc
+        - name: PGVECTOR_PORT
+          value: "5432"
+        - name: PGVECTOR_DB
+          value: rag
+        - name: PGVECTOR_USER
+          value: rag
+        - name: PGVECTOR_PASSWORD
+          valueFrom: {secretKeyRef: {name: rag-db, key: password}}
+        # Files: the bucket of the project
+        - name: ENABLE_S3
+          value: "true"
+        - name: S3_BUCKET_NAME
+          value: rag-demo
+        - name: S3_ENDPOINT_URL
+          value: http://s3.openshift-storage.svc
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom: {secretKeyRef: {name: s3-rag-demo, key: AWS_ACCESS_KEY_ID}}
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom: {secretKeyRef: {name: s3-rag-demo, key: AWS_SECRET_ACCESS_KEY}}

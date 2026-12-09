@@ -1,6 +1,6 @@
-# Workload rag-demo: retrieval-augmented generation on the documentation of this lab (README part 10).
+# Workload rag-demo: retrieval-augmented generation on the documentation of this lab (README part 11).
 # Waves: 0 project  1 bucket, remote LLM  2 S3 connection, database secret  3 database, embedding model upload
-#        4 pipeline server, model server  5 embedding model  6 workbench, chat app
+#        4 pipeline server, model server  5 embedding model  6 workbench, chat app  7 OGX server (RAG of OpenShift AI)
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: rag-demo
@@ -15,6 +15,7 @@ resources:
   - builds.yaml
   - chat-app.yaml
   - workbench.yaml
+  - ogx-server.yaml
 # The code of the chat app, from app/app.py: a new ConfigMap (and a rollout) at each change of the file
 configMapGenerator:
   - name: rag-notebooks
@@ -28,6 +29,7 @@ configMapGenerator:
   - name: rag-chat-app
     files:
       - app/app.py
+      - app/openapi_docs.py
     options:
       annotations:
         argocd.argoproj.io/sync-wave: "5"

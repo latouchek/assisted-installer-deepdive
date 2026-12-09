@@ -46,6 +46,8 @@ spec:
               value: http://embeddings-predictor.rag-demo.svc.cluster.local:8080
             - name: DB_HOST
               value: rag-db.rag-demo.svc
+            - name: OGX_URL                   # the OGX server of the project (ogx-server.yaml)
+              value: http://rag-ogx-service.rag-demo.svc.cluster.local:8321
             - name: DB_NAME
               valueFrom: {secretKeyRef: {name: rag-db, key: database}}
             - name: DB_USER
