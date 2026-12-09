@@ -76,9 +76,12 @@ metadata:
 data:
   enable-vector.sh: |
     psql -v ON_ERROR_STOP=1 -d "$POSTGRESQL_DATABASE" -c 'CREATE EXTENSION IF NOT EXISTS vector;'
-    # Database "ogx": metadata store of the OGX server (ogx-server.yaml); its vectors go to the database of the app
-    psql -d postgres -Atc "SELECT 1 FROM pg_database WHERE datname = 'ogx'" | grep -q 1 \
-      || psql -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE ogx OWNER \"$POSTGRESQL_USER\""
+    # Metadata stores of the OGX servers: "ogx" for rag-ogx (ogx-server.yaml), "law_ogx" for law-ogx
+    # (law-ogx.yaml). Their vectors go to the database of the app, one table per vector store.
+    for db in ogx law_ogx; do
+      psql -d postgres -Atc "SELECT 1 FROM pg_database WHERE datname = '$db'" | grep -q 1 \
+        || psql -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE $db OWNER \"$POSTGRESQL_USER\""
+    done
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

@@ -37,7 +37,7 @@ your own fork of this repository and give its URL to the bootstrap script (`GIT_
 | [8. Replace the cluster](#8-replace-the-cluster) | [10](#step-10-remove-spoke01-from-git) Remove spoke01 from Git · [11](#step-11-clean-up-the-host) Clean up the host · [12](#step-12-prepare-the-machine-of-spoke02) Machine of spoke02 · [13](#step-13-add-spoke02-to-git) Add spoke02 to Git · [14](#step-14-watch-and-check-spoke02) Watch and check | spoke02 (OpenShift 4.22, OpenShift AI) in place of spoke01 |
 | [9. A spoke with the network of the hub](#9-a-spoke-with-the-network-of-the-hub) | [15](#step-15-remove-spoke02) Remove spoke02 · [16](#step-16-prepare-a-machine-with-four-nics) Machine with four NICs · [17](#step-17-add-spoke03-to-git) Add spoke03 · [18](#step-18-check-the-network-of-spoke03) Check its network | spoke03: bond, VLAN, secondary network, OpenShift AI |
 | [10. Workloads from Git](#10-workloads-from-git) | [19](#step-19-give-argo-cd-access-to-the-spokes) Argo CD access to the spokes · [20](#step-20-label-the-spoke-and-watch-the-sync) Label the spoke, watch · [21](#step-21-query-the-model) Query the model · [22](#step-22-use-an-external-model) External model · [23](#step-23-the-same-objects-through-the-api) The same through the API | A data science project, an inference service and an external LLM on spoke03, from Git |
-| [11. A RAG application on OpenShift AI](#11-a-rag-application-on-openshift-ai) | [24](#step-24-deploy-the-building-blocks) Building blocks · [25](#step-25-build-the-images) Images · [26](#step-26-run-the-ingestion-pipeline) Ingestion pipeline · [27](#step-27-chat-with-the-documentation) Chat · [28](#step-28-follow-the-notebook) Notebook · [29](#step-29-turn-on-ogx-and-gen-ai-studio) OGX and Gen AI Studio · [30](#step-30-the-ogx-server-of-the-project) OGX server · [31](#step-31-fill-the-vector-store) Vector store · [32](#step-32-ask-through-the-responses-api) Responses API · [33](#step-33-the-playground-of-the-dashboard) Playground · [34](#step-34-add-your-own-documents-a-swagger) Your own documents | A chatbot that answers on the guides of this lab, with its sources: written by hand, then with the RAG of OpenShift AI |
+| [11. A RAG application on OpenShift AI](#11-a-rag-application-on-openshift-ai) | [24](#step-24-deploy-the-building-blocks) Building blocks · [25](#step-25-build-the-images) Images · [26](#step-26-run-the-ingestion-pipeline) Ingestion pipeline · [27](#step-27-chat-with-the-documentation) Chat · [28](#step-28-follow-the-notebook) Notebook · [29](#step-29-turn-on-ogx-and-gen-ai-studio) OGX and Gen AI Studio · [30](#step-30-the-ogx-server-of-the-project) OGX server · [31](#step-31-fill-the-vector-store) Vector store · [32](#step-32-ask-through-the-responses-api) Responses API · [33](#step-33-the-playground-of-the-dashboard) Playground · [34](#step-34-add-your-own-documents-a-swagger) Your own documents · [35](#step-35-a-legal-knowledge-base-through-the-api) Legal knowledge base, API | A chatbot that answers on the guides of this lab, with its sources: written by hand, then with the RAG of OpenShift AI |
 | [12. Monitor and debug](#12-monitor-and-debug) | | Where to look at each layer, from Git to the policies |
 | [13. Living with Git](#13-living-with-git) | | Change, add, remove clusters |
 | [14. Troubleshooting](#14-troubleshooting) | | Known problems and their fixes |
@@ -153,10 +153,11 @@ siteconfig/   day 1, read by Argo CD: which clusters exist (ClusterImageSet + on
 policies/     day 2, read by Argo CD: the configuration of the clusters (PolicyGenerator)
 deployment/   the Argo CD objects that connect the hub to siteconfig/ and policies/
 scripts/      prepare-hub.sh, create-spoke-secrets.sh, bootstrap-gitops.sh, status.sh, spoke-credentials.sh,
-              rhoai-project.sh, llm-key-secret.sh, rag-ingest.sh
+              rhoai-project.sh, llm-key-secret.sh, rag-ingest.sh, law-rag-demo.sh
 skills/       ztp-lab, a skill that lets an AI agent drive this lab
 docs/         rag-on-openshift-ai.md: how the RAG of OpenShift AI works (components, upstream projects, flows)
               openshift-ai-3.6-early-access.md: OpenShift AI 3.6 Early Access in place of 3.5, what changed
+              law-rag-api.md: a legal knowledge base (French codes) through the API of OGX
 ```
 
 ---
@@ -2102,6 +2103,20 @@ With these documents, "Comment lancer l'installation d'un cluster ?" finds `v2In
 applies to any structured document: cut it along its structure before the vector store cuts it by size. The engine
 *Hand-made* does not see the uploads: it only reads the table of its own pipeline. The pipeline `rag-ingest-ogx`
 replaces only its own files (attribute `origin: pipeline`), not the uploads.
+
+### Step 35. A legal knowledge base through the API
+
+The same platform for another use case: a government agency querying the law it applies, from its applications,
+through the API. A second OGX server, `law-ogx`, holds the articles in force of 11 French codes (one document per
+article, with its reference, its Légifrance link and its section as attributes), embedded by `BAAI/bge-m3`, chosen
+with an evaluation set. The whole use case, the design choices and the API calls with their outputs:
+[docs/law-rag-api.md](docs/law-rag-api.md).
+
+```bash
+oc kustomize workloads/rag-demo | oc apply --server-side --force-conflicts --field-manager=rag-demo -f -
+scripts/rag-ingest.sh spoke03 law-ingest           # the 11 codes, about 40 minutes
+scripts/law-rag-demo.sh --pause                    # the API, step by step, with curl
+```
 
 ### How it works: from a demo to GitOps
 
