@@ -37,7 +37,7 @@ your own fork of this repository and give its URL to the bootstrap script (`GIT_
 | [8. Replace the cluster](#8-replace-the-cluster) | [10](#step-10-remove-spoke01-from-git) Remove spoke01 from Git · [11](#step-11-clean-up-the-host) Clean up the host · [12](#step-12-prepare-the-machine-of-spoke02) Machine of spoke02 · [13](#step-13-add-spoke02-to-git) Add spoke02 to Git · [14](#step-14-watch-and-check-spoke02) Watch and check | spoke02 (OpenShift 4.22, OpenShift AI) in place of spoke01 |
 | [9. A spoke with the network of the hub](#9-a-spoke-with-the-network-of-the-hub) | [15](#step-15-remove-spoke02) Remove spoke02 · [16](#step-16-prepare-a-machine-with-four-nics) Machine with four NICs · [17](#step-17-add-spoke03-to-git) Add spoke03 · [18](#step-18-check-the-network-of-spoke03) Check its network | spoke03: bond, VLAN, secondary network, OpenShift AI |
 | [10. Workloads from Git](#10-workloads-from-git) | [19](#step-19-give-argo-cd-access-to-the-spokes) Argo CD access to the spokes · [20](#step-20-label-the-spoke-and-watch-the-sync) Label the spoke, watch · [21](#step-21-query-the-model) Query the model · [22](#step-22-use-an-external-model) External model · [23](#step-23-the-same-objects-through-the-api) The same through the API | A data science project, an inference service and an external LLM on spoke03, from Git |
-| [11. A RAG application on OpenShift AI](#11-a-rag-application-on-openshift-ai) | [24](#step-24-deploy-the-building-blocks) Building blocks · [25](#step-25-build-the-images) Images · [26](#step-26-run-the-ingestion-pipeline) Ingestion pipeline · [27](#step-27-chat-with-the-documentation) Chat · [28](#step-28-follow-the-notebook) Notebook | A chatbot that answers on the guides of this lab, with its sources |
+| [11. A RAG application on OpenShift AI](#11-a-rag-application-on-openshift-ai) | [24](#step-24-deploy-the-building-blocks) Building blocks · [25](#step-25-build-the-images) Images · [26](#step-26-run-the-ingestion-pipeline) Ingestion pipeline · [27](#step-27-chat-with-the-documentation) Chat · [28](#step-28-follow-the-notebook) Notebook · [29](#step-29-turn-on-ogx-and-gen-ai-studio) OGX and Gen AI Studio · [30](#step-30-the-ogx-server-of-the-project) OGX server · [31](#step-31-fill-the-vector-store) Vector store · [32](#step-32-ask-through-the-responses-api) Responses API · [33](#step-33-the-playground-of-the-dashboard) Playground · [34](#step-34-add-your-own-documents-a-swagger) Your own documents | A chatbot that answers on the guides of this lab, with its sources: written by hand, then with the RAG of OpenShift AI |
 | [12. Monitor and debug](#12-monitor-and-debug) | | Where to look at each layer, from Git to the policies |
 | [13. Living with Git](#13-living-with-git) | | Change, add, remove clusters |
 | [14. Troubleshooting](#14-troubleshooting) | | Known problems and their fixes |
@@ -155,6 +155,7 @@ deployment/   the Argo CD objects that connect the hub to siteconfig/ and polici
 scripts/      prepare-hub.sh, create-spoke-secrets.sh, bootstrap-gitops.sh, status.sh, spoke-credentials.sh,
               rhoai-project.sh, llm-key-secret.sh, rag-ingest.sh
 skills/       ztp-lab, a skill that lets an AI agent drive this lab
+docs/         rag-on-openshift-ai.md: how the RAG of OpenShift AI works (components, upstream projects, flows)
 ```
 
 ---
@@ -1619,8 +1620,19 @@ oc -n redhat-ods-applications get imagestreams -l opendatahub.io/notebook-image=
 
 A chatbot that answers questions on the guides of this lab (the README of this repository and the docs of
 assisted-installer-deepdive), with the passages it used as sources: retrieval-augmented generation (RAG).
-Each piece of it is a feature of OpenShift AI or OpenShift, and every object is in Git, in
-[`workloads/rag-demo`](workloads/rag-demo/).
+Every object is in Git, in [`workloads/rag-demo`](workloads/rag-demo/).
+
+The demo has two engines, and the chat page lets you pick one:
+
+- **Written by hand** (steps 24 to 28): the pipeline cuts the documents and stores the vectors in PostgreSQL, the
+  app embeds the question, runs the SQL search, builds the prompt and calls the LLM. Every step is visible code.
+- **The RAG of OpenShift AI** (steps 29 to 33): OGX, the new name of Llama Stack in OpenShift AI 3.5, does all of
+  it behind the OpenAI API: files, vector stores, and the Responses API with the tool `file_search`. The app makes
+  one call. The dashboard shows the same RAG in its playground (Gen AI Studio).
+
+Both use the same embedding model served by KServe, the same PostgreSQL and the same external LLM. How the RAG of
+OpenShift AI works inside, its components and the open source projects they come from:
+[docs/rag-on-openshift-ai.md](docs/rag-on-openshift-ai.md).
 
 ```mermaid
 graph LR
@@ -1638,6 +1650,11 @@ graph LR
   WB[workbench: notebook step by step] --> EMB
   WB --> DB
   WB --> LLM
+  APP -- engine OpenShift AI --> OGX[OGX server rag-ogx: Responses API + file_search]
+  OGX --> EMB
+  OGX --> DB
+  OGX --> LLM
+  OGX --> S3
 ```
 
 | Piece | Object | Feature shown |
@@ -1651,9 +1668,11 @@ graph LR
 | Chat | Deployment `rag-chat` (Gradio), Route | an application of the project |
 | Explanation | Notebook `workbench`, notebook `rag-demo/rag-walkthrough.ipynb` | workbench |
 | Generation | Service `remote-llm` (part 10, step 22) | external model |
+| RAG of the platform | OGXServer `rag-ogx`, pipeline `rag-ingest-ogx` | OGX (Llama Stack): vector stores, Responses API, `file_search` |
+| Playground | Gen AI Studio of the dashboard: AI asset endpoints, playground | Gen AI Studio (Technology Preview) |
 
-The spoke runs it next to the workload `rhoai-demo`: with the demo, the node has 70 % of its CPU and 58 % of
-its memory requested. It runs on spoke03 enlarged to 28 vCPU / 96 GiB, with the hub off (part 2).
+The spoke runs it next to the workload `rhoai-demo`: with the demo and its two OGX servers, the node has 73 %
+of its CPU and 60 % of its memory requested (3 % of the CPU and 36 % of the memory really used). It runs on spoke03 enlarged to 28 vCPU / 96 GiB, with the hub off (part 2).
 
 ### Step 24. Deploy the building blocks
 
@@ -1814,6 +1833,273 @@ The hub reaches the BMC of the server via metal3 (Ironic), which talks to the BM
 and virtual media [4].
 ```
 
+### Step 29. Turn on OGX and Gen AI Studio
+
+OpenShift AI 3.5 renamed Llama Stack to OGX (the upstream project [ogx-ai/ogx](https://github.com/ogx-ai/ogx)
+changed its name). The guide of Red Hat is [Working with OGX](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/working_with_ogx/overview-of-ogx_rag); it documents the integration of OGX as a Technology Preview in
+3.5. The component of the DataScienceCluster is `ogx` (chapter 5 of the guide); the old one, `llamastackoperator`,
+is deprecated (`Deprecated: Use OGX instead`) and setting it to `Managed` installs nothing. The guide lists GPUs
+among the prerequisites; this lab runs OGX on a node without GPU, the LLM being served elsewhere.
+The playground of the dashboard also needs `trustyai`: before each answer it looks for NeMo Guardrails, and without
+the TrustyAI APIs every answer fails. Gen AI Studio is a switch of the dashboard.
+
+```bash
+oc patch datasciencecluster default-dsc --type merge \
+  -p '{"spec":{"components":{"ogx":{"managementState":"Managed"},"trustyai":{"managementState":"Managed"}}}}'
+oc -n redhat-ods-applications patch odhdashboardconfig odh-dashboard-config --type merge -p \
+  '{"spec":{"dashboardConfig":{"genAiStudio":true,"aiAssetCustomEndpoints":true},
+    "genAiStudioConfig":{"aiAssetCustomEndpoints":{"externalProviders":true,"clusterDomains":["cluster.local"]}}}}'
+oc get datasciencecluster default-dsc -o jsonpath='{range .status.conditions[?(@.type=="OGXReady")]}{.type}={.status}{"\n"}{end}'
+oc get crd ogxservers.ogx.io
+```
+
+```text
+OGXReady=True
+ogxservers.ogx.io   2026-12-08T09:53:12Z
+```
+
+The operators are small (requests of 10m CPU and 64 to 256 MiB each). In Git, the profile `sno-rhoai` has the
+same settings: `ogx` and `trustyai` in `source-crs/rhoai/datasciencecluster.yaml`, and the policy
+`sno-rhoai-genai-studio` (wave 66, `source-crs/rhoai/dashboard-genai-studio.yaml`).
+
+### Step 30. The OGX server of the project
+
+[`ogx-server.yaml`](workloads/rag-demo/ogx-server.yaml) creates an `OGXServer` (the old `LlamaStackDistribution`)
+named `rag-ogx`, configured as in chapters 6 and 10 of the guide: the distribution `rh` brings its configuration,
+and environment variables turn its providers on.
+
+| Variables | Provider | Uses |
+| --- | --- | --- |
+| `VLLM_URL`, `VLLM_API_TOKEN`, `INFERENCE_MODEL` | inference `vllm-inference` (`remote::vllm`) | the external LLM, through the Service `remote-llm` |
+| `VLLM_EMBEDDING_URL`, `EMBEDDING_MODEL`, `EMBEDDING_DIMENSION` | inference `vllm-embedding` (`remote::vllm`) | the InferenceService `embeddings` (step 24) |
+| `POSTGRES_HOST`, `POSTGRES_DB`, ... | metadata store (`kv_postgres`, `sql_postgres`) | the database `ogx` of the PostgreSQL of the demo: vector stores, files, responses, conversations |
+| `ENABLE_PGVECTOR`, `PGVECTOR_*` | vector_io `pgvector` (`remote::pgvector`) | the database `rag`: OGX creates one table per vector store (`vs_<id>`) next to `rag_chunks` |
+| `ENABLE_S3`, `S3_*`, `AWS_*` | files `s3` (`remote::s3`) | the bucket `rag-demo` |
+| on by default | file_processors `auto`, tool_runtime `file-search`, responses `meta-reference` | extraction and chunking, the tool `file_search`, the Responses API |
+
+PostgreSQL is required as the metadata store in OpenShift AI (guide, section 10.3.1); the database `ogx` is created
+by the start script of the PostgreSQL of the demo. One instance serves both roles here, the guide allows it.
+
+```bash
+oc kustomize workloads/rag-demo | oc apply --server-side --force-conflicts --field-manager=rag-demo -f -
+oc -n rag-demo get ogxserver rag-ogx
+oc -n rag-demo exec deploy/rag-chat -- python3 -c "import requests; \
+  print([m['id'] for m in requests.get('http://rag-ogx-service.rag-demo.svc.cluster.local:8321/v1/models').json()['data']])"
+```
+
+```text
+NAME      PHASE   PROVIDERS   AVAILABLE   AGE
+rag-ogx   Ready               1           31s
+['vllm-embedding/embeddings', 'vllm-inference/gemma-4-31b', 'vllm-inference/corpes-local']
+```
+
+The server listens on port 8321 of the Service `rag-ogx-service` (OpenAI clients use the base URL
+`http://rag-ogx-service:8321/v1`, with `/v1`); the operator adds a NetworkPolicy that lets in the pods of the project
+and the dashboard only. The models are named after their provider: `vllm-inference/corpes-local` for the LLM,
+`vllm-embedding/embeddings` for the embedding model. The vLLM server of the LLM serves two models, both are listed.
+
+### How it works: OGX in OpenShift AI 3.5
+
+An `OGXServer` can be configured three ways:
+
+| Way | In the guide | In this lab |
+| --- | --- | --- |
+| Environment variables on the configuration of the distribution (`workload.overrides.env`) | yes, the method of chapters 6 and 10 | used: it works as documented |
+| A whole configuration file in a ConfigMap (`spec.overrideConfig`) | yes, for the providers marked "dependency only" (Docling, MarkItDown, pypdf, inline FAISS and Milvus...) | works; the playground of the dashboard is built this way |
+| Declarative fields (`spec.providers`, `spec.resources`, `spec.storage`) | no | fails with the operator 0.13 and OGX 1.2.5, see below |
+
+The declarative fields exist in the CRD, and the operator writes a configuration from them, but on OpenShift AI
+3.5.4 that configuration did not start, one problem after another:
+
+| Symptom | Cause |
+| --- | --- |
+| `failed to fetch OCI labels for "registry.redhat.io/rhoai/odh-ogx-core-rhel9@sha256:..." : HTTP 401` | the operator reads the base configuration from a label of the image, without the pull secret of the cluster |
+| `Provider inline::rag-runtime is not available for API Api.tool_runtime` | `spec.providers.toolRuntime.inline.fileSearch` becomes a provider OGX 1.2 no longer has (`inline::file-search`) |
+| `1 validation error for S3FilesImplConfig metadata_store Field required` | the S3 provider written without its metadata store |
+
+The Secrets the server reads (here the API key of the LLM, the password of PostgreSQL, the keys of the bucket) need
+the label `ogx.io/watch: "true"`: the Jobs and `scripts/llm-key-secret.sh` add it.
+
+The configuration of the distribution has no default embedding model for vector stores: a vector store is created
+with its model (`"embedding_model": "vllm-embedding/embeddings"`), and keeps it. Two more settings come from the
+embedding model:
+
+- OGX always sends `dimensions` in its embedding requests, and vLLM refuses that parameter for a model that is not
+  "matryoshka", even at its native size: `Model "embeddings" does not support matryoshka representation`. The
+  InferenceService declares it with `--hf-overrides={"is_matryoshka": true}`; at 384 dimensions, its native size,
+  the vectors do not change.
+- OGX counts tokens with the tokenizer of OpenAI (`tiktoken:cl100k_base`); E5 has its own and reads 512 at most.
+  Chunks of 300 tokens of OGX were still too long for some Markdown (`maximum context length is 512 tokens`): the
+  pipeline asks for 200, with an overlap of 40.
+
+### Step 31. Fill the vector store
+
+[`pipelines/rag_ingest_ogx.py`](workloads/rag-demo/pipelines/rag_ingest_ogx.py) keeps the first step of
+`rag-ingest` (the documents from GitHub, copied into the bucket) and replaces the two others with one call per
+document to the OGX server: `POST /v1/files`, then `POST /v1/vector_stores/{id}/files`. OGX cuts, embeds and
+stores. The same script starts it:
+
+```bash
+scripts/rag-ingest.sh spoke03 rag-ingest-ogx
+```
+
+```text
+pipeline rag-ingest-ogx: uploaded
+run 29edb184-fe64-460a-b948-52c818972557 started
+run state: SUCCEEDED
+  fetch-documents: SUCCEEDED
+  index-in-ogx: SUCCEEDED
+```
+
+The vector store `lab-guides`: 16 files, 449 chunks in a table `vs_vs_<id>` of the database `rag`, embedding model
+`vllm-embedding/embeddings` (parameter `embedding_model` of the pipeline, used when the store is created). A new run
+replaces the files of its previous run, not the documents added from the chat page (step 34).
+
+### Step 32. Ask through the Responses API
+
+One call: the question, the tool `file_search` on the store, and an instruction. The model decides whether to call
+the tool; without the instruction, Gemma answered from memory (a generic answer on cloud networks, no
+`file_search_call`), and `tool_choice: "required"` is ignored by OGX 1.2.5.
+
+```bash
+oc -n rag-demo exec deploy/rag-chat -- python3 - <<'EOF'
+import requests
+ogx = "http://rag-ogx-service.rag-demo.svc.cluster.local:8321/v1"
+store = next(s["id"] for s in requests.get(f"{ogx}/vector_stores").json()["data"] if s["name"] == "lab-guides")
+r = requests.post(f"{ogx}/responses", timeout=300, json={
+    "model": "vllm-inference/corpes-local", "max_output_tokens": 500, "temperature": 0.2,
+    "input": "Comment le hub démarre-t-il un spoke sans console, et quel BMC utilise le lab ?",
+    "instructions": "Always search the lab documentation with the file_search tool before answering, "
+                    "answer only from what it returns, briefly, and cite the sources.",
+    "tools": [{"type": "file_search", "vector_store_ids": [store], "max_num_results": 5}]}).json()
+print([o["type"] for o in r["output"]], r["usage"]["input_tokens"], r["usage"]["output_tokens"])
+print("".join(c["text"] for o in r["output"] if o["type"] == "message" for c in o["content"]))
+EOF
+```
+
+```text
+['file_search_call', 'message'] 3141 150
+Le hub démarre un spoke sans console en utilisant le protocole Redfish pour gérer l'alimentation et insérer un
+média virtuel (Virtual Media) <|cb2d5b70-...|>.
+Le lab utilise un BMC émulé via `sushy-tools` <|cb2d5b70-...|>.
+```
+
+The guide (section 4.4) describes citations as OpenAI `file_citation` annotations, with the id and the name of the
+source file, in the `annotations` of the answer. In this lab the annotations stay empty and the text carries markers
+`<|id|>` instead, with both server configurations tried (environment variables and whole file), Gemma as the LLM
+and pgvector as the store: the id is an internal document id, which is also what OGX 1.2.5 puts in `file_id` and
+`filename` of each result. The real file is in the `attributes` of the results (`file_id`, `filename`, and the
+`source`, `repo`, `path` the pipeline attached): the clients replace the markers with [1], [2] and list the files.
+
+In the chat page (step 27), the engine **OpenShift AI (OGX)** is this call, streamed (`"stream": true`); the
+engine **Hand-made** is the code of step 27. Same question, both engines:
+
+| | Hand-made | OpenShift AI (OGX) |
+| --- | --- | --- |
+| Code of the app for the RAG | embedding, SQL query, prompt, call of the LLM | one call of the Responses API |
+| Chunking | by Markdown heading, 1200 characters | 200 tokens, overlap of 40, no notion of heading |
+| Time of an answer | 3.5 s | 13 to 18 s (the model first writes the call of the tool, then the answer) |
+| Context sent to the LLM | 5 chunks, 4 539 characters in the notebook run | 3 141 tokens (instructions, description of the tool, 5 chunks) |
+| Night (23:00 to 06:30) | passages from pgvector | passages from `/v1/vector_stores/{id}/search` |
+| Support | code of the demo | OGX: Technology Preview; per API, see [docs/rag-on-openshift-ai.md](docs/rag-on-openshift-ai.md) |
+
+The notebook of step 28 has a section 5 with the same two calls (search, then Responses API).
+
+### Step 33. The playground of the dashboard
+
+Gen AI Studio puts the same RAG in the dashboard, project `rag-demo`:
+
+1. **AI asset endpoints**: the models the playground can use. An InferenceService appears with the label
+   `opendatahub.io/genai-asset: "true"` (set on `embeddings`). The external LLM is added with **Add endpoint**:
+   URL `http://remote-llm.rag-demo.svc.cluster.local:8090/v1`, model `corpes-local`, the API key. The button
+   **Verify** fails with a timeout: the NetworkPolicy of the dashboard module (`gen-ai-allow-ports`) lets it reach
+   ports 80, 443 and 6443 outside the cluster, and the vLLM listens on 8090. Registration works without it.
+2. **Playground** > create, with the two models: the dashboard creates its own OGX server
+   (`lsd-genai-playground`) and its own PostgreSQL with pgvector (`genai-pgvector`, 5 GiB), and registers the
+   external model with the key it keeps in a Secret (`endpoint-api-key-1`).
+3. **Knowledge**: the vector stores of that server. The pipeline fills one, with the embedding model served by
+   KServe:
+
+```bash
+scripts/rag-ingest.sh spoke03 rag-ingest-ogx \
+  ogx_url=http://lsd-genai-playground-service.rag-demo.svc.cluster.local:8321 \
+  vector_store=lab-guides embedding_model=vllm-inference-2/embeddings
+```
+
+4. In the chat of the playground: the model `corpes-local`, the knowledge `lab-guides`, and a system instruction
+   such as "Always search the lab documentation with the file_search tool before answering". A question of the
+   reference run:
+
+```text
+Pourquoi les policies sont-elles en inform et pas en enforce ?
+Les policies sont initialement en mode `inform` car elles servent uniquement à rapporter l'état (reporting).
+1. Phase d'installation : lorsqu'un nouveau cluster est disponible, l'outil TALM crée des copies de ces policies
+   en mode `enforce`, une par une et selon l'ordre des "waves".
+2. Validation : TALM passe à la policy suivante seulement quand la précédente est devenue conforme.
+3. Post-installation : les copies en mode `enforce` sont supprimées, et seules les policies en mode `inform`
+   subsistent pour continuer à rapporter tout éventuel drift.
+```
+
+The playground is for trying things, not for keeping them: its server keeps its state in the filesystem of the
+container (a restart forgets the vector stores, the vectors stay in `genai-pgvector`), and a vector store created
+from the dashboard takes the embedding model of the playground (`granite-embedding-125m-english`, inside the pod)
+whatever model is asked. The server of the demo, `rag-ogx`, is the one in Git.
+
+### Step 34. Add your own documents (a Swagger)
+
+The chatbot only knows what is in its knowledge base. For the engine **OpenShift AI (OGX)**, that is the vector
+store `lab-guides`: the guides loaded by the pipeline, and whatever you add in the tab **Documents** of the chat
+page. Example: the API of Assisted Installer, from its Swagger file.
+
+1. Get the file: `curl -LO https://raw.githubusercontent.com/openshift/assisted-service/master/swagger.yaml`
+   (260 KB, Swagger 2.0, 82 operations, 182 schemas).
+2. Tab **Documents** > drop `swagger.yaml` > **Add to the knowledge base**. The table lists the documents of the
+   store; **Remove** takes an uploaded document out again.
+3. Tab **Chat**, engine **OpenShift AI (OGX)**, ask about the API.
+
+```text
+swagger.yaml: OpenAPI 2.0, 264 documents (one per operation and per schema)
+264/264 indexed                                                   (64 s)
+
+QUESTION: Which API call starts the installation of a cluster, and what does it need?   (11.4 s)
+The API call used to start the installation of an OpenShift cluster is:
+`POST /api/assisted-install/v2/clusters/{cluster_id}/actions/install` [1]
+Requirements: Path Parameter: it requires the `cluster_id` (string), which identifies the specific cluster [1].
+Sources
+[1] swagger.yaml > POST /v2/clusters/{cluster_id}/actions/install (uploaded)
+
+QUESTION: Comment créer un infra-env avec une configuration réseau statique par l'API ?   (25.5 s)
+Pour créer un `infra-env` avec une configuration réseau statique via l'API, vous devez utiliser le schéma
+`infra-env-create-params` [1]. Le corps de la requête doit inclure : `name` (requis), `pull_secret` (requis),
+`static_network_config` (array de `host_static_network_config`) [1]. [...]
+Sources
+[1] swagger.yaml > schema infra-env-create-params (uploaded)
+[2] swagger.yaml > GET /v2/infra-envs/{infra_env_id}/downloads/files (uploaded)
+```
+
+### How it works: chunking a Swagger
+
+Any text file goes into the store as it is: OGX cuts it every 200 tokens. A Swagger does not survive that. OGX does
+not even read YAML (`File type 'unknown' is not supported`), and as text the chunks are slices of YAML that have
+lost the operation they belong to: the operations point to their schemas with `$ref`, hundreds of lines further.
+On three test questions, the search on the raw file returned none of the expected operations in its first three results.
+
+[`app/openapi_docs.py`](workloads/rag-demo/app/openapi_docs.py) turns a Swagger 2.0 or OpenAPI 3 file into one short
+Markdown document per operation and per schema. Each one starts with a line that says what it is, and an operation
+lists the fields of its request body:
+
+```text
+AssistedInstall API: POST /api/assisted-install/v2/clusters/{cluster_id}/actions/install (operation
+v2InstallCluster, tags installer). Installs the OpenShift cluster.
+- path parameter `cluster_id` (string, required): The cluster to be installed.
+Responses: 202 cluster, 400 error, 401 infra_error, 403 infra_error, 404 error, 405 error, 409 error, 500 error
+```
+
+With these documents, "Comment lancer l'installation d'un cluster ?" finds `v2InstallCluster` first. The same idea
+applies to any structured document: cut it along its structure before the vector store cuts it by size. The engine
+*Hand-made* does not see the uploads: it only reads the table of its own pipeline. The pipeline `rag-ingest-ogx`
+replaces only its own files (attribute `origin: pipeline`), not the uploads.
+
 ### How it works: from a demo to GitOps
 
 The demo was deployed with `oc apply` because the hub was off. The files are ready for Argo CD (sync waves,
@@ -1821,14 +2107,17 @@ Jobs as ordinary resources, secrets generated on the spoke), but three things re
 ApplicationSet deploys `workloads/rag-demo` like `workloads/rhoai-demo` (part 10):
 
 - the AppProject `ztp-workloads` and the ClusterPermission of Argo CD must allow the new kinds (Deployment,
-  Route, BuildConfig, ImageStream, the namespace `rag-demo`);
+  Route, BuildConfig, ImageStream, OGXServer, the namespace `rag-demo`);
 - the Application must ignore the `image` of the Deployment `rag-chat`, which the image trigger owns (the same
   conflict appeared with `oc apply`: `conflict with "openshift-controller-manager" ... .containers[name="chat"].image`);
-- the pipeline run is an action, not a state: a Job or a scheduled run would start it after a sync.
+- the pipeline runs are actions, not a state: a Job or a scheduled run would start them after a sync.
 
-The two settings of the spoke the demo needed are already in Git, in the profile `sno-rhoai`: more memory for
-the backing store of NooBaa (`source-crs/odf-mcg/backingstore-resources.yaml`) and the internal registry
-(policy `sno-rhoai-registry`, wave 65).
+The playground of Gen AI Studio (step 33) is not in Git: the dashboard creates its objects.
+
+The settings of the spoke the demo needed are already in Git, in the profile `sno-rhoai`: more memory for the
+backing store of NooBaa (`source-crs/odf-mcg/backingstore-resources.yaml`), the internal registry (policy
+`sno-rhoai-registry`, wave 65), the components `ogx` and `trustyai`, and Gen AI Studio (policy
+`sno-rhoai-genai-studio`, wave 66).
 
 ---
 
@@ -2068,6 +2357,17 @@ spec:
 | `oc apply --server-side`: `conflict with "openshift-controller-manager" ... .image` | The image trigger of the Deployment owns the field | `--force-conflicts` once; in Argo CD, ignore that field |
 | A BuildConfig changed but no build started | The trigger `ConfigChange` fires only when the BuildConfig is created | `oc start-build <name> --follow` |
 | A podman container on the host does not resolve `*.lab.test` | Its own network namespace has no access to the DNS of the host | `podman run --network host` |
+| `OGXServer` `Failed`: `failed to fetch OCI labels ... HTTP 401` | The declarative fields (`spec.providers`): the operator reads the base configuration from the image without the pull secret | Configure the server with environment variables, as in the guide of Red Hat (`workloads/rag-demo/ogx-server.yaml`) |
+| OGX pod in `CrashLoopBackOff`: `Provider inline::rag-runtime is not available` or `S3FilesImplConfig metadata_store Field required` | The declarative fields of the operator 0.13 write a configuration OGX 1.2 refuses | Environment variables, or a whole `config.yaml` in `spec.overrideConfig` |
+| Creating a vector store: `Model 'None' not found` | The configuration of the distribution `rh` has no default embedding model | Give `embedding_model` (`vllm-embedding/embeddings`) when creating the store |
+| A file of a vector store `failed`: `does not support matryoshka representation` | OGX sends `dimensions`; vLLM refuses it for a model that is not matryoshka | `--hf-overrides={"is_matryoshka": true}` in the InferenceService (native size only) |
+| A file of a vector store `failed`: `maximum context length is 512 tokens` | Chunks counted with the tokenizer of OpenAI, too long for E5 | Static chunking of 200 tokens (`chunking_strategy`) |
+| Responses API: an answer without `file_search_call`, not about the documents | The model chooses not to call the tool; `tool_choice: "required"` is ignored by OGX 1.2.5 | An instruction that asks to search first (`instructions`, or the system instruction of the playground) |
+| Playground: every answer fails (HTTP 500), `gen-ai-ui` logs `failed to list NemoGuardrails CRs ... no matches for trustyai.opendatahub.io` | The module looks for guardrails before each answer | Component `trustyai` `Managed` |
+| Gen AI Studio: **Verify** of an endpoint ends in `TIMEOUT` | NetworkPolicy `gen-ai-allow-ports`: outside the cluster, ports 80, 443 and 6443 only | Register the endpoint without verifying it: the OGX server calls the model, not the dashboard |
+| Upload of a YAML file into a vector store: `File type 'unknown' is not supported` | OGX reads text, Markdown, JSON, PDF, office files, not YAML | Upload it as `.txt`; a Swagger / OpenAPI file is converted to Markdown by the tab Documents of the chat app |
+| A large upload in the chat page ends in `504 Gateway Time-out` | The router closes a request after 30 s by default | Annotation `haproxy.router.openshift.io/timeout: 10m` on the Route `rag-chat` |
+| `llamastackoperator: Managed` installs nothing | Renamed `ogx` in OpenShift AI 3.5 | Component `ogx` |
 | Policies stay `inform` and never apply | No ClusterGroupUpgrade: the cluster already has `ztp-done`, or the policies are not in a `ztp*` namespace | Create a ClusterGroupUpgrade (part 13) |
 
 To start over: remove `spoke01` from `siteconfig/kustomization.yaml` (or delete the ClusterInstance),
