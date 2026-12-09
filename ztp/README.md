@@ -449,6 +449,7 @@ BMC password from `/etc/sushy/bmc-password`.
 
 | Wave | Policy | Manifests ([`source-crs/`](policies/source-crs/)) | Compliant when |
 | --- | --- | --- | --- |
+| 5 | `sno-odh-cluster-version` | `ClusterVersion`: channel `stable-5.0`, update to `5.0.4` | the history shows `5.0.4` `Completed` |
 | 10 | `sno-odh-lvm-operator` | Namespace, OperatorGroup, Subscription `lvms-operator` (`stable-5.0`) | the Subscription is `AtLatestKnown` |
 | 20 | `sno-odh-lvm-storage` | `LVMCluster` on `/dev/vdb`, default StorageClass `lvms-vg1` | the LVMCluster is `Ready` |
 | 30 | `sno-odh-odh-operator` | Catalog of the 4.22 community operators, Subscription `opendatahub-operator` (`fast`) | the Subscription is `AtLatestKnown` |
@@ -746,6 +747,7 @@ The policies of spoke02:
 
 | Wave | Policy | Manifests | Compliant when |
 | --- | --- | --- | --- |
+| 5 | `sno-rhoai-cluster-version` | `source-crs/cluster-version/clusterversion.yaml` with `stable-4.22` and `4.22.25` | the history shows `4.22.25` `Completed` |
 | 10 | `sno-rhoai-lvm-operator` | `source-crs/lvm/operator.yaml` with the channel `stable-4.22` | the Subscription is `AtLatestKnown` |
 | 20 | `sno-rhoai-lvm-storage` | `source-crs/lvm/lvmcluster.yaml` | the LVMCluster is `Ready` |
 | 30 | `sno-rhoai-operator` | Namespace `redhat-ods-operator`, OperatorGroup, Subscription `rhods-operator` (`stable-3.x`) | the Subscription is `AtLatestKnown` |
@@ -2340,6 +2342,33 @@ spec:
     timeout: 60
 ```
 
+### Update the OpenShift version of a cluster
+
+The first policy of each profile (wave 5, [`source-crs/cluster-version/`](policies/source-crs/cluster-version/clusterversion.yaml))
+holds the channel and the release of the clusters. A new cluster is installed with the release of its
+ClusterImageSet, then updated by TALM to the release in Git before its operators are installed: a
+cluster never stays a few z-streams behind. For a newer release, check that it is a recommended update
+(`oc adm upgrade` on a cluster of that minor), change the version in the generator (`sno-rhoai.yaml`:
+`desiredUpdate` and `status.history`), commit, then let TALM apply it to the installed clusters:
+
+```yaml
+apiVersion: ran.openshift.io/v1alpha1
+kind: ClusterGroupUpgrade
+metadata:
+  name: spoke03-update                   # short: TALM names its Placement <cgu>-<policy>-placement-xxxxx
+  namespace: ztp-install
+spec:
+  clusters: [spoke03]
+  managedPolicies: [sno-rhoai-cluster-version]
+  enable: true
+  remediationStrategy:
+    maxConcurrency: 1
+    timeout: 120                         # minutes: an update of a single node takes about an hour
+```
+
+The reference run: spoke03 from 4.22.22 to 4.22.25, the hub from 5.0.1 to 5.0.4 (deepdive guide,
+`scripts/update-cluster.sh`, step 0 of its day 2).
+
 ---
 
 ## 14. Troubleshooting
@@ -2389,6 +2418,9 @@ spec:
 | A large upload in the chat page ends in `504 Gateway Time-out` | The router closes a request after 30 s by default | Annotation `haproxy.router.openshift.io/timeout: 10m` on the Route `rag-chat` |
 | `llamastackoperator: Managed` installs nothing | Renamed `ogx` in OpenShift AI 3.5 | Component `ogx` |
 | Policies stay `inform` and never apply | No ClusterGroupUpgrade: the cluster already has `ztp-done`, or the policies are not in a `ztp*` namespace | Create a ClusterGroupUpgrade (part 13) |
+| ClusterGroupUpgrade `Validated=InvalidPlatformImage`: `policy with ClusterVersion must have upstream, channel, and version when image is not provided` | The ClusterVersion of the policy has no `spec.upstream` | `upstream: https://api.openshift.com/api/upgrades_info/v1/graph` (`source-crs/cluster-version/clusterversion.yaml`) |
+| After an update or a reboot of the spoke: DataScienceCluster `Not Ready`, `Some modules are degraded: ogx`, the component `ogx` `Degraded` `UnhealthyOGXServers`, although the OGX servers are `Ready` and answer | The webhook of the operator was down during the reboot; the condition is not evaluated again until something changes | `oc annotate ogxs.components.platform.opendatahub.io default-ogx lab.test/reconcile="$(date +%s)" --overwrite` |
+| ClusterGroupUpgrade `InProgress`, the policy stays `inform` on the cluster; `oc get placementdecision -l cluster.open-cluster-management.io/placement=<name>` answers `must be no more than 63 bytes` | TALM names its Placement `<cgu>-<policy>-placement-xxxxx`: over 63 characters, the label of its decisions is invalid and no cluster is ever selected | A shorter name for the ClusterGroupUpgrade (`spoke03-update`) |
 | BareMetalHost without state, `metal3-baremetal-operator`: `provisioner is not ready: cannot reach ironic endpoint`; pod `metal3` in `CrashLoopBackOff`, `metal3-ironic`: `Kernel command line did not parse` | The hub was installed with an SSH key file of two lines: the cluster-baremetal-operator puts it on the kernel command line of the Ironic ramdisk | One key in the MachineConfig `99-master-ssh` and in `sshKey` of the ConfigMap `kube-system/cluster-config-v1`, then delete the pod of the cluster-baremetal-operator (deepdive `docs/troubleshooting.md`) |
 | A workload Application of a new spoke fails: `the server has asked for the client to provide credentials` | Argo CD tried the spoke before the token of the ManagedServiceAccount was valid there | Nothing: the next retry works; to go faster, `oc -n openshift-gitops annotate applications.argoproj.io <app> argocd.argoproj.io/refresh=hard` |
 
