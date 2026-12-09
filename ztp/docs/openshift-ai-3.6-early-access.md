@@ -144,5 +144,41 @@ server is new, its state is not.
 - **External models go through the dashboard.** An external endpoint (here the vLLM of the GPU server) is no longer a
   provider of the OGX server: it is a provider `remote::passthrough` named `genai-bff-proxy`, and the model is
   `genai-bff-proxy/corpes-local`. The calls to the model go through the Gen AI module of the dashboard. That module
-  has a NetworkPolicy (`gen-ai-allow-ports`) that lets it reach, outside the cluster, the ports 80, 443 and 6443 only;
-  the vLLM of the lab listens on 8090.
+  has a NetworkPolicy (`gen-ai-allow-ports`, managed by the operator) that lets it reach any pod of the cluster, but
+  outside the cluster only the ports 80, 443 and 6443; the vLLM of the lab listens on 8090. A question in the
+  playground ended in `504 Gateway Time-out` after two minutes.
+- **The fix: a relay inside the cluster.** [`workloads/rag-demo/llm-relay.yaml`](../workloads/rag-demo/llm-relay.yaml)
+  is an nginx that forwards to the vLLM (no buffering, so streamed answers pass); the AI asset endpoint of the
+  playground points to `http://llm-relay.rag-demo.svc.cluster.local:8090/v1`. An endpoint is changed by deleting and
+  registering it again (`DELETE` then `POST /gen-ai/api/v1/models/external`, or the page AI asset endpoints).
+  Pitfall: the nginx image of Red Hat already has a default server on port 8080, which answered with its own 404
+  until the relay moved to port 8081.
+
+With the relay, the same question in the playground:
+
+```text
+Pourquoi les policies sont-elles en inform et pas en enforce ?          (19 s, output: file_search_call, message)
+Les policies sont configurées en mode `inform` par défaut pour qu'elles se contentent de rapporter l'état de
+conformité sans appliquer de modifications automatiques.
+C'est l'outil TALM qui gère l'application réelle : il copie les policies en mode `enforce` une par une, selon
+l'ordre des "waves", jusqu'à ce qu'elles soient conformes. [...]
+annotations: [{"type": "file_citation", "filename": "ztp-blog_README.md"}]
+```
+
+## Citations
+
+OGX 1.4.0 returns OpenAI `file_citation` annotations, which OGX 1.2.5 did not in this lab. They are not perfect yet:
+in a direct call to `rag-ogx` the text still carries a marker `<|id|>`, and the annotation named another chunk of
+the same Swagger than the marker. The playground hides the markers and shows the annotations; the chat app of the
+lab keeps mapping the markers to the files through the results of `file_search`, which works on both versions.
+
+## Results with the LLM (after 06:30)
+
+| Check | Result on 3.6.0-ea.2 |
+| --- | --- |
+| Chat app, engine OpenShift AI (OGX) | right answer with its source in 20 s |
+| Notebook, both RAGs (by hand and through OGX) | executed, no error, both answers right |
+| Playground of Gen AI Studio | right answer with a `file_citation` annotation, through the relay |
+
+To go back to OpenShift AI 3.5, revert the snapshot (step 1); to keep 3.6, the objects of this page stay as they are
+until the general availability, which will bring a supported upgrade path.
