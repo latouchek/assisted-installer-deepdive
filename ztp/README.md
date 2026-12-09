@@ -156,6 +156,7 @@ scripts/      prepare-hub.sh, create-spoke-secrets.sh, bootstrap-gitops.sh, stat
               rhoai-project.sh, llm-key-secret.sh, rag-ingest.sh
 skills/       ztp-lab, a skill that lets an AI agent drive this lab
 docs/         rag-on-openshift-ai.md: how the RAG of OpenShift AI works (components, upstream projects, flows)
+              openshift-ai-3.6-early-access.md: OpenShift AI 3.6 Early Access in place of 3.5, what changed
 ```
 
 ---
@@ -2013,7 +2014,9 @@ Gen AI Studio puts the same RAG in the dashboard, project `rag-demo`:
    `opendatahub.io/genai-asset: "true"` (set on `embeddings`). The external LLM is added with **Add endpoint**:
    URL `http://remote-llm.rag-demo.svc.cluster.local:8090/v1`, model `corpes-local`, the API key. The button
    **Verify** fails with a timeout: the NetworkPolicy of the dashboard module (`gen-ai-allow-ports`) lets it reach
-   ports 80, 443 and 6443 outside the cluster, and the vLLM listens on 8090. Registration works without it.
+   ports 80, 443 and 6443 outside the cluster, and the vLLM listens on 8090. Registration works without it. In
+   OpenShift AI 3.6 the playground sends the requests to the model through that module: the endpoint points to the
+   relay `llm-relay` instead ([docs/openshift-ai-3.6-early-access.md](docs/openshift-ai-3.6-early-access.md)).
 2. **Playground** > create, with the two models: the dashboard creates its own OGX server
    (`lsd-genai-playground`) and its own PostgreSQL with pgvector (`genai-pgvector`, 5 GiB), and registers the
    external model with the key it keeps in a Secret (`endpoint-api-key-1`).

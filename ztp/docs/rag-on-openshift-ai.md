@@ -151,7 +151,9 @@ Points that matter in practice:
   score, attributes); the message carries the answer. The guide (section 4.4) describes the citations as OpenAI
   `file_citation` annotations, with the id and name of the source file, at the level of the document. In this lab
   (Gemma, pgvector, OGX 1.2.5) the annotations stayed empty and the text carried markers `<|id|>` with an internal
-  document id; the clients map them to the files through the attributes of the results.
+  document id; the clients map them to the files through the attributes of the results. OGX 1.4.0 (OpenShift AI 3.6
+  Early Access) returns the annotations, the markers still in the text
+  ([docs/openshift-ai-3.6-early-access.md](openshift-ai-3.6-early-access.md)).
 - **Streaming**: with `"stream": true`, the server sends events (`response.output_text.delta`, then the completed
   items), so a chat page can show the answer as it is written.
 
