@@ -3,7 +3,7 @@
 #   lab-net            NAT, 10.17.3.0/24, no DHCP. OpenShift machine network: every node, API, Ingress.
 #                      The host (10.17.3.1) is the gateway, DNS (dnsmasq) and NTP (chronyd) of the lab.
 #                      Variables: lab_subnet_prefix (another /24, same value as LAB_SUBNET_PREFIX in
-#                      config/lab.env) and lab_forward_mode (open: reachable from other hosts, docs/13-lab-subnet.md).
+#                      config/lab.env), lab_forward_mode = bridge + lab_bridge: lab-net on the LAN (docs/13-lab-subnet.md).
 #   osp-trunk-network  Open vSwitch bridge ovsbr0. Port group vlan-native (default, untagged) or vlan-all
 #                      (trunk, VLANs 20-25). The SNO bonds two NICs on it (bond2): VLAN networks for
 #                      OVN-Kubernetes localnet / User Defined Networks, or OpenStack (RHOSO) networks.
@@ -36,7 +36,7 @@ provider "libvirt" {
 }
 
 variable "lab_subnet_prefix" {
-  description = "First three bytes of lab-net (/24). The host takes .1. Same value as LAB_SUBNET_PREFIX in config/lab.env."
+  description = "First three bytes of lab-net (/24). Same value as LAB_SUBNET_PREFIX in config/lab.env."
   type        = string
   default     = "10.17.3"
   validation {
@@ -46,13 +46,19 @@ variable "lab_subnet_prefix" {
 }
 
 variable "lab_forward_mode" {
-  description = "Forward mode of lab-net: nat (default, unreachable from outside the host), open (routed, no firewall rule from libvirt: the host provides NAT to the Internet and the routes)."
+  description = "lab-net: nat (default, a network of the host, which is its gateway) or bridge (plugged into the Linux bridge lab_bridge of the LAN, lan-bridge.sh: the VMs get LAN addresses)."
   type        = string
   default     = "nat"
   validation {
-    condition     = contains(["nat", "open", "route"], var.lab_forward_mode)
-    error_message = "lab_forward_mode: nat, open or route."
+    condition     = contains(["nat", "bridge"], var.lab_forward_mode)
+    error_message = "lab_forward_mode: nat or bridge."
   }
+}
+
+variable "lab_bridge" {
+  description = "Linux bridge of the LAN, for lab_forward_mode = bridge (created by lan-bridge.sh)."
+  type        = string
+  default     = "br0"
 }
 
 resource "libvirt_network" "lab" {
@@ -61,12 +67,14 @@ resource "libvirt_network" "lab" {
   forward = {
     mode = var.lab_forward_mode
   }
-  ips = [{
+  # bridge: no address, DHCP or DNS from libvirt, the LAN provides the gateway
+  bridge = var.lab_forward_mode == "bridge" ? { name = var.lab_bridge } : null
+  ips = var.lab_forward_mode == "bridge" ? null : [{
     address = "${var.lab_subnet_prefix}.1"
     prefix  = 24
     family  = "ipv4"
   }]
-  dns = {
+  dns = var.lab_forward_mode == "bridge" ? null : {
     enable              = "yes"
     forward_plain_names = "yes"
   }

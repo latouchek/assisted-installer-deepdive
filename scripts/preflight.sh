@@ -37,7 +37,7 @@ API_IP=${API_VIP:-${NODE_IPS[0]}}
 APPS_IP=${INGRESS_VIP:-${NODE_IPS[0]}}
 check_dns() {
   local name=$1 want=$2 got
-  got=$(dig +short +time=2 +tries=1 @"$GATEWAY" "$name" | tail -1)
+  got=$(dig +short +time=2 +tries=1 @"$DNS_SERVER" "$name" | tail -1)
   [ "$got" = "$want" ] && ok "DNS $name -> $got" || ko "DNS $name -> '${got:-nothing}' (expected $want, see config/dnsmasq-ocp.conf)"
 }
 check_dns "api.$FQDN" "$API_IP"

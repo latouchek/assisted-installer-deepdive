@@ -71,11 +71,15 @@ print(json.dumps([{"mac_address": i["mac-address"].lower(), "logical_nic_name": 
 PY
 }
 
-# render_nmstate <nmstate.yaml>: the file, with the lab subnet of this host. The nmstate files of the repo
-# are written for 10.17.3.0/24; on a host with another LAB_SUBNET_PREFIX (config/lab.env), every
-# 10.17.3.x address (node, gateway, DNS) becomes <prefix>.x. Other networks (VLANs, 192.168.122.0/24) stay.
+# render_nmstate <nmstate.yaml> <node-ip>: the file, with the lab network of this host. The nmstate files of
+# the repo are written for 10.17.3.0/24 (host = 10.17.3.1). Rewritten here: the address of the node
+# (- ip: 10.17.3.x) becomes <node-ip>, the default route GATEWAY, the DNS server DNS_SERVER, and any other
+# 10.17.3.x <prefix>.x. Other networks (VLANs, 192.168.122.0/24) stay. Unchanged on the reference host.
 render_nmstate() {
-  sed -E "s/(^|[^0-9.])10\.17\.3\.([0-9])/\1${LAB_SUBNET_PREFIX}.\2/g" "$1"
+  sed -E -e "s/^(\s*- ip: )10\.17\.3\.[0-9]+\s*$/\1$2/" \
+         -e "s/^(\s*next-hop-address: )10\.17\.3\.1\s*$/\1$GATEWAY/" \
+         -e "s/^(\s*- )10\.17\.3\.1\s*$/\1$DNS_SERVER/" \
+         -e "s/(^|[^0-9.])10\.17\.3\.([0-9])/\1${LAB_SUBNET_PREFIX}.\2/g" "$1"
 }
 
 # node_by_mac <mac>: name of the node whose nmstate file declares this MAC (empty if none)
