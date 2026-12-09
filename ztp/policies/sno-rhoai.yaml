@@ -1,5 +1,6 @@
-# Policies for the clusters labelled ztp-profile=sno-rhoai (spoke02): OpenShift 4.22 with LVM Storage,
-# Red Hat OpenShift AI 3.5 and S3 object storage (Multicloud Object Gateway of ODF). Same rules as sno-odh.yaml: "inform" policies, applied in enforce mode by TALM
+# Policies for the clusters labelled ztp-profile=sno-rhoai (spoke02, spoke03): OpenShift 4.22 updated to the
+# release of the first policy, with LVM Storage,
+# Red Hat OpenShift AI 3.6 Early Access and S3 object storage (Multicloud Object Gateway of ODF). Same rules as sno-odh.yaml: "inform" policies, applied in enforce mode by TALM
 # wave after wave, with "status" fields as checks.
 apiVersion: policy.open-cluster-management.io/v1
 kind: PolicyGenerator
@@ -20,6 +21,25 @@ policyDefaults:
     compliant: 10m
     noncompliant: 10s
 policies:
+  - name: sno-rhoai-cluster-version
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "5"
+    manifests:
+      - path: source-crs/cluster-version/clusterversion.yaml
+        # OpenShift 4.22: latest recommended release of stable-4.22 on 2026-12-09
+        patches:
+          - apiVersion: config.openshift.io/v1
+            kind: ClusterVersion
+            metadata:
+              name: version
+            spec:
+              channel: stable-4.22
+              desiredUpdate:
+                version: 4.22.25
+            status:
+              history:
+                - version: 4.22.25
+                  state: Completed
   - name: sno-rhoai-lvm-operator
     policyAnnotations:
       ran.openshift.io/ztp-deploy-wave: "10"
