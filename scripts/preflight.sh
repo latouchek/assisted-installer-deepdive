@@ -17,7 +17,16 @@ for c in podman terraform virsh curl jq oc openssl python3 dig coreos-installer;
 done
 [ -n "$PY3" ] && ok "python3 with PyYAML: $PY3" || ko "no python3 with PyYAML (dnf install python3-pyyaml, or PYTHON=/path/to/python3)"
 [ -s "$PULL_SECRET_FILE" ] && ok "pull secret $PULL_SECRET_FILE" || ko "pull secret missing: $PULL_SECRET_FILE"
-[ -s "$SSH_PUB_KEY_FILE" ] && ok "SSH key $SSH_PUB_KEY_FILE" || ko "SSH public key missing: $SSH_PUB_KEY_FILE"
+# One key only: the cluster keeps the file as one string, and on a hub the cluster-baremetal-operator puts
+# it on the kernel command line of the Ironic ramdisk (sshkey="..."): a second line makes metal3-ironic
+# crash at startup ("Kernel command line did not parse"), and no BareMetalHost is ever provisioned.
+if [ ! -s "$SSH_PUB_KEY_FILE" ]; then
+  ko "SSH public key missing: $SSH_PUB_KEY_FILE"
+elif [ "$(grep -c '^ssh-' "$SSH_PUB_KEY_FILE")" -gt 1 ]; then
+  ko "SSH key file $SSH_PUB_KEY_FILE holds several keys: keep one (metal3 of a hub fails otherwise)"
+else
+  ok "SSH key $SSH_PUB_KEY_FILE"
+fi
 
 # libvirt
 for net in ${LIBVIRT_NETWORKS:-$LAB_NETWORK}; do
