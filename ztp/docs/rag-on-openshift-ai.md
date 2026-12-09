@@ -251,6 +251,9 @@ A RAG system usually starts from a reference corpus and grows:
 - **Keep the sources**: the files stay in object storage, so a store can be rebuilt, for example to move to another
   embedding model.
 
+A worked example at scale, a legal knowledge base of 28 000 articles driven through the API:
+[law-rag-api.md](law-rag-api.md).
+
 ## References
 
 - Red Hat OpenShift AI 3.5, Working with OGX: [overview](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/working_with_ogx/overview-of-ogx_rag).

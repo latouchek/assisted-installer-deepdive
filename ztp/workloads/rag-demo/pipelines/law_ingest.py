@@ -20,7 +20,8 @@ goes to the attributes instead (path). On the evaluation set, the short layout w
 
 Compile:  python3 law_ingest.py            -> law_ingest.yaml
 Run:      scripts/rag-ingest.sh spoke03 law-ingest
-          scripts/rag-ingest.sh spoke03 law-ingest 'codes=["code-electoral"]'
+          scripts/rag-ingest.sh spoke03 law-ingest 'codes=["code-electoral"]'              (replace one code)
+          scripts/rag-ingest.sh spoke03 law-ingest mode=add-missing                        (only what is missing)
 """
 from kfp import compiler, dsl, kubernetes
 
@@ -85,15 +86,26 @@ def fetch_codes(codes: list, articles: dsl.Output[dsl.Dataset], in_force_only: b
 
 @dsl.component(base_image=BASE_IMAGE, install_kfp_package=False)
 def index_articles(articles: dsl.Input[dsl.Dataset], ogx_url: str, vector_store: str, embedding_model: str,
-                   workers: int = 16, chunk_tokens: int = 300, overlap_tokens: int = 50) -> int:
-    """One file per article in the vector store; the articles of these codes ingested before are replaced."""
+                   mode: str = "replace", workers: int = 16, chunk_tokens: int = 300, overlap_tokens: int = 50) -> int:
+    """One file per article in the vector store, recorded in a manifest kept in the bucket.
+
+    mode replace      the articles of these codes indexed before are removed, then all are indexed again
+    mode add-missing  only the articles not in the manifest yet are indexed (enrich the base, or finish a run)
+
+    The manifest (indexes/<store>/manifest.jsonl: Légifrance id, OGX file id, code, number) is the record of what the
+    store holds: listing the files of a store of 28 000 files through the API takes minutes per page with OGX 1.4.
+    """
     import concurrent.futures as cf
     import json
+    import os
     import time
 
+    import boto3
     import requests
 
     api = ogx_url.rstrip("/") + "/v1"
+    s3 = boto3.client("s3", endpoint_url=os.environ["AWS_S3_ENDPOINT"], region_name="us-east-1")
+    bucket, key = os.environ["AWS_S3_BUCKET"], f"indexes/{vector_store}/manifest.jsonl"
     rows = [json.loads(line) for line in open(articles.path)]
     codes = sorted({r["code"] for r in rows})
 
@@ -106,24 +118,32 @@ def index_articles(articles: dsl.Input[dsl.Dataset], ogx_url: str, vector_store:
             "name": vector_store, "embedding_model": embedding_model,
             "metadata": {"content": "French codes, one document per article in force"}}).json()["id"]
         print(f"vector store {vector_store} created: {store}")
+    try:
+        body = s3.get_object(Bucket=bucket, Key=key)["Body"].read().decode()
+        manifest = {e["legiarti"]: e for e in map(json.loads, body.splitlines()) if e.get("legiarti")}
+    except s3.exceptions.NoSuchKey:
+        manifest = {}
+    print(f"manifest s3://{bucket}/{key}: {len(manifest)} articles")
 
-    # Replace the articles of the codes ingested again
-    old, after = [], None
-    while True:
-        page = requests.get(f"{api}/vector_stores/{store}/files", timeout=120,
-                            params={"limit": 100, **({"after": after} if after else {})}).json()
-        old += [f["id"] for f in page["data"] if (f.get("attributes") or {}).get("code") in codes]
-        if not page.get("has_more") or not page["data"]:
-            break
-        after = page["data"][-1]["id"]
+    if mode == "add-missing":
+        rows = [r for r in rows if r["legiarti"] not in manifest]
+        print(f"{len(rows)} articles of {', '.join(codes)} not indexed yet")
+    else:
+        old = [e for e in manifest.values() if e.get("code") in codes]
 
-    def remove(file_id):
-        requests.delete(f"{api}/vector_stores/{store}/files/{file_id}", timeout=120)
-        requests.delete(f"{api}/files/{file_id}", timeout=120)
+        def remove(entry):
+            for url in (f"{api}/vector_stores/{store}/files/{entry['file_id']}", f"{api}/files/{entry['file_id']}"):
+                try:
+                    requests.delete(url, timeout=600)
+                except requests.RequestException:
+                    return False
+            return True
 
-    with cf.ThreadPoolExecutor(workers) as ex:
-        list(ex.map(remove, old))
-    print(f"{len(old)} articles of {', '.join(codes)} removed before indexing")
+        with cf.ThreadPoolExecutor(4) as ex:
+            removed = sum(ex.map(remove, old))
+        for e in old:
+            manifest.pop(e["legiarti"], None)
+        print(f"{removed}/{len(old)} articles of {', '.join(codes)} removed before indexing")
 
     def one(r):
         doc = f"{r['ref']}\n{r['section']}\n\n{r['text']}"
@@ -142,6 +162,8 @@ def index_articles(articles: dsl.Input[dsl.Dataset], ogx_url: str, vector_store:
                     "chunking_strategy": {"type": "static", "static": {"max_chunk_size_tokens": chunk_tokens,
                                                                        "chunk_overlap_tokens": overlap_tokens}}})
                 if v.ok and v.json().get("status") == "completed":
+                    manifest[r["legiarti"]] = {"legiarti": r["legiarti"], "file_id": f.json()["id"],
+                                               "code": r["code"], "num": r["num"]}
                     return None
                 error = (v.json().get("last_error") or {}).get("message", v.text)[:200]
             except requests.RequestException as e:
@@ -158,8 +180,9 @@ def index_articles(articles: dsl.Input[dsl.Dataset], ogx_url: str, vector_store:
             if done % 2000 == 0 or done == len(rows):
                 rate = done / (time.time() - start)
                 print(f"{done}/{len(rows)} articles, {rate:.1f} per second, {len(failed)} failed")
-    counts = requests.get(f"{api}/vector_stores/{store}", timeout=60).json()["file_counts"]
-    print(f"vector store {vector_store} ({store}): {counts}, {(time.time() - start) / 60:.1f} min")
+    s3.put_object(Bucket=bucket, Key=key,
+                  Body="".join(json.dumps(e, ensure_ascii=False) + "\n" for e in manifest.values()).encode())
+    print(f"manifest written: {len(manifest)} articles, {(time.time() - start) / 60:.1f} min")
     for err in failed[:20]:
         print("failed:", err)
     if len(failed) > len(rows) // 200:  # more than 0.5 %
@@ -173,13 +196,17 @@ def law_ingest(codes: list = CODES,
                vector_store: str = "codes-juridiques",
                ogx_url: str = "http://law-ogx-service.rag-demo.svc.cluster.local:8321",
                embedding_model: str = "vllm-embedding/embeddings-bge-m3",
+               mode: str = "replace",
                workers: int = 16):
     fetch = fetch_codes(codes=codes)
     kubernetes.use_secret_as_env(fetch, secret_name="s3-rag-demo", secret_key_to_env={
         "AWS_ACCESS_KEY_ID": "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY": "AWS_SECRET_ACCESS_KEY",
         "AWS_S3_ENDPOINT": "AWS_S3_ENDPOINT", "AWS_S3_BUCKET": "AWS_S3_BUCKET"})
     index = index_articles(articles=fetch.outputs["articles"], ogx_url=ogx_url, vector_store=vector_store,
-                           embedding_model=embedding_model, workers=workers)
+                           embedding_model=embedding_model, mode=mode, workers=workers)
+    kubernetes.use_secret_as_env(index, secret_name="s3-rag-demo", secret_key_to_env={
+        "AWS_ACCESS_KEY_ID": "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY": "AWS_SECRET_ACCESS_KEY",
+        "AWS_S3_ENDPOINT": "AWS_S3_ENDPOINT", "AWS_S3_BUCKET": "AWS_S3_BUCKET"})
     for task in (fetch, index):
         task.set_caching_options(False)
 
