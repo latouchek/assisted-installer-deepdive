@@ -2114,7 +2114,7 @@ with an evaluation set. The whole use case, the design choices and the API calls
 
 ```bash
 oc kustomize workloads/rag-demo | oc apply --server-side --force-conflicts --field-manager=rag-demo -f -
-scripts/rag-ingest.sh spoke03 law-ingest           # the 11 codes, about 40 minutes
+scripts/rag-ingest.sh spoke03 law-ingest           # the 11 codes, about an hour
 scripts/law-rag-demo.sh --pause                    # the API, step by step, with curl
 ```
 

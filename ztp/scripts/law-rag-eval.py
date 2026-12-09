@@ -7,7 +7,10 @@ the embedding model and the vector store.
 
 Run it where the OGX server is reachable: in the workbench of the project (LAW_OGX_URL is set), or on a host with
     oc -n rag-demo port-forward svc/law-ogx-service 18321:8321 &
-    LAW_OGX_URL=http://localhost:18321 python3 scripts/law-rag-eval.py
+    LAW_OGX_URL=http://localhost:18321 python3 scripts/law-rag-eval.py [--filter] [store]
+
+--filter restricts each question to its code (an attribute filter), as an application would when the user chooses
+the code.
 """
 import os
 import sys
@@ -15,7 +18,9 @@ import sys
 import requests
 
 OGX = os.environ.get("LAW_OGX_URL", "http://law-ogx-service.rag-demo.svc.cluster.local:8321") + "/v1"
-STORE_NAME = sys.argv[1] if len(sys.argv) > 1 else "codes-juridiques"
+FILTER = "--filter" in sys.argv
+ARGS = [a for a in sys.argv[1:] if a != "--filter"]
+STORE_NAME = ARGS[0] if ARGS else "codes-juridiques"
 
 CRPA = "Code des relations entre le public et l'administration"
 EVAL = [
@@ -50,7 +55,9 @@ def main():
     ranks = []
     for code, expected, question in EVAL:
         results = requests.post(f"{OGX}/vector_stores/{store}/search", timeout=120,
-                                json={"query": question, "max_num_results": 10}).json()["data"]
+                                json={"query": question, "max_num_results": 10,
+                                      **({"filters": {"type": "eq", "key": "code", "value": code}} if FILTER else {})}
+                                ).json()["data"]
         hits = [(r["attributes"].get("code"), r["attributes"].get("num")) for r in results]
         rank = hits.index((code, expected)) + 1 if (code, expected) in hits else None
         ranks.append(rank)
@@ -60,7 +67,7 @@ def main():
     top1 = sum(1 for r in ranks if r == 1)
     top5 = sum(1 for r in ranks if r and r <= 5)
     mrr = sum(1 / r for r in ranks if r) / n
-    print(f"\n{STORE_NAME}: top-1 {top1}/{n}, top-5 {top5}/{n}, MRR@10 {mrr:.2f}")
+    print(f"\n{STORE_NAME}{' (filtered by code)' if FILTER else ''}: top-1 {top1}/{n}, top-5 {top5}/{n}, MRR@10 {mrr:.2f}")
 
 
 if __name__ == "__main__":

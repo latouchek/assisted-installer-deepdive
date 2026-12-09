@@ -46,7 +46,7 @@ show curl -s "$OGX/vector_stores"
 STORE=$(curl -s "$OGX/vector_stores" | jq -r '.data[] | select(.name=="codes-juridiques") | .id')
 [ -n "$STORE" ] || { echo "no vector store codes-juridiques: scripts/rag-ingest.sh $SPOKE law-ingest" >&2; exit 1; }
 curl -s "$OGX/vector_stores/$STORE" \
-  | jq -r '"  \(.name)  \(.id)\n  files: \(.file_counts.completed) indexed, \(.file_counts.failed) failed\n  embedding model: \(.metadata.embedding_model)"'
+  | jq -r '"  \(.name)  \(.id)\n  file counter of the store: \(.file_counts.completed) (approximate on large stores)\n  embedding model: \(.metadata.embedding_model)"'
 
 step 3 "Add a document by hand: upload a file, attach it to a vector store with attributes"
 TMP=$(mktemp -d)
@@ -70,20 +70,22 @@ show curl -s -H 'Content-Type: application/json' -d "'$BODY'" "$OGX/vector_store
 curl -s -H 'Content-Type: application/json' -d "$BODY" "$OGX/vector_stores/$DEMO/files" \
   | jq -r '"  status: \(.status), \(.usage_bytes // 0) bytes, attributes: \(.attributes | tostring)"'
 
+# Results are chunks: a long article can come back twice. Keep the first chunk of each article, in order.
+ARTICLES='reduce .data[] as $x ([]; if any(.[]; .attributes.ref == $x.attributes.ref) then . else . + [$x] end)
+  | .[:5][] | "  \(.score | . * 100 | round / 100)  \(.attributes.ref)\n        \(.attributes.source)"'
+
 step 4 "Search the store: the nearest articles to a question, without any LLM"
-Q="Qui autorise l'installation d'un système de vidéoprotection sur la voie publique ?"
-BODY='{"query": "'"$Q"'", "max_num_results": 5}'
+Q="À quel âge la majorité est-elle fixée ?"
+BODY=$(jq -n --arg q "$Q" '{query: $q, max_num_results: 8}')
 show curl -s -H 'Content-Type: application/json' -d "'$BODY'" "$OGX/vector_stores/$STORE/search"
-curl -s -H 'Content-Type: application/json' -d "$BODY" "$OGX/vector_stores/$STORE/search" \
-  | jq -r '.data[] | "  \(.score | . * 100 | round / 100)  \(.attributes.ref)\n        \(.attributes.source)"'
+curl -s -H 'Content-Type: application/json' -d "$BODY" "$OGX/vector_stores/$STORE/search" | jq -r "$ARTICLES"
 
 step 5 "Filtered search: the attributes of the articles restrict the search to one code"
 Q="Quelle est la durée maximale de la rétention administrative ?"
 FILTER='{"type": "eq", "key": "code", "value": "Code de l'"'"'entrée et du séjour des étrangers et du droit d'"'"'asile"}'
-BODY=$(jq -n --arg q "$Q" --argjson f "$FILTER" '{query: $q, max_num_results: 5, filters: $f}')
+BODY=$(jq -n --arg q "$Q" --argjson f "$FILTER" '{query: $q, max_num_results: 8, filters: $f}')
 show curl -s -H 'Content-Type: application/json' -d "'$BODY'" "$OGX/vector_stores/$STORE/search"
-curl -s -H 'Content-Type: application/json' -d "$BODY" "$OGX/vector_stores/$STORE/search" \
-  | jq -r '.data[] | "  \(.score | . * 100 | round / 100)  \(.attributes.ref)"'
+curl -s -H 'Content-Type: application/json' -d "$BODY" "$OGX/vector_stores/$STORE/search" | jq -r "$ARTICLES"
 
 INSTRUCTIONS="Tu es l'assistant juridique d'une administration française. Cherche toujours dans les textes avec l'outil \
 file_search avant de répondre. Réponds uniquement à partir des articles trouvés, en citant pour chaque affirmation \
@@ -96,9 +98,14 @@ answer() {  # $1 = JSON of the response: tools called, articles retrieved, answe
     ([.output[] | select(.type=="file_search_call") | .results[]?] | unique_by(.attributes.ref) |
        map("  retrieved: \(.attributes.ref)  \(.attributes.source // "")") | .[]),
     "",
-    ([.output[] | select(.type=="message") | .content[]?.text] | join("") | gsub("<\\|[^|>]+\\|>"; "")),
+    # The model cites with markers <|id|>; the results of file_search say which article each id is
+    ((reduce ([.output[] | select(.type=="file_search_call") | .results[]?][]) as $r ({}; .[$r.file_id] = $r.attributes.ref)) as $refs
+     | [.output[] | select(.type=="message") | .content[]?.text] | join("")
+     | gsub("\\s*<\\|(?<id>[^|>]+)\\|>"; " [\($refs[.id] // "?")]")),
     "",
-    "  citations: \([.output[] | select(.type=="message") | .content[]?.annotations[]? | .filename] | unique | join(", "))",
+    "  articles cited: \((reduce ([.output[] | select(.type=="file_search_call") | .results[]?][]) as $r ({}; .[$r.file_id] = $r.attributes.ref)) as $refs
+       | [.output[] | select(.type=="message") | .content[]?.text] | join("")
+       | ([scan("<\\|([^|>]+)\\|>")[0] | $refs[.] // empty] + [scan("art\\. [A-Za-z]*[0-9][A-Za-z0-9*-]*")]) | unique | join(" ; "))",
     "  tokens: \(.usage.input_tokens) in, \(.usage.output_tokens) out"' <<<"$1"
 }
 
@@ -106,7 +113,7 @@ if ! llm_allowed; then
   echo; echo "Steps 6 to 8 call the LLM: not between 23:00 and 06:30 (Paris time)."
 else
   step 6 "Ask: the Responses API with the tool file_search, one call for the whole RAG"
-  Q="Au bout de combien de temps le silence gardé par l'administration sur une demande vaut-il décision, et laquelle ?"
+  Q="Combien de temps peut durer une garde à vue, et qui peut la prolonger ?"
   BODY=$(jq -n --arg m "$MODEL" --arg q "$Q" --arg i "$INSTRUCTIONS" --arg s "$STORE" \
     '{model: $m, input: $q, instructions: $i, store: true, temperature: 0.1, max_output_tokens: 600,
       tools: [{type: "file_search", vector_store_ids: [$s], max_num_results: 6}]}')
@@ -116,7 +123,7 @@ else
   FIRST=$(jq -r .id <<<"$R")
 
   step 7 "Follow-up question: previous_response_id carries the conversation, the store keeps it"
-  Q="Et quels recours le demandeur peut-il exercer contre cette décision ?"
+  Q="Et la personne gardée à vue peut-elle demander à être assistée par un avocat ?"
   BODY=$(jq -n --arg m "$MODEL" --arg q "$Q" --arg i "$INSTRUCTIONS" --arg s "$STORE" --arg p "$FIRST" \
     '{model: $m, input: $q, instructions: $i, previous_response_id: $p, store: true, temperature: 0.1,
       max_output_tokens: 600, tools: [{type: "file_search", vector_store_ids: [$s], max_num_results: 6}]}')
