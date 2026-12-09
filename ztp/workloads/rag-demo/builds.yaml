@@ -57,7 +57,7 @@ spec:
   source:
     dockerfile: |
       FROM registry.redhat.io/ubi9/python-312:latest
-      RUN pip install --no-cache-dir "kfp==2.18.3" requests boto3 "psycopg[binary]"
+      RUN pip install --no-cache-dir "kfp==2.18.3" requests boto3 "psycopg[binary]" pyarrow
   strategy:
     dockerStrategy: {}
   output:
