@@ -32,7 +32,7 @@ Everything else follows: the host is `10.17.4.1`, the SNO `10.17.4.10`.
 ## The lab on the LAN
 
 The reference run of this layout: two hosts on a LAN `192.168.8.0/24` whose router (`192.168.8.1`)
-gives the addresses by DHCP. The hub host is `192.168.8.80`; its SNO takes `192.168.8.51`, an address
+gives the addresses by DHCP. The hub host is `192.168.8.80`; its SNO takes `192.168.8.41`, an address
 outside the DHCP pool of the router.
 
 | Step | What | Where |
@@ -86,12 +86,12 @@ In this mode libvirt gives lab-net no address, DHCP or DNS: the VMs are on the L
 cat > config/local.env <<'EOF'
 LAB_SUBNET_PREFIX=192.168.8
 LAB_HOST_IP=192.168.8.80
-SNO_IP=192.168.8.51
+SNO_IP=192.168.8.41
 EOF
 source config/lab.env && source config/sno-hub.env && echo "$AI_URL gw=$GATEWAY dns=$DNS_SERVER ${NODE_IPS[*]}"
 ```
 
-Expected: `http://192.168.8.80:8090 gw=192.168.8.1 dns=192.168.8.80 192.168.8.51`.
+Expected: `http://192.168.8.80:8090 gw=192.168.8.1 dns=192.168.8.80 192.168.8.41`.
 
 ### Step 4. DNS and NTP for the LAN
 
@@ -106,14 +106,14 @@ bind-dynamic
 no-resolv
 server=192.168.8.1
 local=/hub-cluster.lab.test/
-host-record=sno-hub.hub-cluster.lab.test,192.168.8.51
-host-record=api.hub-cluster.lab.test,192.168.8.51
-host-record=api-int.hub-cluster.lab.test,192.168.8.51
-address=/.apps.hub-cluster.lab.test/192.168.8.51
+host-record=sno-hub.hub-cluster.lab.test,192.168.8.41
+host-record=api.hub-cluster.lab.test,192.168.8.41
+host-record=api-int.hub-cluster.lab.test,192.168.8.41
+address=/.apps.hub-cluster.lab.test/192.168.8.41
 EOF
 printf 'allow 192.168.8.0/24\nlocal stratum 10\n' >> /etc/chrony.conf
 systemctl restart dnsmasq chronyd
-scripts/preflight.sh sno-hub                 # DNS -> 192.168.8.51, NTP served to 192.168.8.0/24
+scripts/preflight.sh sno-hub                 # DNS -> 192.168.8.41, NTP served to 192.168.8.0/24
 ```
 
 Fedora reads every file of `/etc/dnsmasq.d` but `.rpmnew`, `.rpmsave` and `.rpmorig`: keep the backups of
