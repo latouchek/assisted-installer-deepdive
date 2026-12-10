@@ -1,8 +1,8 @@
 ---
 name: ztp-lab
 description: "Install, replace, watch, debug and remove OpenShift spoke clusters, their configuration and their workloads with GitOps Zero Touch Provisioning on the local KVM lab: a SNO hub (ACM, MCE, SiteConfig, TALM, OpenShift GitOps) installs spokes described in Git (ClusterInstance) on libvirt VMs whose BMC is emulated by sushy-tools, then applies their configuration with PolicyGenerator policies in TALM waves (LVM Storage, OpenShift AI or Open Data Hub, S3 object storage). Use when asked to prepare the ZTP hub, add/replace/remove a spoke, change a spoke's version or configuration, follow or debug a ZTP installation, check policies, or create OpenShift AI projects, connections and workbenches on a spoke through the API."
-version: 1.8.0
-author: ztp-blog
+version: 2.0.0
+author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
   commands: [oc, terraform, virsh, curl, jq, git, dig, htpasswd, podman]
@@ -15,17 +15,19 @@ metadata:
 
 # GitOps ZTP lab (hub SNO + spokes on KVM)
 
-Drives the `ztp-blog` repository. The hub is the SNO of the `assisted-installer-deepdive` repository
-(skill `assisted-installer-lab`, profile `sno-hub`); this skill starts once the hub exists.
+Drives the GitOps ZTP part of the `assisted-installer-deepdive` repository, folder `ztp/`. The hub is the
+SNO of the same repository (skill `assisted-installer-lab`, profile `sno-hub`); this skill starts once the
+hub exists.
 
-**Source of truth = the repo** (`README.md`, `scripts/`, `hub/`, `siteconfig/`, `policies/`, `lab/`).
-This skill orchestrates them; do not rewrite them unless you have to. `REPO_DIR` = the directory two
-levels above this file after resolving symlinks:
+**Source of truth = the repo** (`ztp/README.md`, `ztp/scripts/`, `ztp/hub/`, `ztp/siteconfig/`, `ztp/policies/`,
+`ztp/lab/`). This skill orchestrates them; do not rewrite them unless you have to. `REPO_DIR` = the directory
+two levels above this file after resolving symlinks; the ZTP files are in `$REPO_DIR/ztp`:
 ```bash
 REPO_DIR=$(cd "$(dirname "$(readlink -f <path of this SKILL.md>)")/../.." && pwd)
-export KUBECONFIG=/opt/assisted-installer-deepdive/kube/config-hub-cluster     # the hub
+ZTP_DIR=$REPO_DIR/ztp
+export KUBECONFIG=$REPO_DIR/kube/config-hub-cluster     # the hub
 ```
-Run everything from `$REPO_DIR`, as root.
+Run everything from `$ZTP_DIR`, as root (the paths below, `scripts/`, `siteconfig/`, `policies/`, are relative to it).
 
 ## Lab constants
 

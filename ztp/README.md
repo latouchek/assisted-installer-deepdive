@@ -6,8 +6,8 @@ through its BMC, boots it on a discovery image, installs OpenShift, adds the new
 applies its configuration. Delete the file and the hub removes the cluster.
 
 This guide builds the whole chain on one Linux host. KVM virtual machines play the servers, a Redfish
-emulator plays their BMCs, and the hub is a Single Node OpenShift installed with the companion guide
-[assisted-installer-deepdive](https://github.com/latouchek/assisted-installer-deepdive). A first cluster,
+emulator plays their BMCs, and the hub is a Single Node OpenShift installed with the first guide of this
+repository, [the Assisted Installer deep dive](../README.md). A first cluster,
 **spoke01** (OpenShift 5.0 with Open Data Hub), is installed and configured without a single command run on
 it. Then it is removed and replaced by **spoke02** (OpenShift 4.22 with OpenShift AI), with commits only, and
 spoke02 by **spoke03**, which has the network of the hub: four NICs, a bond on a VLAN trunk, a secondary
@@ -19,7 +19,7 @@ network.
   see. Run them in order.
 - **How it works** sections explain. No command in them is needed for the installation.
 
-Commands run as root on the host, from the root of this repository, with `oc` logged in to the hub
+Commands run as root on the host, from the folder `ztp/` of this repository, with `oc` logged in to the hub
 (`export KUBECONFIG=/opt/assisted-installer-deepdive/kube/config-hub-cluster`).
 
 Argo CD reads the clusters and their configuration from Git, and you change them with commits: work in
@@ -187,13 +187,13 @@ version   5.0.1     True        False         9m7s    Cluster version is 5.0.1
 ```
 
 The profile is described in
-[docs/12-sno-hub.md](https://github.com/latouchek/assisted-installer-deepdive/blob/main/docs/12-sno-hub.md)
+[docs/12-sno-hub.md](../docs/12-sno-hub.md)
 of the deepdive repository.
 
 ### Step 2. Turn it into a ZTP hub
 
 ```bash
-cd /opt/ztp-blog
+cd /opt/assisted-installer-deepdive/ztp
 scripts/prepare-hub.sh                     # ~10 min
 ```
 
@@ -524,13 +524,13 @@ your fork with spoke01 only, then point Argo CD at it:
 sed -i -e 's/^  # - spoke01 /  - spoke01   /' -e 's/^  - spoke02 /  # - spoke02 /' -e 's/^  - spoke03 /  # - spoke03 /' \
   siteconfig/kustomization.yaml
 git commit -am "Start with spoke01" && git push
-GIT_REPO=https://github.com/<you>/ztp-blog.git scripts/bootstrap-gitops.sh main
+GIT_REPO=https://github.com/<you>/assisted-installer-deepdive.git scripts/bootstrap-gitops.sh main
 ```
 
 Expected, after a minute:
 
 ```text
-Argo CD follows https://github.com/<you>/ztp-blog.git, branch main:
+Argo CD follows https://github.com/<you>/assisted-installer-deepdive.git, branch main:
 APP        PATH         REVISION   SYNC     HEALTH
 clusters   siteconfig   main       Synced   Healthy
 policies   policies     main       Synced   Healthy
@@ -897,7 +897,7 @@ ISO and the installed node do with it, and what a policy adds afterwards.
 | `ens6` | `rhoso-ctlplane` | `192.168.122.32/24`, no route | - |
 
 The trunk and the VLAN ports of the host (`vlan21` = `10.21.0.1`) are those of the deepdive guide
-([docs/10-ovs-vlans.md](https://github.com/latouchek/assisted-installer-deepdive/blob/main/docs/10-ovs-vlans.md)):
+([docs/10-ovs-vlans.md](../docs/10-ovs-vlans.md)):
 after a reboot of the host, run its `terraform/network/setup-ovs.sh` again to give the VLAN ports their
 addresses back.
 
@@ -2441,7 +2441,7 @@ that lets an AI agent such as Hermes run this guide for you: state of the lab, p
 replace or remove a spoke, follow and debug an installation, OpenShift AI projects through the API. It
 uses the scripts and the parts of this README, asks before committing, pushing or destroying anything, and
 never commits secrets. It works with the skill of the hub,
-[assisted-installer-lab](https://github.com/latouchek/assisted-installer-deepdive/tree/main/skills/assisted-installer-lab).
+[assisted-installer-lab](../skills/assisted-installer-lab).
 
 ```bash
 ln -sfn "$PWD/skills/ztp-lab" ~/.hermes/skills/devops/ztp-lab
@@ -2480,7 +2480,7 @@ open from any machine of the LAN, a laptop for example.
 One host at a time. The script of the deepdive guide moves the LAN interface into a bridge `br0` that keeps
 its MAC address, hence its DHCP lease, and rolls back by itself if the host loses its address or its
 gateway, or if `--confirm` does not come within 5 minutes
-([docs/13-lab-subnet.md](https://github.com/latouchek/assisted-installer-deepdive/blob/main/docs/13-lab-subnet.md)):
+([docs/13-lab-subnet.md](../docs/13-lab-subnet.md)):
 
 ```bash
 /opt/assisted-installer-deepdive/terraform/network/lan-bridge.sh enp46s0        # hub host

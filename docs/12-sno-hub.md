@@ -21,7 +21,7 @@ VM `sno-hub`, IP `10.17.3.10`, four NICs, cluster `hub-cluster.lab.test`) with t
 ## What comes next
 
 This cluster is the starting point of the GitOps Zero Touch Provisioning guide,
-[github.com/latouchek/ztp-blog](https://github.com/latouchek/ztp-blog). It installs on the hub:
+[ztp/](../ztp/README.md) of this repository. It installs on the hub:
 
 - Red Hat Advanced Cluster Management, with the multicluster engine (Assisted Installer service, Hive,
   SiteConfig operator) and metal3 to drive the BMCs;

@@ -5,7 +5,7 @@
 #    branch: str [Default: 'main']
 #    embeddings_url: str [Default: 'http://embeddings-predictor.rag-demo.svc.cluster.local:8080']
 #    model: str [Default: 'embeddings']
-#    repos: list [Default: ['latouchek/ztp-blog', 'latouchek/assisted-installer-deepdive']]
+#    repos: list [Default: ['latouchek/assisted-installer-deepdive', 'latouchek/assisted-installer-deepdive:ztp']]
 components:
   comp-chunk-documents:
     executorLabel: exec-chunk-documents
@@ -189,14 +189,18 @@ deploymentSpec:
           '
         - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
           \ *\n\ndef fetch_documents(repos: list, branch: str, documents: dsl.Output[dsl.Dataset])\
-          \ -> int:\n    \"\"\"README.md and docs/*.md of each repository, through\
-          \ the GitHub API (public repositories, no token).\"\"\"\n    import json\n\
-          \    import os\n\n    import boto3\n    import requests\n\n    s3 = boto3.client(\"\
-          s3\", endpoint_url=os.environ[\"AWS_S3_ENDPOINT\"], region_name=\"us-east-1\"\
-          )\n    bucket = os.environ[\"AWS_S3_BUCKET\"]\n    count = 0\n    with open(documents.path,\
-          \ \"w\") as out:\n        for repo in repos:\n            paths = [\"README.md\"\
-          ]\n            listing = requests.get(f\"https://api.github.com/repos/{repo}/contents/docs?ref={branch}\"\
-          , timeout=30)\n            if listing.status_code == 200:\n            \
+          \ -> int:\n    \"\"\"README.md and docs/*.md of each source, through the\
+          \ GitHub API (public repositories, no token).\n    A source is \"owner/repo\"\
+          \ (files at the root) or \"owner/repo:folder\" (folder/README.md, folder/docs/*.md).\"\
+          \"\"\n    import json\n    import os\n\n    import boto3\n    import requests\n\
+          \n    s3 = boto3.client(\"s3\", endpoint_url=os.environ[\"AWS_S3_ENDPOINT\"\
+          ], region_name=\"us-east-1\")\n    bucket = os.environ[\"AWS_S3_BUCKET\"\
+          ]\n    count = 0\n    with open(documents.path, \"w\") as out:\n       \
+          \ for source in repos:\n            repo, _, folder = source.partition(\"\
+          :\")\n            base = f\"{folder.strip('/')}/\" if folder else \"\"\n\
+          \            paths = [f\"{base}README.md\"]\n            listing = requests.get(f\"\
+          https://api.github.com/repos/{repo}/contents/{base}docs?ref={branch}\",\
+          \ timeout=30)\n            if listing.status_code == 200:\n            \
           \    paths += [f[\"path\"] for f in listing.json() if f[\"name\"].endswith(\"\
           .md\")]\n            for path in paths:\n                url = f\"https://raw.githubusercontent.com/{repo}/{branch}/{path}\"\
           \n                r = requests.get(url, timeout=30)\n                if\
@@ -276,8 +280,8 @@ root:
         parameterType: STRING
       repos:
         defaultValue:
-        - latouchek/ztp-blog
         - latouchek/assisted-installer-deepdive
+        - latouchek/assisted-installer-deepdive:ztp
         isOptional: true
         parameterType: LIST
 schemaVersion: 2.1.0

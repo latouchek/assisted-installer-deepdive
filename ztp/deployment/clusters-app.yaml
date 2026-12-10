@@ -9,9 +9,9 @@ spec:
   destination:
     server: https://kubernetes.default.svc
   source:
-    repoURL: https://github.com/latouchek/ztp-blog.git
+    repoURL: https://github.com/latouchek/assisted-installer-deepdive.git
     targetRevision: main
-    path: siteconfig
+    path: ztp/siteconfig
   syncPolicy:
     automated:
       prune: true      # a cluster removed from Git is deprovisioned

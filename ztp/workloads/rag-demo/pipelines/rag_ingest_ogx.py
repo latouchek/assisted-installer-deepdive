@@ -96,7 +96,7 @@ def index_in_ogx(documents: dsl.Input[dsl.Dataset], ogx_url: str, vector_store: 
 
 @dsl.pipeline(name="rag-ingest-ogx",
               description="Documentation of the lab -> files and vector store of the OGX server (Llama Stack)")
-def rag_ingest_ogx(repos: list = ["latouchek/ztp-blog", "latouchek/assisted-installer-deepdive"],
+def rag_ingest_ogx(repos: list = ["latouchek/assisted-installer-deepdive", "latouchek/assisted-installer-deepdive:ztp"],
                    branch: str = "main",
                    ogx_url: str = "http://rag-ogx-service.rag-demo.svc.cluster.local:8321",
                    vector_store: str = "lab-guides",

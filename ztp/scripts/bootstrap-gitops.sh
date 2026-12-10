@@ -5,17 +5,17 @@
 #
 # Usage: scripts/bootstrap-gitops.sh [branch]      default: main
 #   A branch other than main lets you test changes before merging them.
-# Variable: GIT_REPO (default https://github.com/latouchek/ztp-blog.git) for a fork.
+# Variable: GIT_REPO (default https://github.com/latouchek/assisted-installer-deepdive.git) for a fork.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 REV=${1:-main}
-REPO=${GIT_REPO:-https://github.com/latouchek/ztp-blog.git}
+REPO=${GIT_REPO:-https://github.com/latouchek/assisted-installer-deepdive.git}
 oc whoami >/dev/null
 
 # Repository and branch are set before the Applications are created: with automated sync, Argo CD
 # would otherwise start syncing main right away.
 oc kustomize deployment/ \
-  | sed -e "s|repoURL: https://github.com/latouchek/ztp-blog.git|repoURL: $REPO|" \
+  | sed -e "s|repoURL: https://github.com/latouchek/assisted-installer-deepdive.git|repoURL: $REPO|" \
         -e "s|targetRevision: main|targetRevision: $REV|" \
   | oc apply -f - >/dev/null
 echo "Argo CD follows $REPO, branch $REV:"
