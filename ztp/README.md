@@ -449,7 +449,7 @@ BMC password from `/etc/sushy/bmc-password`.
 
 | Wave | Policy | Manifests ([`source-crs/`](policies/source-crs/)) | Compliant when |
 | --- | --- | --- | --- |
-| 5 | `sno-odh-cluster-version` | `ClusterVersion`: channel `stable-5.0`, update to `5.0.4` | the history shows `5.0.4` `Completed` |
+| day 2 | `sno-odh-cluster-version` | `ClusterVersion`: channel `stable-5.0`, update to `5.0.4` (no wave: not applied during the installation, part 13) | the history shows `5.0.4` `Completed` |
 | 10 | `sno-odh-lvm-operator` | Namespace, OperatorGroup, Subscription `lvms-operator` (`stable-5.0`) | the Subscription is `AtLatestKnown` |
 | 20 | `sno-odh-lvm-storage` | `LVMCluster` on `/dev/vdb`, default StorageClass `lvms-vg1` | the LVMCluster is `Ready` |
 | 30 | `sno-odh-odh-operator` | Catalog of the 4.22 community operators, Subscription `opendatahub-operator` (`fast`) | the Subscription is `AtLatestKnown` |
@@ -747,7 +747,7 @@ The policies of spoke02:
 
 | Wave | Policy | Manifests | Compliant when |
 | --- | --- | --- | --- |
-| 5 | `sno-rhoai-cluster-version` | `source-crs/cluster-version/clusterversion.yaml` with `stable-4.22` and `4.22.25` | the history shows `4.22.25` `Completed` |
+| day 2 | `sno-rhoai-cluster-version` | `source-crs/cluster-version/clusterversion.yaml` with `stable-4.22` and `4.22.25` (no wave: not applied during the installation, part 13) | the history shows `4.22.25` `Completed` |
 | 10 | `sno-rhoai-lvm-operator` | `source-crs/lvm/operator.yaml` with the channel `stable-4.22` | the Subscription is `AtLatestKnown` |
 | 20 | `sno-rhoai-lvm-storage` | `source-crs/lvm/lvmcluster.yaml` | the LVMCluster is `Ready` |
 | 30 | `sno-rhoai-operator` | Namespace `redhat-ods-operator`, OperatorGroup, Subscription `rhods-operator` (`stable-3.x`) | the Subscription is `AtLatestKnown` |
@@ -2344,12 +2344,15 @@ spec:
 
 ### Update the OpenShift version of a cluster
 
-The first policy of each profile (wave 5, [`source-crs/cluster-version/`](policies/source-crs/cluster-version/clusterversion.yaml))
-holds the channel and the release of the clusters. A new cluster is installed with the release of its
-ClusterImageSet, then updated by TALM to the release in Git before its operators are installed: a
-cluster never stays a few z-streams behind. For a newer release, check that it is a recommended update
-(`oc adm upgrade` on a cluster of that minor), change the version in the generator (`sno-rhoai.yaml`:
-`desiredUpdate` and `status.history`), commit, then let TALM apply it to the installed clusters:
+Each profile has a policy [`<profile>-cluster-version`](policies/source-crs/cluster-version/clusterversion.yaml)
+that holds the channel and the release of its clusters, without a `ztp-deploy-wave` annotation. TALM puts in
+the installation ClusterGroupUpgrade only the policies that have a wave ("Policy without a wave is not
+managed", controller `managedclusterForCGU` of TALM): a new cluster is installed and configured with the
+release of its ClusterImageSet, without the hour an update of a single node takes, and the policy reports
+`NonCompliant` until the update is done. The update is a day-2 operation, the ClusterGroupUpgrade below.
+For a newer release, check that it is a recommended update (`oc adm upgrade` on a cluster of that minor),
+change the version in the generator (`sno-rhoai.yaml`: `desiredUpdate` and `status.history`), commit, then
+run the same ClusterGroupUpgrade:
 
 ```yaml
 apiVersion: ran.openshift.io/v1alpha1
