@@ -71,9 +71,9 @@ spec:
     spec:
       project: ztp-workloads
       source:
-        repoURL: https://github.com/latouchek/ztp-blog.git
+        repoURL: https://github.com/latouchek/assisted-installer-deepdive.git
         targetRevision: main
-        path: 'workloads/{{workload}}'
+        path: 'ztp/workloads/{{workload}}'
       destination:
         name: '{{name}}'                # the Argo CD cluster Secret of the spoke, named after it
         namespace: '{{workload}}'

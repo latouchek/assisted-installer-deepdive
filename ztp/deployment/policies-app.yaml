@@ -10,9 +10,9 @@ spec:
     server: https://kubernetes.default.svc
     namespace: ztp-policies        # default namespace; the AppProject only allows ztp-*
   source:
-    repoURL: https://github.com/latouchek/ztp-blog.git
+    repoURL: https://github.com/latouchek/assisted-installer-deepdive.git
     targetRevision: main
-    path: policies
+    path: ztp/policies
   syncPolicy:
     automated:
       prune: true

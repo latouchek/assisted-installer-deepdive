@@ -25,7 +25,8 @@ BASE_IMAGE = "image-registry.openshift-image-registry.svc:5000/rag-demo/rag-pipe
 
 @dsl.component(base_image=BASE_IMAGE, install_kfp_package=False)
 def fetch_documents(repos: list, branch: str, documents: dsl.Output[dsl.Dataset]) -> int:
-    """README.md and docs/*.md of each repository, through the GitHub API (public repositories, no token)."""
+    """README.md and docs/*.md of each source, through the GitHub API (public repositories, no token).
+    A source is "owner/repo" (files at the root) or "owner/repo:folder" (folder/README.md, folder/docs/*.md)."""
     import json
     import os
 
@@ -36,9 +37,11 @@ def fetch_documents(repos: list, branch: str, documents: dsl.Output[dsl.Dataset]
     bucket = os.environ["AWS_S3_BUCKET"]
     count = 0
     with open(documents.path, "w") as out:
-        for repo in repos:
-            paths = ["README.md"]
-            listing = requests.get(f"https://api.github.com/repos/{repo}/contents/docs?ref={branch}", timeout=30)
+        for source in repos:
+            repo, _, folder = source.partition(":")
+            base = f"{folder.strip('/')}/" if folder else ""
+            paths = [f"{base}README.md"]
+            listing = requests.get(f"https://api.github.com/repos/{repo}/contents/{base}docs?ref={branch}", timeout=30)
             if listing.status_code == 200:
                 paths += [f["path"] for f in listing.json() if f["name"].endswith(".md")]
             for path in paths:
@@ -137,7 +140,7 @@ def embed_and_store(chunks: dsl.Input[dsl.Dataset], embeddings_url: str, model: 
 
 
 @dsl.pipeline(name="rag-ingest", description="Documentation of the lab -> chunks -> embeddings -> pgvector")
-def rag_ingest(repos: list = ["latouchek/ztp-blog", "latouchek/assisted-installer-deepdive"],
+def rag_ingest(repos: list = ["latouchek/assisted-installer-deepdive", "latouchek/assisted-installer-deepdive:ztp"],
                branch: str = "main",
                embeddings_url: str = "http://embeddings-predictor.rag-demo.svc.cluster.local:8080",
                model: str = "embeddings"):
