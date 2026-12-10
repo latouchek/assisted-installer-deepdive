@@ -1,0 +1,11 @@
+# Data science project of the RAG demo (README part 10): a namespace with the label opendatahub.io/dashboard.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: rag-demo
+  labels:
+    opendatahub.io/dashboard: "true"
+  annotations:
+    openshift.io/display-name: rag-demo
+    openshift.io/description: Retrieval-augmented generation on the documentation of this lab
+    argocd.argoproj.io/sync-wave: "0"

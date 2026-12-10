@@ -1,0 +1,99 @@
+# Third layer of ZTP, the workloads: one Argo CD Application per workload and per spoke of the Placement
+# rhoai-demo (deployment/workloads-access.yaml): workloads/rhoai-demo and workloads/rag-demo, each in the
+# namespace of its name. Matrix generator: spokes of the Placement x list of workloads.
+---
+# What the workload Applications may create, and where: the namespaces rhoai-demo and rag-demo of the spokes
+# registered by ACM, and only the kinds that these workloads use.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: ztp-workloads
+  namespace: openshift-gitops
+spec:
+  sourceRepos:
+    - '*'
+  destinations:
+    - name: '*'
+      namespace: rhoai-demo
+    - name: '*'
+      namespace: rag-demo
+  clusterResourceWhitelist:
+    - group: ''
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - {group: '', kind: ServiceAccount}
+    - {group: '', kind: PersistentVolumeClaim}
+    - {group: '', kind: Service}
+    - {group: '', kind: ConfigMap}
+    - {group: batch, kind: Job}
+    - {group: rbac.authorization.k8s.io, kind: Role}
+    - {group: rbac.authorization.k8s.io, kind: RoleBinding}
+    - {group: objectbucket.io, kind: ObjectBucketClaim}
+    - {group: kubeflow.org, kind: Notebook}
+    - {group: datasciencepipelinesapplications.opendatahub.io, kind: DataSciencePipelinesApplication}
+    - {group: serving.kserve.io, kind: ServingRuntime}
+    - {group: serving.kserve.io, kind: InferenceService}
+    - {group: apps, kind: Deployment}
+    - {group: route.openshift.io, kind: Route}
+    - {group: build.openshift.io, kind: BuildConfig}
+    - {group: image.openshift.io, kind: ImageStream}
+    - {group: ogx.io, kind: OGXServer}
+---
+# The generator asks ACM which clusters the Placement rhoai-demo selected (its PlacementDecisions, read through
+# the ConfigMap acm-placement that the GitOpsCluster created) and renders the template once per cluster.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: rhoai-demo
+  namespace: openshift-gitops
+spec:
+  generators:
+    - matrix:
+        generators:
+          - clusterDecisionResource:
+              configMapRef: acm-placement
+              labelSelector:
+                matchLabels:
+                  cluster.open-cluster-management.io/placement: rhoai-demo
+              requeueAfterSeconds: 180
+          - list:
+              elements:
+                - workload: rhoai-demo
+                - workload: rag-demo
+  template:
+    metadata:
+      name: '{{workload}}-{{name}}'
+      annotations:
+        # The notebook controller of OpenShift AI rewrites the Notebook on admission (image resolved from its
+        # ImageStream, kube-rbac-proxy sidecar): compare with a server-side dry run that goes through the
+        # same webhooks, instead of the plain YAML of Git.
+        argocd.argoproj.io/compare-options: ServerSideDiff=true,IncludeMutationWebhook=true
+    spec:
+      project: ztp-workloads
+      source:
+        repoURL: https://github.com/latouchek/ztp-blog.git
+        targetRevision: main
+        path: 'workloads/{{workload}}'
+      destination:
+        name: '{{name}}'                # the Argo CD cluster Secret of the spoke, named after it
+        namespace: '{{workload}}'
+      # rag-demo: the image of the chat app is set by its ImageStream trigger (image.openshift.io/triggers),
+      # after each build. Git keeps the registry path; the digest written by the trigger is not a drift.
+      ignoreDifferences:
+        - group: apps
+          kind: Deployment
+          jqPathExpressions:
+            - .spec.template.spec.containers[].image
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - ServerSideApply=true
+          - RespectIgnoreDifferences=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 10m

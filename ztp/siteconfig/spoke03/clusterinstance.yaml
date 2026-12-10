@@ -1,0 +1,54 @@
+# Single Node OpenShift "spoke03", installed by the hub through the Assisted Installer of MCE, with the network
+# of the hub: four NICs, an active-backup bond on the Open vSwitch trunk, a secondary network (README part 9).
+# The SiteConfig operator renders this object with the templates named in templateRefs.
+apiVersion: siteconfig.open-cluster-management.io/v1alpha1
+kind: ClusterInstance
+metadata:
+  name: spoke03
+  namespace: spoke03
+spec:
+  clusterName: spoke03
+  baseDomain: lab.test                       # API: api.spoke03.lab.test, apps: *.apps.spoke03.lab.test
+  clusterImageSetNameRef: img4.22.22-x86-64  # siteconfig/clusterimagesets.yaml
+  pullSecretRef:
+    name: pull-secret                        # created by scripts/create-spoke-secrets.sh
+  sshPublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEJFM7Q2m/hir2zgnmkkCYZZE0o2LCv43cmIhUO9bU9i"
+  networkType: OVNKubernetes
+  # The machine network: the subnet of the NIC that carries the API, the ingress and the default route
+  # (ens3 below). OVN-Kubernetes builds its bridge br-ex on the NIC of the default route.
+  machineNetwork:
+    - cidr: 192.168.8.0/24                   # the LAN: lab-net is bridged on it (README part 16)
+  clusterNetwork:
+    - cidr: 10.128.0.0/14
+      hostPrefix: 23
+  serviceNetwork:
+    - cidr: 172.30.0.0/16
+  additionalNTPSources:
+    - 192.168.8.83                           # chronyd of the spokes host
+  # Labels of the ManagedCluster: each label selects one generator of policies/.
+  extraLabels:
+    ManagedCluster:
+      sites: lab
+      ztp-profile: sno-rhoai                 # policies/sno-rhoai.yaml: LVM, OpenShift AI, S3
+      ztp-network: bond2-trunk               # policies/bond2-trunk.yaml: NMState, VLAN 21 on bond2
+      ztp-workloads: rhoai-demo              # deployment/workloads-appset.yaml: Argo CD deploys workloads/rhoai-demo
+  templateRefs:
+    - name: ai-cluster-templates-v1
+      namespace: open-cluster-management
+  nodes:
+    - hostName: spoke03-node0
+      role: master                           # SNO: one node, control plane and worker
+      # Redfish BMC emulated by sushy-tools on the host (lab/setup-sushy.sh). The VM name gives a stable
+      # address; sushy-tools redirects it to the UUID of the VM.
+      bmcAddress: redfish-virtualmedia+http://192.168.8.83:8100/redfish/v1/Systems/spoke03-node0
+      bmcCredentialsName:
+        name: spoke03-bmc                    # created by scripts/create-spoke-secrets.sh
+      bootMACAddress: ba:bb:cc:11:92:20      # the NIC that boots the discovery ISO: ens3
+      bootMode: legacy                       # the VM boots in BIOS mode (machine type pc)
+      automatedCleaningMode: disabled
+      rootDeviceHints:
+        deviceName: /dev/vda                 # vdb is left to LVM Storage
+      templateRefs:
+        - name: ai-node-templates-v1
+          namespace: open-cluster-management
+      # Network of the node: network.yaml (added to this node by kustomization.yaml)

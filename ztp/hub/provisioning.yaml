@@ -1,0 +1,10 @@
+# Starts metal3 (Ironic + bare metal operator) on the hub, so that BareMetalHost objects can drive
+# BMCs. The hub was installed with platform "none" (SNO from the Assisted Installer): there is no
+# provisioning network, so only virtual media drivers work (redfish-virtualmedia).
+apiVersion: metal3.io/v1alpha1
+kind: Provisioning
+metadata:
+  name: provisioning-configuration
+spec:
+  provisioningNetwork: Disabled
+  watchAllNamespaces: true         # BareMetalHosts live in the namespace of each spoke cluster

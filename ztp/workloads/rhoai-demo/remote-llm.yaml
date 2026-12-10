@@ -1,0 +1,35 @@
+# An external model: an OpenAI-compatible LLM server (vLLM) that runs on another machine, with GPUs, outside
+# the cluster (README part 10, external model). That machine publishes it on a Tailscale network (tailnet) only,
+# port 8090, with `tailscale serve`; the router of the lab LAN is on the same tailnet, so the spokes reach it
+# directly: pod -> NAT of the lab host -> Tailscale router -> LLM machine. No relay, nothing exposed on the
+# Internet.
+#
+# The lab DNS gives it a name, llm-tunnel.lab.test (lab/dnsmasq-llm-tunnel.conf, the Tailscale address of the
+# machine), so that Git holds neither the name of the tailnet nor the address of the machine.
+# Inside the spoke, the Service remote-llm is a DNS alias of that name (ExternalName). An ExternalName Service
+# does not translate ports: clients use the port of the server, 8090. (A Service without selector plus an
+# EndpointSlice would map ports, but Argo CD ignores Endpoints and EndpointSlices by default: it would never
+# create them.)
+apiVersion: v1
+kind: Service
+metadata:
+  name: remote-llm
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    openshift.io/description: OpenAI-compatible LLM server outside the cluster, on the tailnet of the lab router
+spec:
+  type: ExternalName
+  externalName: llm-tunnel.lab.test
+---
+# How to call it, without the key: environment variables of the OpenAI clients (openai, langchain...).
+# The key is in the Secret remote-llm-key, created on the spoke by scripts/llm-key-secret.sh, never in Git.
+# corpes-local follows the model in service on that server (Gemma 4 31B on 2026-12-07).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: remote-llm
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+data:
+  OPENAI_BASE_URL: http://remote-llm.rhoai-demo.svc:8090/v1
+  OPENAI_MODEL: corpes-local

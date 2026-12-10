@@ -1,0 +1,70 @@
+# Images of the demo, built on the spoke by OpenShift Builds and pushed into its internal registry (enabled by
+# scripts/registry-setup.sh of assisted-installer-deepdive: a bare metal cluster has none by default).
+# They hold only the libraries; the code stays in Git (app/app.py in a ConfigMap, the pipeline in pipelines/).
+#   rag-chat-base       Python 3.12 + Gradio, OpenAI client, psycopg       -> chat-app.yaml
+#   rag-pipeline-base   Python 3.12 + kfp, requests, boto3, psycopg        -> pipelines/rag_ingest.py
+# A build starts when the BuildConfig is created (trigger ConfigChange). After a change of a Dockerfile, start one:
+#   oc -n rag-demo start-build rag-pipeline-base --follow
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: rag-chat-base
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  lookupPolicy:
+    local: true
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: rag-chat-base
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  source:
+    dockerfile: |
+      FROM registry.redhat.io/ubi9/python-312:latest
+      RUN pip install --no-cache-dir "gradio>=5,<6" openai "psycopg[binary]" requests
+  strategy:
+    dockerStrategy: {}
+  output:
+    to:
+      kind: ImageStreamTag
+      name: rag-chat-base:latest
+  triggers:
+    - type: ConfigChange
+  resources:
+    limits: {cpu: "2", memory: 2Gi}
+---
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: rag-pipeline-base
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  lookupPolicy:
+    local: true
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: rag-pipeline-base
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  source:
+    dockerfile: |
+      FROM registry.redhat.io/ubi9/python-312:latest
+      RUN pip install --no-cache-dir "kfp==2.18.3" requests boto3 "psycopg[binary]" pyarrow
+  strategy:
+    dockerStrategy: {}
+  output:
+    to:
+      kind: ImageStreamTag
+      name: rag-pipeline-base:latest
+  triggers:
+    - type: ConfigChange
+  resources:
+    limits: {cpu: "2", memory: 2Gi}
