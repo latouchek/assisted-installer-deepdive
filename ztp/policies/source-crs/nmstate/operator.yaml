@@ -1,0 +1,29 @@
+# Kubernetes NMState operator (redhat-operators, channel stable): node network configuration as Kubernetes
+# objects (NodeNetworkConfigurationPolicy), applied by an agent on each node with nmstate.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openshift-nmstate
+---
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: openshift-nmstate
+  namespace: openshift-nmstate
+spec:
+  targetNamespaces:
+    - openshift-nmstate
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: kubernetes-nmstate-operator
+  namespace: openshift-nmstate
+spec:
+  name: kubernetes-nmstate-operator
+  channel: stable
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Automatic
+status:
+  state: AtLatestKnown

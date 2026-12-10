@@ -1,0 +1,20 @@
+# Day 1: Argo CD renders siteconfig/ (kustomize) and applies it on the hub.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: clusters
+  namespace: openshift-gitops
+spec:
+  project: ztp-clusters
+  destination:
+    server: https://kubernetes.default.svc
+  source:
+    repoURL: https://github.com/latouchek/ztp-blog.git
+    targetRevision: main
+    path: siteconfig
+  syncPolicy:
+    automated:
+      prune: true      # a cluster removed from Git is deprovisioned
+      selfHeal: true   # a ClusterInstance changed by hand is put back as in Git
+    syncOptions:
+      - PrunePropagationPolicy=background

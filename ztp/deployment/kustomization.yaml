@@ -1,0 +1,13 @@
+# Argo CD objects that make the hub follow this repository: oc apply -k deployment/
+# (done by scripts/bootstrap-gitops.sh, which also sets the branch to follow).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - gitops-cluster-rolebinding.yaml
+  - clusters-app-project.yaml
+  - policies-app-project.yaml
+  - clusters-app.yaml
+  - policies-app.yaml
+  # Workloads: Argo CD pushes workloads/ to the spokes selected by their label ztp-workloads
+  - workloads-access.yaml
+  - workloads-appset.yaml

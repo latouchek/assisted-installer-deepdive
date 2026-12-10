@@ -1,0 +1,27 @@
+# Internal image registry on LVM Storage (same settings as scripts/registry-setup.sh lvm of
+# assisted-installer-deepdive): a bare metal cluster has no registry storage, the registry stays Removed, and
+# nothing can be built on the cluster. RWO volume: one replica, rollout Recreate.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: image-registry-storage
+  namespace: openshift-image-registry
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 20Gi
+  storageClassName: lvms-vg1
+---
+apiVersion: imageregistry.operator.openshift.io/v1
+kind: Config
+metadata:
+  name: cluster
+spec:
+  managementState: Managed
+  replicas: 1
+  rolloutStrategy: Recreate
+  defaultRoute: true
+  storage:
+    pvc:
+      claim: image-registry-storage

@@ -1,0 +1,19 @@
+# Day 2: Argo CD renders policies/ with the PolicyGenerator kustomize plugin and applies the policies.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: policies
+  namespace: openshift-gitops
+spec:
+  project: ztp-policies
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ztp-policies        # default namespace; the AppProject only allows ztp-*
+  source:
+    repoURL: https://github.com/latouchek/ztp-blog.git
+    targetRevision: main
+    path: policies
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

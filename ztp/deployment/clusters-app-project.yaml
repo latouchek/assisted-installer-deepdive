@@ -1,0 +1,25 @@
+# What the "clusters" Application may create on the hub: the cluster namespaces, ClusterImageSets and
+# ClusterInstances. The SiteConfig operator then renders the ClusterInstance into the lower-level objects
+# (ClusterDeployment, AgentClusterInstall, InfraEnv, NMStateConfig, BareMetalHost, ManagedCluster...):
+# they are created by the operator, not by Argo CD, so they are not listed here.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: ztp-clusters
+  namespace: openshift-gitops
+spec:
+  sourceRepos:
+    - '*'
+  destinations:
+    - namespace: '*'
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist:
+    - group: ''
+      kind: Namespace
+    - group: hive.openshift.io
+      kind: ClusterImageSet
+  namespaceResourceWhitelist:
+    - group: siteconfig.open-cluster-management.io
+      kind: ClusterInstance
+    - group: ''
+      kind: ConfigMap

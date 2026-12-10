@@ -1,0 +1,38 @@
+# Network of the node of spoke01 (one NIC: ens3 on lab-net).
+# kustomization.yaml applies this file to the ClusterInstance as a JSON patch: it adds the field
+# nodeNetwork to the first node (/spec/nodes/0). Render the result with: oc kustomize siteconfig/spoke01
+#
+# nodeNetwork has two parts:
+# - interfaces: the name each MAC address gets. The discovery ISO renames the NICs with these names
+#   before applying the config, so the config can use them whatever the kernel calls them.
+# - config: the desired state, in nmstate format (https://nmstate.io): applied by the discovery ISO,
+#   then written to the installed node as NetworkManager connections.
+# The SiteConfig operator renders it into an NMStateConfig, that the InfraEnv puts in the discovery ISO.
+- op: add
+  path: /spec/nodes/0/nodeNetwork
+  value:
+    interfaces:
+      - name: ens3
+        macAddress: ba:bb:cc:11:90:20
+    config:
+      interfaces:
+        - name: ens3
+          type: ethernet
+          state: up
+          ipv4:
+            enabled: true
+            dhcp: false
+            address:
+              - ip: 10.17.3.30
+                prefix-length: 24
+          ipv6:
+            enabled: false
+      dns-resolver:
+        config:
+          server:
+            - 10.17.3.1
+      routes:
+        config:
+          - destination: 0.0.0.0/0
+            next-hop-address: 10.17.3.1
+            next-hop-interface: ens3

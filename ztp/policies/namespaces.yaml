@@ -1,0 +1,21 @@
+# ztp-policies: the policies. TALM only handles policies in namespaces whose name starts with "ztp".
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ztp-policies
+---
+# ztp-install: TALM creates there the ClusterGroupUpgrade of each new cluster.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ztp-install
+---
+# A Placement only sees the clusters of the cluster sets bound to its namespace. "global" holds every
+# managed cluster; the label selector of each policy then picks the right ones.
+apiVersion: cluster.open-cluster-management.io/v1beta2
+kind: ManagedClusterSetBinding
+metadata:
+  name: global
+  namespace: ztp-policies
+spec:
+  clusterSet: global
