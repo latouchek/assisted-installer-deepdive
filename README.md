@@ -8,6 +8,10 @@ the machines boot changes.
 You will install a Single Node OpenShift cluster call by call, then configure it after the
 installation. The scripts in [`scripts/`](scripts/) do the same in one command once you know the steps.
 
+The second guide of the repository, [`ztp/`](ztp/README.md), starts from there: the SNO becomes a hub
+(Red Hat Advanced Cluster Management, OpenShift GitOps) that installs and configures other clusters from Git,
+with GitOps Zero Touch Provisioning, up to OpenShift AI workloads.
+
 ## How to read this guide
 
 The guide mixes two kinds of sections, and you can tell them apart by their title:

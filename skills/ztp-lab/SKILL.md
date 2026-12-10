@@ -1,0 +1,235 @@
+---
+name: ztp-lab
+description: "Install, replace, watch, debug and remove OpenShift spoke clusters, their configuration and their workloads with GitOps Zero Touch Provisioning on the local KVM lab: a SNO hub (ACM, MCE, SiteConfig, TALM, OpenShift GitOps) installs spokes described in Git (ClusterInstance) on libvirt VMs whose BMC is emulated by sushy-tools, then applies their configuration with PolicyGenerator policies in TALM waves (LVM Storage, OpenShift AI or Open Data Hub, S3 object storage). Use when asked to prepare the ZTP hub, add/replace/remove a spoke, change a spoke's version or configuration, follow or debug a ZTP installation, check policies, or create OpenShift AI projects, connections and workbenches on a spoke through the API."
+version: 2.0.0
+author: assisted-installer-deepdive
+platforms: [linux]
+prerequisites:
+  commands: [oc, terraform, virsh, curl, jq, git, dig, htpasswd, podman]
+metadata:
+  hermes:
+    tags: [OpenShift, ZTP, GitOps, ACM, MCE, SiteConfig, ClusterInstance, TALM, PolicyGenerator, ArgoCD, metal3, Redfish, sushy-tools, KVM, OpenShiftAI, RHOAI, ODF, NooBaa, S3]
+    category: devops
+    related_skills: [assisted-installer-lab]
+---
+
+# GitOps ZTP lab (hub SNO + spokes on KVM)
+
+Drives the GitOps ZTP part of the `assisted-installer-deepdive` repository, folder `ztp/`. The hub is the
+SNO of the same repository (skill `assisted-installer-lab`, profile `sno-hub`); this skill starts once the
+hub exists.
+
+**Source of truth = the repo** (`ztp/README.md`, `ztp/scripts/`, `ztp/hub/`, `ztp/siteconfig/`, `ztp/policies/`,
+`ztp/lab/`). This skill orchestrates them; do not rewrite them unless you have to. `REPO_DIR` = the directory
+two levels above this file after resolving symlinks; the ZTP files are in `$REPO_DIR/ztp`:
+```bash
+REPO_DIR=$(cd "$(dirname "$(readlink -f <path of this SKILL.md>)")/../.." && pwd)
+ZTP_DIR=$REPO_DIR/ztp
+export KUBECONFIG=$REPO_DIR/kube/config-hub-cluster     # the hub
+```
+Run everything from `$ZTP_DIR`, as root (the paths below, `scripts/`, `siteconfig/`, `policies/`, are relative to it).
+
+## Lab constants
+
+| Item | Value |
+| --- | --- |
+| Hosts | two, on the LAN `192.168.8.0/24` (router `192.168.8.1`), `lab-net` bridged on `br0` on both (README part 16): **hub host** `192.168.8.80` (VM `sno-hub`, its Assisted Installer, `/opt/assisted-installer-deepdive` with `config/local.env`, reached with `ssh root@192.168.8.80`); **spokes host** `192.168.8.83` (spoke VMs, sushy-tools, this repo, the credentials). Run this skill on the spokes host |
+| Hub | SNO `hub-cluster.lab.test`, VM `sno-hub` on the hub host, `192.168.8.41`, OpenShift 5.0.1, 16 vCPU / 48 GiB, ACM 5.0 (`release-5.0`), GitOps `gitops-1.22`, TALM `stable` |
+| Spokes | one at a time. `spoke01` = `10.17.3.30`, OpenShift 5.0.1, profile `sno-odh` (removed, folder kept, line commented); `spoke02` = `10.17.3.31`, OpenShift 4.22.22, `sno-rhoai` (removed, folder kept); `spoke03` = the network of the hub: `ens3` `192.168.8.42` (lab-net bridged on the LAN, MAC `ba:bb:cc:11:92:20`, gateway the router, DNS and NTP `192.168.8.83`), `bond2` = `ens4`+`ens5` active-backup on the trunk `osp-trunk-network`/`vlan-all` with VLAN 21 `10.21.0.42` (added by policy), `ens6` `192.168.122.32` (rhoso-ctlplane); labels `ztp-profile=sno-rhoai` + `ztp-network=bond2-trunk`, OpenShift 4.22.22, OpenShift AI 3.6 Early Access (channel `beta`), workloads `rhoai-demo` and `rag-demo`. VMs `<spoke>-node0` on the spokes host, 16 vCPU / 48 GiB (spoke03: 28 vCPU / 96 GiB), disks vda 120 GiB + vdb 100 GiB (LVM) |
+| BMC | sushy-tools on the spokes host (service `sushy-tools`, Quadlet), `http://192.168.8.83:8100` (`SUSHY_LISTEN_IP=192.168.8.83 lab/setup-sushy.sh <vm>`), user `admin`, password `/etc/sushy/bmc-password` (never print it). Address in Git: `redfish-virtualmedia+http://192.168.8.83:8100/redfish/v1/Systems/<vm-name>` |
+| DNS | dnsmasq on each host (`lab/two-hosts/`): the hub host answers for `hub-cluster.lab.test`, the spokes host for the spokes (`/etc/dnsmasq.d/ztp-<spoke>.conf`) and forwards `hub-cluster` to the hub host. Laptop: `lab/two-hosts/dnsmasq-laptop.conf` |
+| Git | Argo CD Applications `clusters` (`siteconfig/`) and `policies` (`policies/`), repo and branch shown by `oc -n openshift-gitops get applications.argoproj.io -o custom-columns=APP:.metadata.name,REV:.spec.source.targetRevision` |
+| Credentials | hub: `/opt/assisted-installer-deepdive/kube/config-hub-cluster`, `.../credentials/pwd-hub-cluster`; spokes, same place and names: `kube/config-<spoke>`, `credentials/pwd-<spoke>`, written by `scripts/spoke-credentials.sh <spoke>` from the Secrets `<spoke>-admin-kubeconfig` / `<spoke>-admin-password` of the hub (run it after each install, `--remove` after a removal). Never print the passwords |
+| Memory | the spokes host (128 GiB) runs the spokes only: **one spoke at a time** at 28 vCPU / 96 GiB; stop Ollama (`systemctl stop ollama`) before installing a spoke, after asking. The hub host (93 GiB) runs the hub |
+
+## Long steps: detached, polled
+
+A spoke takes ~45 min to install and ~10 min for its policies. Never `sleep` for minutes; poll with short
+commands:
+```bash
+scripts/status.sh <spoke>                 # one block per layer: Argo CD, ClusterInstance, BMH, Agent, ACI, ManagedCluster, CGU, policies
+```
+Normal plateaus: BareMetalHost `inspecting` ~7 min; AgentClusterInstall `finalizing 80%` up to 25 min.
+
+## Procedures
+
+### 0. State of the lab (always first)
+```bash
+oc get clusterversion; oc get mch -A; oc get managedcluster
+oc -n openshift-gitops get applications.argoproj.io
+virsh list --all; systemctl is-active sushy-tools; ssh root@192.168.8.80 virsh list --all
+```
+If the hub is missing: deploy it on the hub host with the skill `assisted-installer-lab` (`ssh root@192.168.8.80`, `cd /opt/assisted-installer-deepdive && scripts/deploy-sno-hub.sh`, ~56 min), then copy `kube/config-hub-cluster` and `credentials/pwd-hub-cluster` to the same paths on the spokes host.
+
+### 1. Prepare the hub (once, idempotent)
+`scripts/prepare-hub.sh` (~10 min): operators, MultiClusterHub with SiteConfig, AgentServiceConfig, metal3
+Provisioning, PolicyGenerator plugin in Argo CD. Then `scripts/bootstrap-gitops.sh <branch>`
+(`GIT_REPO=<fork url>` for a fork). A new OpenShift minor version for spokes needs its ISO in
+`hub/agentserviceconfig.yaml` (`osImages`), then `oc apply -f hub/agentserviceconfig.yaml`.
+
+### 2. Add a spoke (README parts 4, 5, 8)
+1. VM: `terraform -chdir=lab/terraform/spoke workspace select -or-create <spoke>` then
+   `apply -var-file=<spoke>.tfvars` (spoke01 = workspace `default`, no tfvars). Expected `shut off`.
+   More NICs: `extra_nics` in the tfvars (`spoke03.tfvars`: trunk legs with `port_group = "vlan-all"`, a NIC
+   on `rhoso-ctlplane`); `virsh domiflist <vm>` gives their order (= `ens3`, `ens4`... in the guest) and MACs,
+   which must match `interfaces` in `siteconfig/<spoke>/network.yaml`.
+2. BMC: `lab/setup-sushy.sh <vm-name>` (only the listed VMs are allowed: list every spoke VM that must stay
+   drivable). DNS: `cp lab/dnsmasq-<spoke>.conf /etc/dnsmasq.d/ztp-<spoke>.conf && systemctl restart dnsmasq`
+   (host file: ask first unless the user asked for the spoke).
+3. Secrets: `scripts/create-spoke-secrets.sh <spoke>`.
+4. Git: folder `siteconfig/<spoke>/` (namespace, ClusterInstance, network.yaml with the MACs and addresses), release in `siteconfig/clusterimagesets.yaml`,
+   line in `siteconfig/kustomization.yaml`; profile label `ztp-profile` matching a generator of `policies/`.
+   Render before committing: `oc kustomize siteconfig`.
+5. Commit and push **only with the user's agreement** (public repo, branch + PR, the user merges; author
+   from the local git config, no AI attribution). Then refresh:
+   `oc -n openshift-gitops annotate applications.argoproj.io clusters policies argocd.argoproj.io/refresh=normal --overwrite`.
+
+### 3. Remove or replace a spoke (README part 8)
+1. Comment its line in `siteconfig/kustomization.yaml`, commit, push (with agreement), refresh Argo CD.
+   The hub deletes the ClusterInstance, the namespace and all its objects and detaches the cluster in ~2 min.
+   Delete its stored credentials: `scripts/spoke-credentials.sh <spoke> --remove`.
+2. The VM keeps running (detached BareMetalHost): `terraform -chdir=lab/terraform/spoke workspace select <ws>`
+   then `destroy`; remove `/etc/dnsmasq.d/ztp-<spoke>.conf`; delete the ISO copy
+   `virsh vol-list default | grep boot-` (name ends with the UUID of the VM). Ask before destroying unless asked.
+3. Replacing = removal commit, then add the new spoke (procedure 2). One spoke at a time (memory).
+
+After `ztp-done`, store the credentials: `scripts/spoke-credentials.sh <spoke>`, then check the spoke itself with
+`oc --kubeconfig /opt/assisted-installer-deepdive/kube/config-<spoke> get nodes,clusterversion,datasciencecluster`.
+
+### 4. Configuration (policies)
+- A cluster gets the policies of every generator whose label it carries; TALM orders them all by wave.
+  Software labels `ztp-profile`, network label `ztp-network` (`policies/bond2-trunk.yaml`: NMState operator
+  wave 70, NMState 80, VLAN 21 on bond2 wave 90, address derived on the spoke from the node address).
+- Generators: `policies/sno-odh.yaml` (OpenShift 5.0: LVMS `stable-5.0`, Open Data Hub 2.35 from the 4.22
+  community catalog), `policies/sno-rhoai.yaml` (OpenShift 4.22: LVMS `stable-4.22`, RHOAI `beta` = 3.6 EA, DSC v2,
+  ODF MCG standalone for S3). **Each profile has `<profile>-cluster-version`, a day-2 policy without wave**: ClusterVersion with
+  `upstream`, channel and target release (`stable-4.22` / `4.22.25`, `stable-5.0` / `5.0.4`), compliant when the history
+  shows it `Completed`. TALM leaves policies without wave out of the installation CGU, so a new spoke is installed with
+  the release of its ClusterImageSet and reports this policy NonCompliant; the update is a CGU created after ztp-done. A newer release = check it is recommended
+  (`oc adm upgrade` on a spoke), change `desiredUpdate` and `status.history` in the generator, commit, then a CGU. Waves = annotation `ran.openshift.io/ztp-deploy-wave`; policies stay `inform`.
+- Render locally before pushing (plugin from the ACM image, README part 6). Channels follow the catalog of the
+  spoke's version: check with `oc get packagemanifest <pkg> -n openshift-marketplace` on the spoke.
+- New or changed policies on a cluster that is already `ztp-done` are not enforced by themselves: create a
+  `ClusterGroupUpgrade` in `ztp-install` listing them (README part 13), and watch it. Keep its name short
+  (`<spoke>-update`): TALM names its Placement `<cgu>-<policy>-placement-xxxxx`, and over 63 characters no cluster is
+  ever selected (policy stays `inform`). Update of a SNO: `timeout: 120`, ~1 h. The hub itself: deepdive
+  `scripts/update-cluster.sh sno-hub` on the hub host (step 0 of its day 2).
+
+### Network of a spoke (README part 9)
+Install-time network = `siteconfig/<spoke>/network.yaml`, a JSON patch (`/spec/nodes/0/nodeNetwork`) that
+kustomization.yaml adds to the ClusterInstance (name/MAC pairs + nmstate config; `oc kustomize siteconfig/<spoke>`
+shows the merged object), rendered
+into an NMStateConfig (`nmstate-label: <node>`) that the InfraEnv puts in the ISO. One default route, on the NIC
+of `machineNetwork`. Day-2 network = NodeNetworkConfigurationPolicies from a policy. Check on the spoke:
+`oc get nncp`, `oc get nns <node> -o json`, `/proc/net/bonding/bond2` (via `oc debug node`), ping `10.21.0.<n>`
+and `192.168.122.<n>` from the host. VLAN dead after a host reboot: the host VLAN ports lost their addresses,
+`/opt/assisted-installer-deepdive/terraform/network/setup-ovs.sh` (changes host networking: ask first).
+
+### 5. Debug (README part 12): find the first layer that is not done
+| Layer | Look at |
+| --- | --- |
+| Argo CD | `.status.sync`, `.status.conditions`, `.status.operationState.syncResult.resources` of the Application |
+| SiteConfig | conditions and `manifestsRendered` of the ClusterInstance; `logs deploy/siteconfig-controller-manager -n open-cluster-management` |
+| metal3 / BMC | BareMetalHost state and events; `logs deploy/metal3 -c metal3-ironic -n openshift-machine-api`; `journalctl -u sushy-tools`; `virsh domblklist`, `virsh console` |
+| Assisted Installer | Agent validations (`.status.validationsInfo`, non-success only); AgentClusterInstall `.status.debugInfo` (`eventsURL`, `logsURL`: they carry a token, never paste them); `ssh core@<spoke ip>`, `journalctl -u agent` |
+| ACM | ManagedCluster conditions, `oc get managedclusteraddon -n <spoke>` |
+| TALM / policies | `oc -n ztp-install get cgu <spoke> -o json | jq .status`; `.status.details` of the policy in the namespace `<spoke>`; `configurationpolicies` and `config-policy-controller` logs on the spoke |
+Known problems: README part 14.
+
+### 6. Workloads from Git (README part 10)
+`workloads/rhoai-demo` (project, bucket, S3 connection Job, model upload Job, workbench, pipeline server,
+ServingRuntime OVMS, InferenceService `mnist` KServe RawDeployment) is deployed by Argo CD of the hub on every
+spoke labelled `ztp-workloads=rhoai-demo` (label in `extraLabels` of the ClusterInstance). Chain: Placement
+`rhoai-demo` (openshift-gitops) -> GitOpsCluster (cluster Secret through cluster-proxy, token of the
+ManagedServiceAccount `argocd-application-manager`) + Policy `argocd-access-rhoai-demo` (creates the
+ManagedServiceAccount and the ClusterPermission `argocd-workloads` per spoke) -> ApplicationSet -> Application
+`rhoai-demo-<spoke>` (new spokes after up to 180 s). Check: `oc -n openshift-gitops get applications.argoproj.io`,
+then on the spoke `oc -n rhoai-demo get job,notebook,dspa,isvc,pods`; test:
+`curl -sk https://mnist-rhoai-demo.apps.<spoke>.lab.test/v2/models/mnist` then an `infer` (README step 21).
+Single node: watch the CPU requests (`oc describe node`), one data science project at a time.
+
+External model (README step 22): `remote-llm.yaml` = Service ExternalName `remote-llm` -> `llm-tunnel.lab.test`
+(lab DNS, Tailscale address of the GPU machine, `/etc/dnsmasq.d/ztp-llm-tunnel.conf`) and ConfigMap
+`OPENAI_BASE_URL=http://remote-llm.rhoai-demo.svc:8090/v1`, `OPENAI_MODEL=corpes-local`. Path: pod -> NAT of the host
+-> Tailscale router of the LAN -> tailnet -> vLLM (`tailscale serve`, port 8090). Key: `/etc/ztp-lab/llm-api-key`
+(written by the user only), copied by `scripts/llm-key-secret.sh <spoke>` into the Secret `remote-llm-key`; restart
+the workbench to reload. **Never open SSH to the GPU machine and never read anything on it.** Its vLLM serves a
+research platform first, 4 requests at a time: no lab load between 23:00 and 06:30 Paris time, no load test,
+short requests only.
+
+### 7. RAG application on OpenShift AI (README part 11)
+`workloads/rag-demo` (project `rag-demo`): bucket + connection `s3-rag-demo`; PostgreSQL 16 + pgvector (Secret `rag-db`
+generated on the spoke); InferenceService `embeddings` (intfloat/multilingual-e5-small, runtime vLLM CPU, 384 dims);
+DSPA + pipeline `pipelines/rag_ingest.py` (compiled `rag_ingest.yaml`; run: `scripts/rag-ingest.sh <spoke>`);
+BuildConfigs `rag-chat-base`, `rag-pipeline-base` (needs the internal registry: `CLUSTER_NAME=<spoke>
+/opt/assisted-installer-deepdive/scripts/registry-setup.sh lvm` or policy `sno-rhoai-registry`); app `rag-chat`
+(Gradio, Route `rag-chat-rag-demo.apps.<spoke>.lab.test`); workbench with `rag-demo/rag-walkthrough.ipynb`. Deployed with
+`oc kustomize workloads/rag-demo | oc apply --server-side --force-conflicts -f -` (no ApplicationSet yet), then
+`scripts/llm-key-secret.sh <spoke> rag-demo`. Pitfalls: headless predictor Service (use `:8080`); vLLM CPU
+`--gpu-memory-utilization=0.5`; `truncate_prompt_tokens`; NooBaa backing store OOM (memory in the BackingStore);
+BuildConfig ConfigChange only at creation (`oc start-build`). The app enforces the LLM rule (2 at a time, none
+23:00-06:30 Paris). Needs ~8 vCPU / 12 GiB of requests: spoke03 at 28 vCPU / 96 GiB with the hub off.
+
+RAG of OpenShift AI (steps 29-34; architecture, upstream projects and support levels in `docs/rag-on-openshift-ai.md`,
+point readers there; Red Hat guide "Working with OGX" 3.5). OGX = Llama Stack renamed (upstream github.com/ogx-ai/ogx,
+MIT); OGX integration is Technology Preview in RHOAI 3.5 (Responses API itself listed GA, several APIs/providers
+Developer Preview). DSC component `ogx` (`llamastackoperator` deprecated = nothing) + `trustyai` (the Gen AI Studio
+playground fails every answer without the TrustyAI APIs). OGXServer `rag-ogx` configured as in the guide: distribution
+`rh` + env vars (VLLM_URL/VLLM_API_TOKEN/INFERENCE_MODEL -> `vllm-inference/corpes-local`; VLLM_EMBEDDING_URL/
+EMBEDDING_MODEL/EMBEDDING_DIMENSION -> `vllm-embedding/embeddings`; POSTGRES_* metadata in DB `ogx` (PostgreSQL is
+mandatory for metadata; DB created by the rag-db start script); ENABLE_PGVECTOR + PGVECTOR_* vectors in DB `rag`;
+ENABLE_S3 files in bucket rag-demo). Do not use `spec.providers` (operator 0.13 output refused by OGX 1.2.5).
+E5 needs `--hf-overrides={"is_matryoshka": true}`; chunks 200/40 tokens; `embedding_model` mandatory when creating a
+vector store (no default). Secrets need label `ogx.io/watch=true`. Service `rag-ogx-service:8321`, base URL with `/v1`.
+Fill: `scripts/rag-ingest.sh <spoke> rag-ingest-ogx` (vector store lab-guides; replaces only its own files). Ask:
+POST /v1/responses with tool file_search + `instructions` asking to search first (tool_choice required is ignored);
+citations come as markers `<|doc id|>` (guide describes file_citation annotations), real file in
+results[].attributes. App: engine radio "OpenShift AI (OGX)" / "Hand-made", tab Documents (uploads; Swagger/OpenAPI
+split per operation and schema by `app/openapi_docs.py`). Playground: dashboard creates `lsd-genai-playground` +
+`genai-pgvector` (dev only per the guide, state in the container); fill its store with
+`ogx_url=http://lsd-genai-playground-service...:8321 embedding_model=vllm-inference-2/embeddings`. Endpoint
+**Verify** times out (NetworkPolicy gen-ai-allow-ports: 80/443/6443 only): register without verifying.
+OpenShift AI 3.6 Early Access (spoke03 since 2026-12-09, `docs/openshift-ai-3.6-early-access.md`): no upgrade path from
+3.5 (channel beta, fresh install, Manual install plans); snapshot `pre-rhoai-3.6-ea` of spoke03-node0 allows going back
+(`virsh snapshot-revert`). 3.5 workloads run unchanged; OGX 1.4.0 kept its metadata. Gen AI Studio 3.6 adopts an
+OGXServer labelled opendatahub.io/dashboard (rag-ogx is NOT labelled), external models go through the dashboard
+(genai-bff-proxy): endpoint must point to `llm-relay` (nginx, port 8090 -> 8081), not remote-llm.
+
+### 7b. Legal knowledge base through the API (README step 35, `docs/law-rag-api.md`)
+OGX server `law-ogx` (law-ogx.yaml, env vars like rag-ogx, metadata DB `law_ogx`, embeddings `vllm-embedding/embeddings-bge-m3`
+from InferenceService `embeddings-bge-m3`, 1024 dims, OMP cores 8-15, CPU limit 8). Vector store `codes-juridiques`: one file
+per article in force of 11 French codes (HF datasets louisbrulenaudet/code-*, LEGI/Légifrance, Licence Ouverte), attributes
+code/num/ref/legiarti/source/since/section/path/origin; short text (ref + section + text). Fill: `scripts/rag-ingest.sh
+<spoke> law-ingest` (28 076 articles, ~65 min, 16 parallel requests; `'codes=["code-electoral"]'` replaces one code;
+`mode=add-missing` adds only what is missing). The pipeline keeps a manifest in the bucket
+(indexes/codes-juridiques/manifest.jsonl): never list the files of the store (OGX 1.4: ~4 min per page of 100 at 28k files). Demo:
+`scripts/law-rag-demo.sh [--pause]` (port-forward + curl: models, store, add a note, search, filtered search
+{"type":"eq","key":"code","value":...}, Responses + file_search, follow-up via previous_response_id, filtered ask).
+Notebook `rag-demo/law-rag-api.ipynb`. bge-m3 chosen by evaluation (top-1 8/10 vs 5/10 E5, 3-5/10 Granite); whole corpus
+`scripts/law-rag-eval.py [--filter]`: 11/20 top-1, 16/20 top-5 (13/20 and 18/20 filtered by code).
+
+### 8. OpenShift AI on a spoke through the API
+`scripts/rhoai-project.sh <spoke> [project]` (README part 10, step 23): data science project, bucket (ObjectBucketClaim)
+and S3 connection, workbench (Notebook + PVC), pipeline server, with server-side apply calls to the
+Kubernetes API of the spoke, then an S3 PUT/GET from the workbench. Connection annotation on a Notebook:
+`<project>/<secret>`. Dashboard: `https://rh-ai.apps.<spoke>.lab.test`. Needs the profile `sno-rhoai` compliant (DSC Ready, StorageCluster Ready).
+
+## Rules
+- Ask before any destruction (VM, cluster, namespace) or host file change, unless the user asked for it.
+- Never commit secrets: pull secret, BMC password, kubeconfig, kubeadmin password, S3 keys. Secrets are created
+  by `scripts/create-spoke-secrets.sh`, never stored in `siteconfig/`.
+- Never push to `main`, never merge: branch + PR, the user merges. Commit and push only when the user agrees.
+- Never edit the `status` of a resource, never patch a policy to make it compliant: fix the cause or report.
+- Report with numbers (versions, states, durations); separate what you checked (cite the command) from what you
+  assume. A policy `Compliant` is not the end: check the spoke itself (nodes, ClusterVersion, DSC, StorageCluster).
+- Do not create a second spoke while one is running unless the user agrees (memory).
+
+## References (in the repo)
+- `docs/rag-on-openshift-ai.md`: how the RAG of OpenShift AI works (OGX, KServe/vLLM, pgvector, Docling, KFP, Gen AI
+  Studio, TrustyAI; ingestion and question flows; lessons of the Technology Preview)
+- `README.md` parts 1-2 (concepts, lab), 3 (hub), 4-5 (bare metal, ClusterInstance), 6 (policies, TALM),
+  7 (first spoke), 8 (replace a spoke, S3 object storage), 9 (spoke with the network of the hub: bond, VLAN,
+  secondary NIC), 10 (workloads from Git, external model, OpenShift AI through the API),
+  11 (RAG application), 12 (monitor and debug), 13 (living with Git), 14 (troubleshooting), 15 (this skill);
+  workloads/ = the third layer (parts 10, 11)
+- `skills/ztp-lab/README.md` user guide of this skill

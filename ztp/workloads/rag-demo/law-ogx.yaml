@@ -1,0 +1,79 @@
+# OGX server of the legal knowledge base (docs/law-rag-api.md): same method as ogx-server.yaml (distribution rh and
+# environment variables, as in the guide "Working with OGX" of Red Hat), with its own embedding model and its own
+# metadata store. One server per application: its vector stores, files and responses are separate from those of the
+# RAG demo, and it could get its own access policy (guide, chapters 11 to 13).
+#   VLLM_EMBEDDING_URL  the InferenceService embeddings-bge-m3 (embeddings-bge-m3.yaml), 1024 dimensions
+#   POSTGRES_DB         law_ogx (created by the start script of rag-db)
+#   PGVECTOR_DB         rag: one table per vector store, next to the other ones
+apiVersion: ogx.io/v1beta1
+kind: OGXServer
+metadata:
+  name: law-ogx
+  annotations:
+    argocd.argoproj.io/sync-wave: "7"
+    openshift.io/display-name: Legal knowledge base server (OGX)
+spec:
+  distribution:
+    name: rh                          # the distribution of Red Hat (image odh-ogx-core); "rh-dev" is deprecated
+  workload:
+    replicas: 1
+    resources:
+      requests: {cpu: 250m, memory: 1Gi}
+      limits: {cpu: "2", memory: 4Gi}
+    storage:
+      size: 2Gi
+    overrides:
+      env:
+        # Inference: the LLM
+        - name: VLLM_URL
+          value: http://remote-llm.rag-demo.svc.cluster.local:8090/v1
+        - name: VLLM_API_TOKEN
+          valueFrom: {secretKeyRef: {name: remote-llm-key, key: OPENAI_API_KEY}}
+        - name: INFERENCE_MODEL
+          value: corpes-local
+        - name: VLLM_MAX_TOKENS
+          value: "700"
+        # Inference: the embedding model served by KServe (headless Service: port 8080)
+        - name: VLLM_EMBEDDING_URL
+          value: http://embeddings-bge-m3-predictor.rag-demo.svc.cluster.local:8080/v1
+        - name: EMBEDDING_MODEL
+          value: embeddings-bge-m3
+        - name: EMBEDDING_PROVIDER_MODEL_ID
+          value: embeddings-bge-m3
+        - name: EMBEDDING_DIMENSION
+          value: "1024"
+        # Metadata store: PostgreSQL, required by OpenShift AI
+        - name: POSTGRES_HOST
+          value: rag-db.rag-demo.svc
+        - name: POSTGRES_PORT
+          value: "5432"
+        - name: POSTGRES_DB
+          value: law_ogx
+        - name: POSTGRES_USER
+          value: rag
+        - name: POSTGRES_PASSWORD
+          valueFrom: {secretKeyRef: {name: rag-db, key: password}}
+        # Vector store: pgvector
+        - name: ENABLE_PGVECTOR
+          value: "true"
+        - name: PGVECTOR_HOST
+          value: rag-db.rag-demo.svc
+        - name: PGVECTOR_PORT
+          value: "5432"
+        - name: PGVECTOR_DB
+          value: rag
+        - name: PGVECTOR_USER
+          value: rag
+        - name: PGVECTOR_PASSWORD
+          valueFrom: {secretKeyRef: {name: rag-db, key: password}}
+        # Files: the bucket of the project
+        - name: ENABLE_S3
+          value: "true"
+        - name: S3_BUCKET_NAME
+          value: rag-demo
+        - name: S3_ENDPOINT_URL
+          value: http://s3.openshift-storage.svc
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom: {secretKeyRef: {name: s3-rag-demo, key: AWS_ACCESS_KEY_ID}}
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom: {secretKeyRef: {name: s3-rag-demo, key: AWS_SECRET_ACCESS_KEY}}

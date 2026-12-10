@@ -1,0 +1,11 @@
+# Data science project = a namespace with the label opendatahub.io/dashboard: the dashboard lists it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: rhoai-demo
+  labels:
+    opendatahub.io/dashboard: "true"
+  annotations:
+    openshift.io/display-name: rhoai-demo
+    openshift.io/description: Data science project deployed from Git by Argo CD (GitOps ZTP, workloads/rhoai-demo)
+    argocd.argoproj.io/sync-wave: "0"

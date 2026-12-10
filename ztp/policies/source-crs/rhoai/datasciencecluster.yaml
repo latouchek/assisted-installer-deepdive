@@ -1,0 +1,50 @@
+# DSCInitialization and DataScienceCluster of OpenShift AI 3.x (API v2). Compared with OpenShift AI 2.x:
+# aipipelines replaces datasciencepipelines, codeflare and modelmeshserving are gone, KServe deploys models
+# in RawDeployment mode by default (no Serverless, no Service Mesh).
+# Single node with 48 GiB: the dashboard, workbenches, pipelines and KServe, plus OGX (Llama Stack: the RAG and
+# agent APIs, Gen AI Studio) and TrustyAI (the playground of Gen AI Studio fails without the TrustyAI APIs: it
+# looks for NeMo Guardrails before each answer); the components that need other operators or much memory are
+# Removed. llamastackoperator is the old name of ogx (deprecated in 3.5). Monitoring is Removed: it needs the Cluster Observability
+# operator.
+apiVersion: dscinitialization.opendatahub.io/v2
+kind: DSCInitialization
+metadata:
+  name: default-dsci
+spec:
+  applicationsNamespace: redhat-ods-applications
+  monitoring:
+    managementState: Removed
+    namespace: redhat-ods-monitoring
+  trustedCABundle:
+    managementState: Managed
+    customCABundle: ""
+---
+apiVersion: datasciencecluster.opendatahub.io/v2
+kind: DataScienceCluster
+metadata:
+  name: default-dsc
+spec:
+  components:
+    dashboard: {managementState: Managed}
+    workbenches: {managementState: Managed}
+    aipipelines: {managementState: Managed}
+    kserve:
+      managementState: Managed
+      nim: {managementState: Removed}
+      modelsAsService: {managementState: Removed}
+      wva: {managementState: Removed}
+    aigateway: {managementState: Removed}
+    feastoperator: {managementState: Removed}
+    kueue: {managementState: Removed}
+    llamastackoperator: {managementState: Removed}
+    mcplifecycleoperator: {managementState: Removed}
+    mlflowoperator: {managementState: Removed}
+    modelregistry: {managementState: Removed}
+    ogx: {managementState: Managed}
+    ray: {managementState: Removed}
+    sparkoperator: {managementState: Removed}
+    trainer: {managementState: Removed}
+    trainingoperator: {managementState: Removed}
+    trustyai: {managementState: Managed}
+status:
+  phase: Ready                     # check: compliant once every Managed component is deployed

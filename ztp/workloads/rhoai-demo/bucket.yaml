@@ -1,0 +1,12 @@
+# An S3 bucket on the Multicloud Object Gateway of the spoke (policy sno-rhoai, waves 50-60). A fixed name
+# (bucketName) rather than a generated one: the pipeline server and the inference service refer to it.
+# NooBaa answers with a ConfigMap (BUCKET_NAME, BUCKET_HOST...) and a Secret (AWS keys) named after the claim.
+apiVersion: objectbucket.io/v1alpha1
+kind: ObjectBucketClaim
+metadata:
+  name: rhoai-demo-bucket
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  bucketName: rhoai-demo
+  storageClassName: openshift-storage.noobaa.io

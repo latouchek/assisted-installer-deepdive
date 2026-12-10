@@ -1,0 +1,323 @@
+# PIPELINE DEFINITION
+# Name: rag-ingest
+# Description: Documentation of the lab -> chunks -> embeddings -> pgvector
+# Inputs:
+#    branch: str [Default: 'main']
+#    embeddings_url: str [Default: 'http://embeddings-predictor.rag-demo.svc.cluster.local:8080']
+#    model: str [Default: 'embeddings']
+#    repos: list [Default: ['latouchek/assisted-installer-deepdive', 'latouchek/assisted-installer-deepdive:ztp']]
+components:
+  comp-chunk-documents:
+    executorLabel: exec-chunk-documents
+    inputDefinitions:
+      artifacts:
+        documents:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        max_chars:
+          defaultValue: 1200.0
+          isOptional: true
+          parameterType: NUMBER_INTEGER
+        overlap:
+          defaultValue: 200.0
+          isOptional: true
+          parameterType: NUMBER_INTEGER
+    outputDefinitions:
+      artifacts:
+        chunks:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        Output:
+          parameterType: NUMBER_INTEGER
+  comp-embed-and-store:
+    executorLabel: exec-embed-and-store
+    inputDefinitions:
+      artifacts:
+        chunks:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        batch_size:
+          defaultValue: 32.0
+          isOptional: true
+          parameterType: NUMBER_INTEGER
+        embeddings_url:
+          parameterType: STRING
+        model:
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        Output:
+          parameterType: NUMBER_INTEGER
+  comp-fetch-documents:
+    executorLabel: exec-fetch-documents
+    inputDefinitions:
+      parameters:
+        branch:
+          parameterType: STRING
+        repos:
+          parameterType: LIST
+    outputDefinitions:
+      artifacts:
+        documents:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        Output:
+          parameterType: NUMBER_INTEGER
+deploymentSpec:
+  executors:
+    exec-chunk-documents:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - chunk_documents
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef chunk_documents(documents: dsl.Input[dsl.Dataset], chunks: dsl.Output[dsl.Dataset],\n\
+          \                    max_chars: int = 1200, overlap: int = 200) -> int:\n\
+          \    \"\"\"Sections by Markdown heading (code blocks kept whole), then pieces\
+          \ of max_chars with an overlap.\"\"\"\n    import json\n    import re\n\n\
+          \    def sections(text):\n        path, buf, in_code = [], [], False\n \
+          \       for line in text.splitlines():\n            if line.startswith(\"\
+          ```\"):\n                in_code = not in_code\n            m = None if\
+          \ in_code else re.match(r\"^(#{1,4})\\s+(.*)\", line)\n            if m:\n\
+          \                if buf:\n                    yield \" > \".join(path),\
+          \ \"\\n\".join(buf).strip()\n                level = len(m.group(1))\n \
+          \               path = path[: level - 1] + [m.group(2).strip()]\n      \
+          \          buf = []\n            else:\n                buf.append(line)\n\
+          \        if buf:\n            yield \" > \".join(path), \"\\n\".join(buf).strip()\n\
+          \n    count = 0\n    with open(documents.path) as src, open(chunks.path,\
+          \ \"w\") as out:\n        for line in src:\n            doc = json.loads(line)\n\
+          \            for title, body in sections(doc[\"text\"]):\n             \
+          \   if len(body) < 80:\n                    continue\n                start\
+          \ = 0\n                while start < len(body):\n                    piece\
+          \ = body[start:start + max_chars]\n                    out.write(json.dumps({\"\
+          source\": doc[\"source\"], \"title\": title or doc[\"path\"],\n        \
+          \                                  \"content\": piece}) + \"\\n\")\n   \
+          \                 count += 1\n                    if start + max_chars >=\
+          \ len(body):\n                        break\n                    start +=\
+          \ max_chars - overlap\n    print(f\"{count} chunks\")\n    return count\n\
+          \n"
+        image: image-registry.openshift-image-registry.svc:5000/rag-demo/rag-pipeline-base:latest
+    exec-embed-and-store:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - embed_and_store
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef embed_and_store(chunks: dsl.Input[dsl.Dataset], embeddings_url:\
+          \ str, model: str, batch_size: int = 32) -> int:\n    \"\"\"Vectors from\
+          \ the served model, then a fresh table rag_chunks in pgvector (the run replaces\
+          \ the index).\"\"\"\n    import json\n    import os\n\n    import psycopg\n\
+          \    import requests\n\n    rows = [json.loads(line) for line in open(chunks.path)]\n\
+          \    vectors = []\n    for i in range(0, len(rows), batch_size):\n     \
+          \   batch = rows[i:i + batch_size]\n        # E5 reads 512 tokens at most:\
+          \ vLLM refuses a longer input (HTTP 400) unless asked to truncate it\n \
+          \       r = requests.post(f\"{embeddings_url}/v1/embeddings\", timeout=300,\n\
+          \                          json={\"model\": model, \"truncate_prompt_tokens\"\
+          : 510,\n                                \"input\": [f\"passage: {c['title']}\\\
+          n{c['content']}\" for c in batch]})\n        if r.status_code != 200:\n\
+          \            raise RuntimeError(f\"embeddings: HTTP {r.status_code}: {r.text[:500]}\"\
+          )\n        vectors += [d[\"embedding\"] for d in sorted(r.json()[\"data\"\
+          ], key=lambda d: d[\"index\"])]\n        print(f\"{len(vectors)}/{len(rows)}\
+          \ embedded\")\n    dim = len(vectors[0])\n    conninfo = (f\"host={os.environ['DB_HOST']}\
+          \ dbname={os.environ['DB_NAME']} \"\n                f\"user={os.environ['DB_USER']}\
+          \ password={os.environ['DB_PASSWORD']}\")\n    with psycopg.connect(conninfo)\
+          \ as conn:\n        conn.execute(\"DROP TABLE IF EXISTS rag_chunks\")\n\
+          \        conn.execute(f\"CREATE TABLE rag_chunks (id serial PRIMARY KEY,\
+          \ source text, title text, content text, \"\n                     f\"embedding\
+          \ vector({dim}))\")\n        with conn.cursor() as cur:\n            cur.executemany(\"\
+          INSERT INTO rag_chunks (source, title, content, embedding) VALUES (%s, %s,\
+          \ %s, %s::vector)\",\n                            [(c[\"source\"], c[\"\
+          title\"], c[\"content\"], str(v)) for c, v in zip(rows, vectors)])\n   \
+          \     conn.execute(\"CREATE INDEX ON rag_chunks USING hnsw (embedding vector_cosine_ops)\"\
+          )\n    print(f\"{len(rows)} chunks stored in rag_chunks, vectors of {dim}\
+          \ dimensions\")\n    return len(rows)\n\n"
+        env:
+        - name: DB_HOST
+          value: rag-db.rag-demo.svc
+        image: image-registry.openshift-image-registry.svc:5000/rag-demo/rag-pipeline-base:latest
+    exec-fetch-documents:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - fetch_documents
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef fetch_documents(repos: list, branch: str, documents: dsl.Output[dsl.Dataset])\
+          \ -> int:\n    \"\"\"README.md and docs/*.md of each source, through the\
+          \ GitHub API (public repositories, no token).\n    A source is \"owner/repo\"\
+          \ (files at the root) or \"owner/repo:folder\" (folder/README.md, folder/docs/*.md).\"\
+          \"\"\n    import json\n    import os\n\n    import boto3\n    import requests\n\
+          \n    s3 = boto3.client(\"s3\", endpoint_url=os.environ[\"AWS_S3_ENDPOINT\"\
+          ], region_name=\"us-east-1\")\n    bucket = os.environ[\"AWS_S3_BUCKET\"\
+          ]\n    count = 0\n    with open(documents.path, \"w\") as out:\n       \
+          \ for source in repos:\n            repo, _, folder = source.partition(\"\
+          :\")\n            base = f\"{folder.strip('/')}/\" if folder else \"\"\n\
+          \            paths = [f\"{base}README.md\"]\n            listing = requests.get(f\"\
+          https://api.github.com/repos/{repo}/contents/{base}docs?ref={branch}\",\
+          \ timeout=30)\n            if listing.status_code == 200:\n            \
+          \    paths += [f[\"path\"] for f in listing.json() if f[\"name\"].endswith(\"\
+          .md\")]\n            for path in paths:\n                url = f\"https://raw.githubusercontent.com/{repo}/{branch}/{path}\"\
+          \n                r = requests.get(url, timeout=30)\n                if\
+          \ r.status_code != 200:\n                    print(f\"skip {url}: HTTP {r.status_code}\"\
+          )\n                    continue\n                key = f\"docs/{repo}/{path}\"\
+          \n                s3.put_object(Bucket=bucket, Key=key, Body=r.content)\n\
+          \                link = f\"https://github.com/{repo}/blob/{branch}/{path}\"\
+          \n                out.write(json.dumps({\"source\": link, \"repo\": repo,\
+          \ \"path\": path, \"text\": r.text}) + \"\\n\")\n                count +=\
+          \ 1\n                print(f\"{link}: {len(r.text)} characters -> s3://{bucket}/{key}\"\
+          )\n    return count\n\n"
+        image: image-registry.openshift-image-registry.svc:5000/rag-demo/rag-pipeline-base:latest
+pipelineInfo:
+  description: Documentation of the lab -> chunks -> embeddings -> pgvector
+  name: rag-ingest
+root:
+  dag:
+    tasks:
+      chunk-documents:
+        cachingOptions: {}
+        componentRef:
+          name: comp-chunk-documents
+        dependentTasks:
+        - fetch-documents
+        inputs:
+          artifacts:
+            documents:
+              taskOutputArtifact:
+                outputArtifactKey: documents
+                producerTask: fetch-documents
+        taskInfo:
+          name: chunk-documents
+      embed-and-store:
+        cachingOptions: {}
+        componentRef:
+          name: comp-embed-and-store
+        dependentTasks:
+        - chunk-documents
+        inputs:
+          artifacts:
+            chunks:
+              taskOutputArtifact:
+                outputArtifactKey: chunks
+                producerTask: chunk-documents
+          parameters:
+            embeddings_url:
+              componentInputParameter: embeddings_url
+            model:
+              componentInputParameter: model
+        taskInfo:
+          name: embed-and-store
+      fetch-documents:
+        cachingOptions: {}
+        componentRef:
+          name: comp-fetch-documents
+        inputs:
+          parameters:
+            branch:
+              componentInputParameter: branch
+            repos:
+              componentInputParameter: repos
+        taskInfo:
+          name: fetch-documents
+  inputDefinitions:
+    parameters:
+      branch:
+        defaultValue: main
+        isOptional: true
+        parameterType: STRING
+      embeddings_url:
+        defaultValue: http://embeddings-predictor.rag-demo.svc.cluster.local:8080
+        isOptional: true
+        parameterType: STRING
+      model:
+        defaultValue: embeddings
+        isOptional: true
+        parameterType: STRING
+      repos:
+        defaultValue:
+        - latouchek/assisted-installer-deepdive
+        - latouchek/assisted-installer-deepdive:ztp
+        isOptional: true
+        parameterType: LIST
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.18.3
+---
+platforms:
+  kubernetes:
+    deploymentSpec:
+      executors:
+        exec-embed-and-store:
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: DB_NAME
+              secretKey: database
+            - envVar: DB_USER
+              secretKey: user
+            - envVar: DB_PASSWORD
+              secretKey: password
+            optional: false
+            secretName: rag-db
+            secretNameParameter:
+              runtimeValue:
+                constant: rag-db
+        exec-fetch-documents:
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            - envVar: AWS_S3_ENDPOINT
+              secretKey: AWS_S3_ENDPOINT
+            - envVar: AWS_S3_BUCKET
+              secretKey: AWS_S3_BUCKET
+            optional: false
+            secretName: s3-rag-demo
+            secretNameParameter:
+              runtimeValue:
+                constant: s3-rag-demo

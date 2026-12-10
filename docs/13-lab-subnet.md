@@ -122,7 +122,7 @@ these files elsewhere, or their old records are served too.
 Other machines of the LAN (a laptop, another lab host) resolve the lab when their DNS asks this dnsmasq
 for `lab.test`: in the dnsmasq of a laptop, `server=/hub-cluster.lab.test/192.168.8.80`. The ZTP guide
 spreads a hub and its spokes over two hosts this way
-([part 16](https://github.com/latouchek/ztp-blog#16-the-hub-and-the-spokes-on-two-hosts)).
+([part 16](../ztp/README.md#16-the-hub-and-the-spokes-on-two-hosts)).
 
 ### Step 5. Start the Assisted Installer, deploy
 

@@ -1,0 +1,22 @@
+# OpenShift version of the cluster: channel and target release, written in Git. A day-2 operation: the
+# policy has no ztp-deploy-wave, so TALM does not apply it during the installation (an update of a single
+# node takes about an hour); a ClusterGroupUpgrade applies it once the cluster is ztp-done.
+# The version must be a recommended update of the channel (oc adm upgrade on a cluster of that minor);
+# a newer release is one commit here, applied by a ClusterGroupUpgrade (README part 13).
+# The status is the check: compliant once the ClusterVersion history shows this version Completed.
+# Values for OpenShift 5.0 (sno-odh); sno-rhoai patches them for 4.22.
+apiVersion: config.openshift.io/v1
+kind: ClusterVersion
+metadata:
+  name: version
+spec:
+  # TALM refuses a ClusterVersion policy without upstream, channel and version (or an image):
+  # Validated=InvalidPlatformImage on the ClusterGroupUpgrade. The update service of Red Hat:
+  upstream: https://api.openshift.com/api/upgrades_info/v1/graph
+  channel: stable-5.0
+  desiredUpdate:
+    version: 5.0.4
+status:
+  history:
+    - version: 5.0.4
+      state: Completed

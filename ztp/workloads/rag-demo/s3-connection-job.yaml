@@ -1,0 +1,93 @@
+# The S3 connection of the project, in the format of the OpenShift AI dashboard. Its keys are generated on the
+# spoke by NooBaa when the bucket is created, so they cannot be in Git: this Job, which is in Git, builds the
+# connection on the spoke from the Secret and the ConfigMap of the ObjectBucketClaim.
+# Wave 2: after the bucket (wave 1), before the workbench (wave 4), whose webhook wants the connection to exist.
+# Argo CD waits for the Job to complete before the next wave.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: s3-connection-builder
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: s3-connection-builder
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+rules:
+  - apiGroups: [""]
+    resources: ["secrets", "configmaps"]
+    verbs: ["get", "list", "create", "update", "patch"]
+  - apiGroups: ["objectbucket.io"]
+    resources: ["objectbucketclaims"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: s3-connection-builder
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: s3-connection-builder
+subjects:
+  - kind: ServiceAccount
+    name: s3-connection-builder
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: s3-connection
+  annotations:
+    # A Job cannot be changed once created: Argo CD deletes and re-creates it (Force + Replace) when Git
+    # changes, which runs it again
+    argocd.argoproj.io/sync-options: Force=true,Replace=true
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      serviceAccountName: s3-connection-builder
+      restartPolicy: OnFailure
+      containers:
+        - name: build
+          image: registry.redhat.io/openshift4/ose-cli-rhel9:latest
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              until [ "$(oc get objectbucketclaim rag-demo-bucket -o jsonpath='{.status.phase}')" = Bound ]; do
+                echo "waiting for the bucket"; sleep 5
+              done
+              AK=$(oc get secret rag-demo-bucket -o jsonpath='{.data.AWS_ACCESS_KEY_ID}' | base64 -d)
+              SK=$(oc get secret rag-demo-bucket -o jsonpath='{.data.AWS_SECRET_ACCESS_KEY}' | base64 -d)
+              BUCKET=$(oc get configmap rag-demo-bucket -o jsonpath='{.data.BUCKET_NAME}')
+              # server-side apply: no last-applied-configuration annotation that would hold the keys
+              oc apply --server-side --force-conflicts --field-manager=s3-connection -f - <<EOF
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: s3-rag-demo
+                labels:
+                  opendatahub.io/dashboard: "true"
+                  opendatahub.io/managed: "true"
+                  ogx.io/watch: "true"                            # read by the OGX server (files on S3)
+                annotations:
+                  opendatahub.io/connection-type-ref: s3
+                  opendatahub.io/connection-type: s3              # read by the model controller to build storage-config
+                  openshift.io/display-name: s3-rag-demo
+                  openshift.io/description: Bucket $BUCKET on the Multicloud Object Gateway
+              type: Opaque
+              stringData:
+                AWS_ACCESS_KEY_ID: "$AK"
+                AWS_SECRET_ACCESS_KEY: "$SK"
+                AWS_S3_ENDPOINT: http://s3.openshift-storage.svc
+                AWS_S3_BUCKET: "$BUCKET"
+                AWS_DEFAULT_REGION: us-east-1
+              EOF
+              echo "connection s3-rag-demo ready for bucket $BUCKET"
