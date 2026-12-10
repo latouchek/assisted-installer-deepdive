@@ -2456,7 +2456,7 @@ open from any machine of the LAN, a laptop for example.
 
 | Item | Value |
 | --- | --- |
-| LAN | `192.168.8.0/24`, router and DHCP server `192.168.8.1`. The VMs take fixed addresses in `192.168.8.40-49`: exclude that range from the DHCP pool of the router, or a phone or laptop will take one of them sooner or later |
+| LAN | `192.168.8.0/24`, router and DHCP server `192.168.8.1`. The VMs take fixed addresses in `192.168.8.40-44`, on no reservation of the router (`.45` and up are reserved for other devices): keep that range out of the DHCP pool, or reserve it, or a phone or laptop will take one of them sooner or later |
 | Hub host | `192.168.8.80`, 16 cores, 93 GiB, Fedora 45 Server: VM `sno-hub` = `hub-cluster.lab.test` `192.168.8.41`, its Assisted Installer, the deepdive repository |
 | Spokes host | `192.168.8.83`, 128 GiB: spoke VMs (`spoke03` `192.168.8.42`, 28 vCPU / 96 GiB), sushy-tools on `192.168.8.83:8100`, this repository, the credentials |
 | lab-net | On each host, a libvirt network bridged on `br0`, the Linux bridge of the LAN interface: the VMs are on the LAN like their host |
