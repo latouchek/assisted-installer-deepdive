@@ -2571,6 +2571,25 @@ scripts/bootstrap-gitops.sh main
 
 Nothing is routed or translated between the two hosts: both labs are the LAN.
 
+### How it works: the ports to open between a hub and a spoke
+
+What a firewall between the hub and the spoke must let through, with real servers. The lab has no firewall
+between its hosts; the ports below were read on the hub (`ironic-proxy` and `metal3` listen on the network
+of the node).
+
+| Direction | Port | Why |
+| --- | --- | --- |
+| Hub → BMC of the spoke server | TCP 443 (Redfish over HTTPS; 8100 for sushy-tools in this lab) | The hub drives the BMC: power, virtual media |
+| BMC of the spoke server → hub | TCP 443 | The BMC downloads the discovery ISO from the route of the image service |
+| Spoke → hub | TCP 443 | Installation: rootfs of the discovery image, registration and progress to assisted-service |
+| Spoke → hub | TCP 6385 | Installation: hardware inspection, the agent calls Ironic through `ironic-proxy` |
+| Spoke → hub | TCP 6443 | Once installed: the klusterlet stays connected to the API of the hub (policies, status) |
+| Hub → spoke | TCP 6443 | Import of the klusterlet, workloads applied by Argo CD |
+| Spoke and BMC → hub (optional) | TCP 6180 (HTTP), 6183 (HTTPS) | Only when Ironic serves the boot images itself (httpd of metal3); not used here, the ISO comes from the image service on 443 |
+
+The two lines of the BMC go through the management network of the servers (iDRAC, iLO), the connection most
+often forgotten. DNS (53), NTP (123/UDP) and the registries are reached on their own servers, not on the hub.
+
 ### Step 41. Watch spoke03 and its workloads
 
 ```bash
