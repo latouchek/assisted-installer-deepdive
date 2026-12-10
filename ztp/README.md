@@ -137,7 +137,7 @@ does not have. This version follows the current way:
 
 The hub and one spoke use 96 GiB of the 128: stop memory-hungry services on the host (a local LLM
 server, for example) while the lab runs. Part 16 moves the hub to a second machine and puts every VM on
-the LAN: that is how the lab runs now, `siteconfig/spoke03/` included (`192.168.8.52`). The spokes never run at the same time: each one replaces the
+the LAN: that is how the lab runs now, `siteconfig/spoke03/` included (`192.168.8.42`). The spokes never run at the same time: each one replaces the
 previous one.
 
 Once a spoke is installed and configured, it does not need the hub to run: the hub can be powered off and
@@ -2418,6 +2418,7 @@ The reference run: spoke03 from 4.22.22 to 4.22.25, the hub from 5.0.1 to 5.0.4 
 | A large upload in the chat page ends in `504 Gateway Time-out` | The router closes a request after 30 s by default | Annotation `haproxy.router.openshift.io/timeout: 10m` on the Route `rag-chat` |
 | `llamastackoperator: Managed` installs nothing | Renamed `ogx` in OpenShift AI 3.5 | Component `ogx` |
 | Policies stay `inform` and never apply | No ClusterGroupUpgrade: the cluster already has `ztp-done`, or the policies are not in a `ztp*` namespace | Create a ClusterGroupUpgrade (part 13) |
+| The spoke boots the discovery ISO but stops in the emergency shell of the initramfs: `coreos-livepxe-rootfs`: `Connection reset by peer` to `assisted-image-service-...apps.hub-cluster`; the BareMetalHost stays `inspecting`, no Agent; the address of the node answers ping even while the VM is off | Another device of the LAN has the address of the node (DHCP): it receives the answers of the hub and resets the connections | `ip neigh show <address>` on a lab host: a MAC address that is not the one of the VM (`virsh domiflist`). Give the node a free address (`siteconfig/<spoke>/network.yaml`, DNS records) and keep the range of the lab out of the DHCP pool |
 | ClusterGroupUpgrade `Validated=InvalidPlatformImage`: `policy with ClusterVersion must have upstream, channel, and version when image is not provided` | The ClusterVersion of the policy has no `spec.upstream` | `upstream: https://api.openshift.com/api/upgrades_info/v1/graph` (`source-crs/cluster-version/clusterversion.yaml`) |
 | After an update or a reboot of the spoke: DataScienceCluster `Not Ready`, `Some modules are degraded: ogx`, the component `ogx` `Degraded` `UnhealthyOGXServers`, although the OGX servers are `Ready` and answer | The webhook of the operator was down during the reboot; the condition is not evaluated again until something changes | `oc annotate ogxs.components.platform.opendatahub.io default-ogx lab.test/reconcile="$(date +%s)" --overwrite` |
 | ClusterGroupUpgrade `InProgress`, the policy stays `inform` on the cluster; `oc get placementdecision -l cluster.open-cluster-management.io/placement=<name>` answers `must be no more than 63 bytes` | TALM names its Placement `<cgu>-<policy>-placement-xxxxx`: over 63 characters, the label of its decisions is invalid and no cluster is ever selected | A shorter name for the ClusterGroupUpgrade (`spoke03-update`) |
@@ -2455,9 +2456,9 @@ open from any machine of the LAN, a laptop for example.
 
 | Item | Value |
 | --- | --- |
-| LAN | `192.168.8.0/24`, router and DHCP server `192.168.8.1`. The VMs take fixed addresses outside the DHCP pool |
-| Hub host | `192.168.8.80`, 16 cores, 93 GiB, Fedora 45 Server: VM `sno-hub` = `hub-cluster.lab.test` `192.168.8.51`, its Assisted Installer, the deepdive repository |
-| Spokes host | `192.168.8.83`, 128 GiB: spoke VMs (`spoke03` `192.168.8.52`, 28 vCPU / 96 GiB), sushy-tools on `192.168.8.83:8100`, this repository, the credentials |
+| LAN | `192.168.8.0/24`, router and DHCP server `192.168.8.1`. The VMs take fixed addresses in `192.168.8.40-49`: exclude that range from the DHCP pool of the router, or a phone or laptop will take one of them sooner or later |
+| Hub host | `192.168.8.80`, 16 cores, 93 GiB, Fedora 45 Server: VM `sno-hub` = `hub-cluster.lab.test` `192.168.8.41`, its Assisted Installer, the deepdive repository |
+| Spokes host | `192.168.8.83`, 128 GiB: spoke VMs (`spoke03` `192.168.8.42`, 28 vCPU / 96 GiB), sushy-tools on `192.168.8.83:8100`, this repository, the credentials |
 | lab-net | On each host, a libvirt network bridged on `br0`, the Linux bridge of the LAN interface: the VMs are on the LAN like their host |
 | DNS | dnsmasq of each host: the hub host answers for `hub-cluster.lab.test`, the spokes host for the spokes; each one asks the other for the rest of `lab.test` |
 | NTP | chronyd of each host, for `192.168.8.0/24` |
@@ -2500,14 +2501,14 @@ cd /opt/assisted-installer-deepdive
 cat > config/local.env <<'EOF'
 LAB_SUBNET_PREFIX=192.168.8
 LAB_HOST_IP=192.168.8.80
-SNO_IP=192.168.8.51
+SNO_IP=192.168.8.41
 EOF
 scripts/ai-pod.sh up
 scripts/preflight.sh sno-hub
 scripts/deploy-sno-hub.sh
 ```
 
-The scripts and the nmstate file stay the same: the node gets `192.168.8.51`, its default route the router,
+The scripts and the nmstate file stay the same: the node gets `192.168.8.41`, its default route the router,
 its DNS and NTP the hub host, and the discovery agent calls the Assisted Installer back at
 `http://192.168.8.80:8090`. Then copy the credentials of the hub to the spokes host, where the scripts of
 this repository run:
@@ -2526,8 +2527,8 @@ scp credentials/pwd-hub-cluster root@192.168.8.83:/opt/assisted-installer-deepdi
 | Laptop | [`lab/two-hosts/dnsmasq-laptop.conf`](lab/two-hosts/dnsmasq-laptop.conf), in the dnsmasq of the laptop | Every name of the lab, consoles included, asked to the hosts |
 
 ```bash
-dig +short console-openshift-console.apps.hub-cluster.lab.test     # 192.168.8.51, from any of the three
-dig +short console-openshift-console.apps.spoke03.lab.test         # 192.168.8.52
+dig +short console-openshift-console.apps.hub-cluster.lab.test     # 192.168.8.41, from any of the three
+dig +short console-openshift-console.apps.spoke03.lab.test         # 192.168.8.42
 ```
 
 The consoles need names, not addresses: OAuth redirects the browser to `oauth-openshift.apps.<cluster>`.
@@ -2540,7 +2541,7 @@ terraform -chdir=lab/terraform/spoke workspace select spoke03
 terraform -chdir=lab/terraform/spoke apply -var-file=spoke03.tfvars
 ```
 
-`siteconfig/spoke03/` describes the LAN: `machineNetwork` `192.168.8.0/24`, the node `192.168.8.52` with the
+`siteconfig/spoke03/` describes the LAN: `machineNetwork` `192.168.8.0/24`, the node `192.168.8.42` with the
 router as gateway, DNS and NTP on the spokes host, `bmcAddress` on `http://192.168.8.83:8100`.
 
 ### Step 40. Prepare the hub, point Argo CD at Git
@@ -2561,8 +2562,8 @@ scripts/bootstrap-gitops.sh main
 | metal3 (Ironic) on the hub | sushy-tools, `192.168.8.83:8100` | Power and virtual media of the spoke VM |
 | sushy-tools on the spokes host | assisted-image-service of the hub (`*.apps.hub-cluster`) | Downloads the discovery ISO it inserts into the VM |
 | Discovery agent on the spoke | assisted-service of the hub | Registration, inventory, installation progress |
-| Hub (ACM import, Argo CD) | API of the spoke, `192.168.8.52:6443` | Klusterlet installed, workloads applied |
-| Klusterlet on the spoke | API of the hub, `192.168.8.51:6443` | Status of the cluster, policies, add-ons |
+| Hub (ACM import, Argo CD) | API of the spoke, `192.168.8.42:6443` | Klusterlet installed, workloads applied |
+| Klusterlet on the spoke | API of the hub, `192.168.8.41:6443` | Status of the cluster, policies, add-ons |
 | Spoke | router, then the tailnet | The external model (part 10) |
 
 Nothing is routed or translated between the two hosts: both labs are the LAN.
@@ -2579,11 +2580,11 @@ The reference run, from the commit of Step 40 (`bootstrap-gitops.sh`, 12:37):
 | --- | --- | --- |
 | 12:37 | Argo CD | `clusters` and `policies` Synced, ClusterInstance rendered |
 | 12:48 | metal3 | BareMetalHost `inspecting`: Ironic of the hub drives sushy-tools of the spokes host |
-| 12:56 | Assisted Installer | Agent registered from the LAN, `192.168.8.52` |
+| 12:56 | Assisted Installer | Agent registered from the LAN, `192.168.8.42` |
 | 12:59 | Assisted Installer | Installation started |
 | 13:19 | Assisted Installer | Installed (42 min after the commit) |
 | 13:21 | ACM | ManagedCluster joined and available, TALM starts the ClusterGroupUpgrade |
-| 13:36 | TALM | 11 policies compliant, `ztp-done`: OpenShift AI 3.6, S3, VLAN 21 `10.21.0.52` on bond2 |
+| 13:36 | TALM | 11 policies compliant, `ztp-done`: OpenShift AI 3.6, S3, VLAN 21 `10.21.0.42` on bond2 |
 | 13:22 → | Argo CD | Applications `rhoai-demo-spoke03` and `rag-demo-spoke03`, synced once OpenShift AI is there |
 
 From the laptop, with the DNS of Step 38:
