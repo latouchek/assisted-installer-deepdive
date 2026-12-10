@@ -1,7 +1,7 @@
 ---
 name: ztp-lab
 description: "Install, replace, watch, debug and remove OpenShift spoke clusters, their configuration and their workloads with GitOps Zero Touch Provisioning on the local KVM lab: a SNO hub (ACM, MCE, SiteConfig, TALM, OpenShift GitOps) installs spokes described in Git (ClusterInstance) on libvirt VMs whose BMC is emulated by sushy-tools, then applies their configuration with PolicyGenerator policies in TALM waves (LVM Storage, OpenShift AI or Open Data Hub, S3 object storage). Use when asked to prepare the ZTP hub, add/replace/remove a spoke, change a spoke's version or configuration, follow or debug a ZTP installation, check policies, or create OpenShift AI projects, connections and workbenches on a spoke through the API."
-version: 1.7.0
+version: 1.8.0
 author: ztp-blog
 platforms: [linux]
 prerequisites:
@@ -100,9 +100,10 @@ After `ztp-done`, store the credentials: `scripts/spoke-credentials.sh <spoke>`,
   wave 70, NMState 80, VLAN 21 on bond2 wave 90, address derived on the spoke from the node address).
 - Generators: `policies/sno-odh.yaml` (OpenShift 5.0: LVMS `stable-5.0`, Open Data Hub 2.35 from the 4.22
   community catalog), `policies/sno-rhoai.yaml` (OpenShift 4.22: LVMS `stable-4.22`, RHOAI `beta` = 3.6 EA, DSC v2,
-  ODF MCG standalone for S3). **Wave 5 of each profile = `<profile>-cluster-version`**: ClusterVersion with
+  ODF MCG standalone for S3). **Each profile has `<profile>-cluster-version`, a day-2 policy without wave**: ClusterVersion with
   `upstream`, channel and target release (`stable-4.22` / `4.22.25`, `stable-5.0` / `5.0.4`), compliant when the history
-  shows it `Completed`: every new spoke is updated before its operators. A newer release = check it is recommended
+  shows it `Completed`. TALM leaves policies without wave out of the installation CGU, so a new spoke is installed with
+  the release of its ClusterImageSet and reports this policy NonCompliant; the update is a CGU created after ztp-done. A newer release = check it is recommended
   (`oc adm upgrade` on a spoke), change `desiredUpdate` and `status.history` in the generator, commit, then a CGU. Waves = annotation `ran.openshift.io/ztp-deploy-wave`; policies stay `inform`.
 - Render locally before pushing (plugin from the ACM image, README part 6). Channels follow the catalog of the
   spoke's version: check with `oc get packagemanifest <pkg> -n openshift-marketplace` on the spoke.

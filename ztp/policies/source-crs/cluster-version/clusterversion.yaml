@@ -1,6 +1,6 @@
-# OpenShift version of the cluster: channel and target release, written in Git. First wave of every
-# profile: TALM updates a new cluster before installing its operators, so a cluster never stays on the
-# release it was installed with (the ClusterImageSet), often a few z-streams behind its channel.
+# OpenShift version of the cluster: channel and target release, written in Git. A day-2 operation: the
+# policy has no ztp-deploy-wave, so TALM does not apply it during the installation (an update of a single
+# node takes about an hour); a ClusterGroupUpgrade applies it once the cluster is ztp-done.
 # The version must be a recommended update of the channel (oc adm upgrade on a cluster of that minor);
 # a newer release is one commit here, applied by a ClusterGroupUpgrade (README part 13).
 # The status is the check: compliant once the ClusterVersion history shows this version Completed.

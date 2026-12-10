@@ -28,8 +28,9 @@ policyDefaults:
     noncompliant: 10s
 policies:
   - name: sno-odh-cluster-version
-    policyAnnotations:
-      ran.openshift.io/ztp-deploy-wave: "5"
+    # No ztp-deploy-wave: TALM leaves this policy out of the installation (ztp-install CGU), the cluster is
+    # installed with the release of its ClusterImageSet, and the update is a day-2 ClusterGroupUpgrade
+    # (README part 13). The policy reports NonCompliant until then: an update is pending.
     manifests:
       - path: source-crs/cluster-version/clusterversion.yaml     # OpenShift 5.0: stable-5.0, 5.0.4
   - name: sno-odh-lvm-operator
