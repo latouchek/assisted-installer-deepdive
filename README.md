@@ -648,9 +648,9 @@ cluster operators. If not, wait a few minutes and check again.
 > hours: delete the job ([troubleshooting](docs/troubleshooting.md)). On a single node, a change of the
 > cluster configuration restarts the only API server, and `oc` gets `connection refused` for a minute.
 
-Then the cluster is updated to the latest recommended version of its channel: the Assisted Installer
-installs the release of its configmap, often a few z-streams behind. `day2.sh` does it first
-(`DAY2_UPDATE=latest`, the default):
+Then, once the deployment is over, update the cluster to the latest recommended version of its channel:
+the Assisted Installer installs the release of its configmap, often a few z-streams behind. This is a
+separate operation (`DAY2_UPDATE=latest` makes `day2.sh` run it first):
 
 ```bash
 scripts/update-cluster.sh sno-hub

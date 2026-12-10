@@ -1,7 +1,7 @@
 ---
 name: assisted-installer-lab
 description: "Deploy, check and destroy OpenShift clusters on a local KVM lab with a podman Assisted Installer and its REST API: Single Node OpenShift or a compact 3-node cluster, operators at install time or day 2, OpenShift AI with S3 object storage (ODF MCG on SNO, full ODF on the compact cluster). Use when asked to deploy/redeploy/destroy an SNO or compact cluster, install an operator, set up OpenShift AI or S3, show or run the Assisted Installer API calls by hand, or debug an installation."
-version: 2.3.0
+version: 2.4.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -44,7 +44,7 @@ the same VMs: one or the other.
 
 ## Long steps: always detached
 
-Deployment ~33-46 min (day 2 included) plus ~30-40 min when day 2 updates the cluster, `day2.sh` / MCG alone ~6 min: longer than an agent's command timeout. Launch detached, then
+Deployment ~33-46 min (day 2 included; the update, ~1 h, is separate), `day2.sh` / MCG alone ~6 min: longer than an agent's command timeout. Launch detached, then
 poll the log with short commands; never `sleep` for minutes, never relaunch while it runs:
 ```bash
 nohup bash -c 'scripts/deploy-sno-ai.sh; echo EXIT=$?' > deploy.log 2>&1 &
@@ -84,7 +84,7 @@ while one is installing. Cluster version: `OCP_VERSION=x.y scripts/deploy-...` (
 | Extra manifests | `EXTRA_MANIFESTS="98-var-lib-containers.yaml examples/cert-manager-operator.yaml"` (files of `manifests/`) |
 | Day-2 options | `DAY2_OPERATORS=pkg[:channel[:ns]],...`, `DAY2_S3=yes\|no`, `DAY2_REGISTRY=auto\|odf\|lvm\|no`, `DAY2_OPENSHIFT_AI=yes`, `DAY2_RHOAI_CHANNEL`, `DAY2_ODF_PROFILE=lean\|balanced\|performance`, `SKIP_DAY2=1` |
 
-Every deployment ends with `scripts/day2.sh <topology>` (`docs/07-day2.md`): **mandatory update to the latest recommended version of the channel first** (`scripts/update-cluster.sh <topology> [--dry-run|--to x.y.z]`, `DAY2_UPDATE=no` only if the user asks to keep the installed release), failed image-pruner cleanup,
+Every deployment ends with `scripts/day2.sh <topology>` (`docs/07-day2.md`): (update to the latest recommended version only with `DAY2_UPDATE=latest`; otherwise it is a separate day-2 operation after the deployment: `scripts/update-cluster.sh <topology> [--dry-run|--to x.y.z]`, ~1 h on a SNO), failed image-pruner cleanup,
 ODF readiness and profile, internal registry on a PVC (ODF CephFS RWX, else LVM RWO + Recreate), OpenShift AI
 (KServe fix, or full day-2 installation), day-2 operators, S3. It exits non-zero (deploy exit code 3) if a problem remains: report it. It can be run again alone,
 **with the topology of the deployment** (`sno-ai` for `deploy-sno-ai.sh`, `compact-ai` for `deploy-compact-ai.sh`): the
