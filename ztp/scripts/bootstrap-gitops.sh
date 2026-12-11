@@ -12,6 +12,8 @@ REV=${1:-main}
 REPO=${GIT_REPO:-https://github.com/latouchek/assisted-installer-deepdive.git}
 # Folder of the clusters: ztp/siteconfig, or ztp/siteconfig-disconnected for the disconnected lab
 SITECONFIG_PATH=${SITECONFIG_PATH:-ztp/siteconfig}
+# Folder of the policies: ztp/policies, or ztp/policies-disconnected
+POLICIES_PATH=${POLICIES_PATH:-ztp/policies}
 oc whoami >/dev/null
 
 # Repository and branch are set before the Applications are created: with automated sync, Argo CD
@@ -20,6 +22,7 @@ oc kustomize deployment/ \
   | sed -e "s|repoURL: https://github.com/latouchek/assisted-installer-deepdive.git|repoURL: $REPO|" \
         -e "s|targetRevision: main|targetRevision: $REV|" \
         -e "s|path: ztp/siteconfig$|path: $SITECONFIG_PATH|" \
+        -e "s|path: ztp/policies$|path: $POLICIES_PATH|" \
   | oc apply -f - >/dev/null
 echo "Argo CD follows $REPO, branch $REV:"
 oc -n openshift-gitops get applications.argoproj.io clusters policies \

@@ -32,3 +32,6 @@ patches:
         path: /spec/extraManifestsRefs
         value:
           - name: spoke03-disconnected-manifests
+      # Workloads come later (part 6 of docs/14-disconnected.md): they still download models and Python packages
+      - op: remove
+        path: /spec/extraLabels/ManagedCluster/ztp-workloads
