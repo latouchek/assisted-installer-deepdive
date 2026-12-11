@@ -1,0 +1,33 @@
+# Tag mirrors of the OKD image set (airgap/mirror-okd.sh: itms-oc-mirror.yaml): images that operators of the
+# catalog of the lab, NooBaa and its database reference by tag
+apiVersion: config.openshift.io/v1
+kind: ImageTagMirrorSet
+metadata:
+  name: okd-lab-tags-0
+spec:
+  imageTagMirrors:
+  - mirrors:
+    - registry.lab.test:8443/mirror/argoprojlabs
+    source: quay.io/argoprojlabs
+  - mirrors:
+    - registry.lab.test:8443/mirror/opendatahub
+    source: quay.io/opendatahub
+  - mirrors:
+    - registry.lab.test:8443/mirror/nmstate
+    source: quay.io/nmstate
+  - mirrors:
+    - registry.lab.test:8443/mirror/openshift-kni
+    source: quay.io/openshift-kni
+---
+apiVersion: config.openshift.io/v1
+kind: ImageTagMirrorSet
+metadata:
+  name: okd-lab-tags-1
+spec:
+  imageTagMirrors:
+  - mirrors:
+    - registry.lab.test:8443/mirror/noobaa
+    source: quay.io/noobaa
+  - mirrors:
+    - registry.lab.test:8443/mirror/sclorg
+    source: quay.io/sclorg

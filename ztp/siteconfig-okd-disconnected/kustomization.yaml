@@ -1,0 +1,32 @@
+# Clusters of the disconnected OKD lab (part 18): the clusters of siteconfig-okd/ installed from the registry of the
+# lab. Argo CD follows this folder:
+#   SITECONFIG_PATH=ztp/siteconfig-okd-disconnected POLICIES_PATH=ztp/policies-okd scripts/bootstrap-gitops.sh <branch>
+# The Assisted Installer of the hub gives every spoke the digest mirrors and the CA (AgentServiceConfig
+# mirrorRegistryRef, prepare-hub.sh with ZTP_MIRROR_RESOURCES_DIRS=/opt/airgap/cluster-resources/okd). This folder adds
+# the ClusterImageSets on the mirror and day-1 manifests: no default catalog (the community catalogs of OKD are on the
+# Internet), the tag mirrors of the OKD image set. The catalog of the lab comes from policies-okd (wave 1).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - clusterimagesets.yaml
+  - ../siteconfig-okd
+configMapGenerator:
+  - name: spoke03-disconnected-manifests
+    namespace: spoke03
+    files:
+      - 99-mirror-operatorhub.yaml=manifests/operatorhub.yaml
+      - 99-mirror-imagetagmirrorsets.yaml=manifests/imagetagmirrorsets.yaml
+generatorOptions:
+  disableNameSuffixHash: true
+patches:
+  - target:
+      kind: ClusterInstance
+      name: spoke03
+    patch: |-
+      - op: replace
+        path: /spec/clusterImageSetNameRef
+        value: img4.22.0-okd-scos.10-x86-64-mirror
+      - op: add
+        path: /spec/extraManifestsRefs
+        value:
+          - name: spoke03-disconnected-manifests
