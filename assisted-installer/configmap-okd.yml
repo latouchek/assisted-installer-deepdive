@@ -33,7 +33,7 @@ data:
   POSTGRESQL_PASSWORD: admin
   POSTGRESQL_USER: admin
   PUBLIC_CONTAINER_REGISTRIES: 'quay.io,registry.ci.openshift.org'
-  RELEASE_IMAGES: '[{"openshift_version":"5.0","cpu_architecture":"x86_64","cpu_architectures":["x86_64"],"url":"quay.io/okd/scos-release:5.0.0-okd-scos.9","version":"5.0.0-okd-scos.9","default":true,"support_level":"beta"}]'
+  RELEASE_IMAGES: '[{"openshift_version":"5.0","cpu_architecture":"x86_64","cpu_architectures":["x86_64"],"url":"quay.io/okd/scos-release:5.0.0-okd-scos.10","version":"5.0.0-okd-scos.10","default":true,"support_level":"beta"}]'
   SERVICE_BASE_URL: http://10.17.3.1:8090
   STORAGE: filesystem
   ENABLE_UPGRADE_AGENT: "true"
