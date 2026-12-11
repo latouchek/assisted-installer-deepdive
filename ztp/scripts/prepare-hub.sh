@@ -126,7 +126,9 @@ if [ -n "${MIRROR_REGISTRY:-}" ]; then
   oc -n $MCE_NS create configmap mirror-registry-config --from-file=registries.conf="$regconf" \
     --from-file=ca-bundle.crt="$MIRROR_CA_FILE" --dry-run=client -o yaml \
     | oc label --local -f - app=assisted-service -o yaml | oc apply -f - >/dev/null
-  sed "s#https://mirror.openshift.com#${IMAGES_URL%/}#" $HUB_DIR/agentserviceconfig.yaml | oc apply -f - >/dev/null
+  # RHCOS (mirror.openshift.com) and SCOS (rhcos.mirror.openshift.com) ISOs: same paths on the image server of the lab
+  sed -e "s#https://rhcos.mirror.openshift.com#${IMAGES_URL%/}#" -e "s#https://mirror.openshift.com#${IMAGES_URL%/}#" \
+    $HUB_DIR/agentserviceconfig.yaml | oc apply -f - >/dev/null
   oc patch agentserviceconfig agent --type merge -p '{"spec":{"mirrorRegistryRef":{"name":"mirror-registry-config"}}}' >/dev/null
   log "   disconnected: ISOs from $IMAGES_URL, mirrors of $(grep -c '^\[\[registry\]\]' "$regconf") sources handed to the spokes"
 else
