@@ -1,0 +1,34 @@
+# Clusters of the disconnected lab (docs/14-disconnected.md of the repository): the clusters of siteconfig/,
+# installed from the mirror registry. Argo CD follows this folder instead of siteconfig/:
+#   SITECONFIG_PATH=ztp/siteconfig-disconnected scripts/bootstrap-gitops.sh <branch>
+# The Assisted Installer of the hub already gives every spoke the mirrors and the CA of the registry
+# (AgentServiceConfig mirrorRegistryRef, scripts/prepare-hub.sh). This folder adds:
+#  - the ClusterImageSets on the mirror;
+#  - day-1 manifests of the spoke (extraManifestsRefs): no default catalog, the mirrored catalog under the
+#    name redhat-operators (the source of the Subscriptions of policies/), the tag mirrors.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - clusterimagesets.yaml
+  - ../siteconfig/spoke03
+configMapGenerator:
+  - name: spoke03-disconnected-manifests
+    namespace: spoke03
+    files:
+      - 99-mirror-operatorhub.yaml=manifests/operatorhub.yaml
+      - 99-mirror-catalogsource-redhat-operators.yaml=manifests/catalogsource-redhat-operators.yaml
+      - 99-mirror-imagetagmirrorsets.yaml=manifests/imagetagmirrorsets.yaml
+generatorOptions:
+  disableNameSuffixHash: true
+patches:
+  - target:
+      kind: ClusterInstance
+      name: spoke03
+    patch: |-
+      - op: replace
+        path: /spec/clusterImageSetNameRef
+        value: img4.22.22-x86-64-mirror
+      - op: add
+        path: /spec/extraManifestsRefs
+        value:
+          - name: spoke03-disconnected-manifests

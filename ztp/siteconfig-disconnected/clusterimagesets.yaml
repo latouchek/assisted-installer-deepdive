@@ -1,0 +1,16 @@
+# Same releases as siteconfig/clusterimagesets.yaml, from the mirror registry of the lab. The Assisted Installer
+# of the hub reads the release image by tag: a tag is not redirected by the digest mirrors, so the
+# ClusterImageSet names the mirror itself.
+apiVersion: hive.openshift.io/v1
+kind: ClusterImageSet
+metadata:
+  name: img5.0.1-x86-64-mirror
+spec:
+  releaseImage: registry.lab.test:8443/mirror/openshift/release-images:5.0.1-x86_64
+---
+apiVersion: hive.openshift.io/v1
+kind: ClusterImageSet
+metadata:
+  name: img4.22.22-x86-64-mirror
+spec:
+  releaseImage: registry.lab.test:8443/mirror/openshift/release-images:4.22.22-x86_64
