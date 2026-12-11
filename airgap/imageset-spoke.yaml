@@ -95,3 +95,8 @@ mirror:
   - name: registry.redhat.io/ubi9/python-312:latest
   - name: registry.redhat.io/openshift4/ose-cli-rhel9:latest
   - name: registry.redhat.io/rhoai/odh-openvino-model-server-rhel9@sha256:d2e40c07901f48324fae651d757345b44ce6602cec041c64aee2b699a95e4185
+  # Gateway API of OpenShift AI 3: the ingress operator of OpenShift deploys istiod and the gateway itself, with
+  # images pinned in its code (not in the release, not in a catalog). Digests of OpenShift 4.22.22; after an update
+  # of the spokes: oc -n openshift-ingress get cm -o yaml | grep -o 'registry.redhat.io/openshift-service-mesh/[^"]*'
+  - name: registry.redhat.io/openshift-service-mesh/istio-pilot-rhel9@sha256:0da1ad174d30c838e8195064ea07e01f30e997ad00693afffdc9b4aaeea73e7c
+  - name: registry.redhat.io/openshift-service-mesh/istio-proxyv2-rhel9@sha256:c0b1b9415bd7781afb7648b9639b9927030e7e9e68a4f2af2ac35908286b5aaf
