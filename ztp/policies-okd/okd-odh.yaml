@@ -1,0 +1,47 @@
+# Policies of the OKD spokes labelled ztp-profile=okd-odh (part 18): the OKD counterparts of sno-odh.yaml, with
+# the catalog of the lab in the first wave (OKD has no Red Hat catalog), LVM Storage upstream and Open Data Hub 2.35.
+# Same rules: "inform" policies, applied in enforce mode by TALM wave after wave, "status" fields as checks.
+apiVersion: policy.open-cluster-management.io/v1
+kind: PolicyGenerator
+metadata:
+  name: okd-odh
+placementBindingDefaults:
+  name: okd-odh-placement-binding
+policyDefaults:
+  namespace: ztp-policies
+  placement:
+    name: okd-odh-placement
+    labelSelector:
+      ztp-profile: okd-odh
+  remediationAction: inform
+  severity: medium
+  complianceType: musthave
+  evaluationInterval:
+    compliant: 10m
+    noncompliant: 10s
+policies:
+  - name: okd-odh-catalog
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "1"
+    manifests:
+      - path: source-crs/catalog/catalogsource.yaml
+  - name: okd-odh-lvm-operator
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "10"
+    manifests:
+      - path: source-crs/lvm/operator.yaml
+  - name: okd-odh-lvm-storage
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "20"
+    manifests:
+      - path: source-crs/lvm/lvmcluster.yaml
+  - name: okd-odh-odh-operator
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "30"
+    manifests:
+      - path: source-crs/odh/operator.yaml
+  - name: okd-odh-odh-config
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "40"
+    manifests:
+      - path: source-crs/odh/datasciencecluster.yaml

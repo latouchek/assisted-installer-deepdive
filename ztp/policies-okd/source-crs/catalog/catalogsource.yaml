@@ -1,0 +1,16 @@
+# Operator catalog of the OKD lab (okd/catalog/okd-lab-operators.yaml): compliant once it serves.
+apiVersion: operators.coreos.com/v1alpha1
+kind: CatalogSource
+metadata:
+  name: okd-lab-operators
+  namespace: openshift-marketplace
+spec:
+  sourceType: grpc
+  image: registry.lab.test:8443/mirror/okd/okd-lab-operators:v1
+  displayName: OKD lab operators
+  publisher: lab
+  grpcPodConfig:
+    securityContextConfig: restricted
+status:
+  connectionState:
+    lastObservedState: READY

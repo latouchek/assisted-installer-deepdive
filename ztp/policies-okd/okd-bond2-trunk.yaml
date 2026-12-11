@@ -1,0 +1,40 @@
+# OKD counterpart of policies/bond2-trunk.yaml (label ztp-network=okd-bond2-trunk): NMState upstream from the
+# catalog of the lab, then the same bond2 and VLAN 21.
+# Network configuration for the clusters labelled ztp-network=bond2-trunk (spoke03): the clusters whose
+# nodes have the bond bond2 on the Open vSwitch trunk, created at installation by their ClusterInstance.
+# A label of its own, independent of ztp-profile: a cluster gets the policies of every generator whose
+# label it carries, and TALM orders all of them by wave (these come after the waves 10-60 of sno-rhoai).
+apiVersion: policy.open-cluster-management.io/v1
+kind: PolicyGenerator
+metadata:
+  name: okd-bond2-trunk
+placementBindingDefaults:
+  name: okd-bond2-trunk-placement-binding
+policyDefaults:
+  namespace: ztp-policies
+  placement:
+    name: okd-bond2-trunk-placement
+    labelSelector:
+      ztp-network: okd-bond2-trunk
+  remediationAction: inform
+  severity: medium
+  complianceType: musthave
+  evaluationInterval:
+    compliant: 10m
+    noncompliant: 10s
+policies:
+  - name: okd-bond2-trunk-nmstate-operator
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "70"
+    manifests:
+      - path: source-crs/nmstate/operator.yaml
+  - name: okd-bond2-trunk-nmstate
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "80"
+    manifests:
+      - path: source-crs/nmstate/nmstate.yaml
+  - name: okd-bond2-trunk-vlan21
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "90"
+    manifests:
+      - path: source-crs/nmstate/bond2-vlan21.yaml

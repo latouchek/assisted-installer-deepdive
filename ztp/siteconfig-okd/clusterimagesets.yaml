@@ -1,0 +1,14 @@
+# OKD releases the hub can install (CentOS Stream CoreOS). quay.io/okd is public: no pull secret needed for them.
+apiVersion: hive.openshift.io/v1
+kind: ClusterImageSet
+metadata:
+  name: img4.22.0-okd-scos.10-x86-64
+spec:
+  releaseImage: quay.io/okd/scos-release:4.22.0-okd-scos.10
+---
+apiVersion: hive.openshift.io/v1
+kind: ClusterImageSet
+metadata:
+  name: img5.0.0-okd-scos.10-x86-64
+spec:
+  releaseImage: quay.io/okd/scos-release:5.0.0-okd-scos.10

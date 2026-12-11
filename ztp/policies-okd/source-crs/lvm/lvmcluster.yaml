@@ -1,0 +1,21 @@
+# As manifests/okd/lvmcluster.yaml. Check: the volume group and the StorageClass exist.
+apiVersion: lvm.topolvm.io/v1alpha1
+kind: LVMCluster
+metadata:
+  name: lvmcluster
+  namespace: openshift-lvm-storage
+spec:
+  storage:
+    deviceClasses:
+    - name: vg1
+      default: true
+      fstype: xfs
+      deviceSelector:
+        paths:
+        - /dev/vdb
+      thinPoolConfig:
+        name: thin-pool-1
+        sizePercent: 90
+        overprovisionRatio: 10
+status:
+  state: Ready

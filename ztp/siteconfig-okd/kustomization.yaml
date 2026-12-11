@@ -1,0 +1,32 @@
+# Clusters of the OKD lab (part 18): spoke03 of siteconfig/, installed with OKD by a hub on OKD. Argo CD follows
+# this folder instead of siteconfig/:
+#   SITECONFIG_PATH=ztp/siteconfig-okd POLICIES_PATH=ztp/policies-okd scripts/bootstrap-gitops.sh <branch>
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - clusterimagesets.yaml
+  - ../siteconfig/spoke03
+patches:
+  - target:
+      kind: ClusterInstance
+      name: spoke03
+    patch: |-
+      - op: replace
+        path: /spec/clusterImageSetNameRef
+        value: img4.22.0-okd-scos.10-x86-64
+      # Policies of policies-okd/: OKD profile (catalog of the lab, LVM Storage upstream, Open Data Hub 2.35) and
+      # NMState upstream for bond2 and VLAN 21
+      - op: replace
+        path: /spec/extraLabels/ManagedCluster/ztp-profile
+        value: okd-odh
+      - op: replace
+        path: /spec/extraLabels/ManagedCluster/ztp-network
+        value: okd-bond2-trunk
+      # Workloads come later: they are built for OpenShift AI
+      - op: remove
+        path: /spec/extraLabels/ManagedCluster/ztp-workloads
+      # Discovery ISO: recent SCOS images ship policy.json in /usr/share/containers only, where CRI-O does not look
+      # (docs/11-okd-sno.md of the repository); same file as config/okd/discovery-policy.json
+      - op: add
+        path: /spec/ignitionConfigOverride
+        value: '{"ignition":{"version":"3.2.0"},"storage":{"files":[{"path":"/etc/containers/policy.json","mode":420,"overwrite":true,"contents":{"source":"data:;base64,ewogICJkZWZhdWx0IjogW3sidHlwZSI6ICJpbnNlY3VyZUFjY2VwdEFueXRoaW5nIn1dLAogICJ0cmFuc3BvcnRzIjogewogICAgImRvY2tlci1kYWVtb24iOiB7IiI6IFt7InR5cGUiOiAiaW5zZWN1cmVBY2NlcHRBbnl0aGluZyJ9XX0KICB9Cn0K"}}]}}'
