@@ -106,13 +106,16 @@ wait_for 300 "default ClusterInstance templates" oc -n open-cluster-management g
 wait_for 900 "TALM operator ($TALM_PKG)" csv_ok openshift-operators $TALM_PKG
 
 log "3. Assisted Installer service (AgentServiceConfig)"
+# Namespace of the multicluster engine: multicluster-engine (MCE), stolostron-engine (community, OKD)
+MCE_NS=$(oc get multiclusterengine -o jsonpath='{.items[0].spec.targetNamespace}' 2>/dev/null)
+MCE_NS=${MCE_NS:-multicluster-engine}
 if [ -n "${MIRROR_REGISTRY:-}" ]; then
   for v in ZTP_MIRROR_RESOURCES_DIRS MIRROR_CA_FILE IMAGES_URL; do [ -n "${!v:-}" ] || die "disconnected hub: $v is empty"; done
   PY=$(command -v python3) || die "python3 with PyYAML needed"
   regconf=$(mktemp); trap 'rm -f "$regconf"' EXIT
   "$PY" -I "$REPO_ROOT/scripts/lib/mirror.py" registries-conf "$ZTP_MIRROR_RESOURCES_DIRS" > "$regconf"
   # The ConfigMap must be in the namespace of the AgentServiceConfig, with the label app=assisted-service
-  oc -n multicluster-engine create configmap mirror-registry-config --from-file=registries.conf="$regconf" \
+  oc -n $MCE_NS create configmap mirror-registry-config --from-file=registries.conf="$regconf" \
     --from-file=ca-bundle.crt="$MIRROR_CA_FILE" --dry-run=client -o yaml \
     | oc label --local -f - app=assisted-service -o yaml | oc apply -f - >/dev/null
   sed "s#https://mirror.openshift.com#${IMAGES_URL%/}#" $HUB_DIR/agentserviceconfig.yaml | oc apply -f - >/dev/null
@@ -121,8 +124,8 @@ if [ -n "${MIRROR_REGISTRY:-}" ]; then
 else
   oc apply -f $HUB_DIR/agentserviceconfig.yaml >/dev/null
 fi
-wait_for 900 "assisted-service" oc -n multicluster-engine rollout status deployment/assisted-service --timeout=10s
-wait_for 900 "assisted-image-service" oc -n multicluster-engine rollout status statefulset/assisted-image-service --timeout=10s
+wait_for 900 "assisted-service" oc -n $MCE_NS rollout status deployment/assisted-service --timeout=10s
+wait_for 900 "assisted-image-service" oc -n $MCE_NS rollout status statefulset/assisted-image-service --timeout=10s
 
 log "4. metal3 (Provisioning)"
 oc apply -f $HUB_DIR/provisioning.yaml >/dev/null

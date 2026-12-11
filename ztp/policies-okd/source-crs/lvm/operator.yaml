@@ -1,5 +1,8 @@
 # LVM Storage from the upstream project, as manifests/okd/lvms-operator.yaml of the repository (docs/11-okd-sno.md):
 # OKD has no catalog with it. Check: the Deployment of the operator is available.
+# Cluster-wide RBAC prefixed lvms- (upstream: manager-role, proxy-role...): the Hive operator of the multicluster
+# engine deletes its legacy ClusterRole manager-role and ClusterRoleBinding manager-rolebinding, which removed the
+# permissions of LVM Storage on a ZTP hub (ztp/README.md part 18, troubleshooting).
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -1589,7 +1592,7 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: manager-role
+  name: lvms-manager-role
 rules:
 - apiGroups:
   - ''
@@ -1853,7 +1856,7 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: metrics-reader
+  name: lvms-metrics-reader
 rules:
 - nonResourceURLs:
   - /metrics
@@ -1863,7 +1866,7 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: proxy-role
+  name: lvms-proxy-role
 rules:
 - apiGroups:
   - authentication.k8s.io
@@ -1969,11 +1972,11 @@ subjects:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: manager-rolebinding
+  name: lvms-manager-rolebinding
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: manager-role
+  name: lvms-manager-role
 subjects:
 - kind: ServiceAccount
   name: lvms-operator
@@ -1982,11 +1985,11 @@ subjects:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: proxy-rolebinding
+  name: lvms-proxy-rolebinding
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: proxy-role
+  name: lvms-proxy-role
 subjects:
 - kind: ServiceAccount
   name: lvms-operator
