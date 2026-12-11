@@ -1,0 +1,38 @@
+# Turns on the Assisted Installer service of MCE on the hub ("central infrastructure management"):
+# the same service as the podman pod of assisted-installer-deepdive, driven here by Kubernetes objects
+# (InfraEnv, AgentClusterInstall, Agent) instead of REST calls. Its volumes go to the default
+# StorageClass (lvms-vg1).
+apiVersion: agent-install.openshift.io/v1beta1
+kind: AgentServiceConfig
+metadata:
+  name: agent                      # the only name the operator accepts
+spec:
+  databaseStorage:
+    accessModes: [ReadWriteOnce]
+    resources:
+      requests:
+        storage: 10Gi
+  filesystemStorage:
+    accessModes: [ReadWriteOnce]
+    resources:
+      requests:
+        storage: 20Gi
+  imageStorage:
+    accessModes: [ReadWriteOnce]
+    resources:
+      requests:
+        storage: 10Gi
+  # Discovery ISO per OpenShift minor version: the image service builds the ISO of each InfraEnv from it.
+  # Same entries as OS_IMAGES in the podman configmap of assisted-installer-deepdive. A cluster can only use
+  # a ClusterImageSet whose minor version has an entry here.
+  # Discovery ISO of the OKD spokes: CentOS Stream CoreOS. The installed system comes from the OKD release; the
+  # discovery only needs an ISO recent enough for the installer (docs/11-okd-sno.md: 10.0.20261201-0 validated on SNO).
+  osImages:
+    - openshiftVersion: "4.22"
+      cpuArchitecture: x86_64
+      version: "10.0.20261201-0"
+      url: https://rhcos.mirror.openshift.com/art/storage/prod/streams/c10s/builds/10.0.20261201-0/x86_64/scos-10.0.20261201-0-live-iso.x86_64.iso
+    - openshiftVersion: "5.0"
+      cpuArchitecture: x86_64
+      version: "10.0.20261201-0"
+      url: https://rhcos.mirror.openshift.com/art/storage/prod/streams/c10s/builds/10.0.20261201-0/x86_64/scos-10.0.20261201-0-live-iso.x86_64.iso

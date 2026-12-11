@@ -1,0 +1,27 @@
+# Adds the PolicyGenerator kustomize plugin to the repo server of Argo CD, as hub/argocd-policy-generator-patch.yaml,
+# with the upstream image of stolostron: the binary is at
+# /etc/kustomize/plugin/policy.open-cluster-management.io/v1/policygenerator/PolicyGenerator (no
+# /policy-generator/... in the upstream build). scripts/prepare-hub.sh replaces PLUGIN_IMAGE with the image of the
+# installed stolostron release, by digest.
+spec:
+  kustomizeBuildOptions: --enable-alpha-plugins
+  repo:
+    env:
+      - name: KUSTOMIZE_PLUGIN_HOME
+        value: /etc/kustomize/plugin
+    initContainers:
+      - name: policy-generator-install
+        image: PLUGIN_IMAGE
+        command: [/bin/bash]
+        args:
+          - -c
+          - cp /etc/kustomize/plugin/policy.open-cluster-management.io/v1/policygenerator/PolicyGenerator /policy-generator-tmp/PolicyGenerator
+        volumeMounts:
+          - name: policy-generator
+            mountPath: /policy-generator-tmp
+    volumeMounts:
+      - name: policy-generator
+        mountPath: /etc/kustomize/plugin/policy.open-cluster-management.io/v1/policygenerator
+    volumes:
+      - name: policy-generator
+        emptyDir: {}
