@@ -770,6 +770,7 @@ In the order of this guide:
 | [11-okd-sno](docs/11-okd-sno.md) | OKD, the community distribution: release, SCOS boot image, operators that replace the Red Hat ones |
 | [12-sno-hub](docs/12-sno-hub.md) | A smaller SNO used as the hub that installs other clusters with GitOps ZTP |
 | [13-lab-subnet](docs/13-lab-subnet.md) | Another lab subnet, or lab-net bridged on the LAN: VMs with LAN addresses, clusters spread over several hosts |
+| [14-disconnected](docs/14-disconnected.md) | A disconnected lab: mirror registry, RHCOS image server, Git mirror, the VMs kept on the LAN, the hub installed from the mirror |
 | [troubleshooting](docs/troubleshooting.md) | Problems met and their fixes |
 
 Repository layout:
@@ -777,6 +778,7 @@ Repository layout:
 | Path | Content |
 | --- | --- |
 | `assisted-installer/` | The podman pod and its configuration |
+| `airgap/` | Services of a disconnected lab (CA, mirror registry, image server, Gitea), image sets and mirror, boundary of the VMs ([docs/14](docs/14-disconnected.md)) |
 | `config/` | Lab and topology variables, DNS and NTP snippets for the host |
 | `nmstate/` | Network configuration of each node |
 | `terraform/` | `network`: libvirt networks, pools, Open vSwitch. `sno`, `compact`: the VMs |

@@ -1,0 +1,28 @@
+# Disconnected lab: the mirrored operator catalog of the 4.22 spokes, first wave of the installation. The spoke
+# also gets it as a day-1 manifest (siteconfig-disconnected, extraManifestsRefs), but on a single node the bootstrap
+# can end before OLM has created the CatalogSource kind, and that manifest is then lost. This policy creates it
+# once the cluster runs, before the operators of the next waves subscribe to it.
+apiVersion: policy.open-cluster-management.io/v1
+kind: PolicyGenerator
+metadata:
+  name: mirror-catalog
+placementBindingDefaults:
+  name: mirror-catalog-placement-binding
+policyDefaults:
+  namespace: ztp-policies
+  placement:
+    name: mirror-catalog-placement
+    labelSelector:
+      ztp-profile: sno-rhoai
+  remediationAction: inform
+  severity: medium
+  complianceType: musthave
+  evaluationInterval:
+    compliant: 10m
+    noncompliant: 10s
+policies:
+  - name: sno-rhoai-mirror-catalog
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "1"
+    manifests:
+      - path: source-crs/mirror-catalog/catalogsource.yaml

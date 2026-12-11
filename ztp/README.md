@@ -43,6 +43,7 @@ your own fork of this repository and give its URL to the bootstrap script (`GIT_
 | [14. Troubleshooting](#14-troubleshooting) | | Known problems and their fixes |
 | [15. An agent for this lab](#15-an-agent-for-this-lab) | | The skill `ztp-lab` for Hermes |
 | [16. The hub and the spokes on two hosts](#16-the-hub-and-the-spokes-on-two-hosts) | [36](#step-36-put-both-hosts-on-a-bridge-of-the-lan) Bridge of the LAN · [37](#step-37-deploy-the-hub-on-the-hub-host) Hub on the hub host · [38](#step-38-dns-for-the-two-hosts-and-the-laptop) DNS · [39](#step-39-prepare-the-spokes-host) Spokes host · [40](#step-40-prepare-the-hub-point-argo-cd-at-git) Hub and Argo CD · [41](#step-41-watch-spoke03-and-its-workloads) Watch | The hub on a second machine, every VM on the LAN, the consoles from a laptop |
+| [17. A disconnected lab](#17-a-disconnected-lab) | [42](#step-42-prepare-the-hub-from-the-mirror) Hub from the mirror · [43](#step-43-secrets-of-the-spoke) Secrets · [44](#step-44-point-argo-cd-at-gitea) Argo CD on Gitea · [45](#step-45-watch-the-installation) Watch · [46](#step-46-start-again-from-nothing) Start again | The hub and spoke03 installed with no Internet |
 
 ---
 
@@ -2621,3 +2622,170 @@ From the laptop, with the DNS of Step 38:
 The `kubeadmin` passwords are in `credentials/pwd-hub-cluster` and `credentials/pwd-spoke03` of the deepdive
 repository, on the spokes host. The workloads need the key of the external model (Step 22), once per
 namespace: `scripts/llm-key-secret.sh spoke03 rhoai-demo` and `scripts/llm-key-secret.sh spoke03 rag-demo`.
+
+---
+
+## 17. A disconnected lab
+
+The hub and spoke03 of part 16, with no Internet: images from a mirror registry, discovery ISOs from a web server
+of the lab, Git from a Gitea mirror. The services of the lab, the mirror, the boundary that keeps the VMs on the LAN
+and the hub installed from the mirror are in [docs/14-disconnected.md](../docs/14-disconnected.md) of the
+repository (steps 1 to 4 there). This part is what changes for ZTP.
+
+```mermaid
+graph LR
+  subgraph LAB [Services of the lab, hub host]
+    Q[(Quay<br/>registry.lab.test:8443)]
+    NG[nginx<br/>images.lab.test]
+    GT[Gitea<br/>git.lab.test:3000]
+  end
+  subgraph HUB [Hub cluster]
+    ARGO[Argo CD] -- siteconfig-disconnected --> SC[SiteConfig]
+    ARGO -- policies-disconnected --> POL[policies + catalog in wave 1]
+    CM[ConfigMap mirror-registry-config<br/>registries.conf + CA] --> ASC[AgentServiceConfig<br/>mirrorRegistryRef]
+    SC --> ASC
+  end
+  GT --> ARGO
+  NG -- RHCOS ISO --> ASC
+  ASC -- discovery ISO:<br/>registries.conf, CA, policy.json --> SP[spoke03]
+  ASC -- install-config:<br/>imageDigestSources, CA --> SP
+  Q -- every image --> SP
+  POL -- CatalogSource redhat-operators --> SP
+
+  classDef service fill:#fde2c4,stroke:#d9822b,color:#4a2a00
+  classDef hub fill:#cfe2ff,stroke:#2b6cb0,color:#0b2545
+  classDef spoke fill:#d1e7dd,stroke:#2f855a,color:#0b3d20
+  classDef cfg fill:#fff3bf,stroke:#b7950b,color:#4a3b00
+  class Q,NG,GT service
+  class ARGO,SC,POL,ASC hub
+  class CM cfg
+  class SP spoke
+```
+
+| Connected (parts 3 to 16) | Disconnected (this part) |
+| --- | --- |
+| `hub/agentserviceconfig.yaml` as is | ISOs from `IMAGES_URL`, `mirrorRegistryRef` with the mirrors of the hub **and** the spokes |
+| `siteconfig/` | `siteconfig-disconnected/`: the clusters of `siteconfig/` with ClusterImageSets on the mirror, day-1 manifests, the signature policy of the discovery ISO |
+| `policies/` | `policies-disconnected/`: the policies of `policies/` plus the mirrored catalog in wave 1 |
+| Argo CD follows GitHub | Argo CD follows Gitea |
+| pull secret of Red Hat | the same plus the mirror registry (`/opt/airgap/auth.json`) |
+| workloads (label `ztp-workloads`) | not yet: they still download models and Python packages |
+
+### Step 42. Prepare the hub from the mirror
+
+With the hub of docs/14 (step 4) and `config/local.env` of the hub host listing the image sets of the hub and of
+the spokes:
+
+```bash
+# config/local.env: ZTP_MIRROR_RESOURCES_DIRS=/opt/airgap/cluster-resources/hub:/opt/airgap/cluster-resources/spoke
+export KUBECONFIG=/opt/assisted-installer-deepdive/kube/config-hub-cluster
+scripts/prepare-hub.sh
+```
+
+Expected, besides the lines of Step 2:
+
+```
+   disconnected: ISOs from http://images.lab.test, mirrors of 20 sources handed to the spokes
+   plugin image registry.redhat.io/rhacm2/multicluster-operators-subscription-rhel9@sha256:... (advanced-cluster-management.v5.0.1)
+Hub ready for GitOps ZTP.
+```
+
+`prepare-hub.sh` reads `config/lab.env` of the repository: with `MIRROR_REGISTRY` set, it creates the ConfigMap
+`mirror-registry-config` in `multicluster-engine` (label `app=assisted-service`, keys `registries.conf` and
+`ca-bundle.crt`), points the AgentServiceConfig at it and takes the ISOs from `IMAGES_URL`. The Assisted Installer
+of the hub then puts those mirrors and the CA in the discovery ISO and the install-config of every spoke. The
+spokes are 4.22 clusters: their release images are in `ocp-v4.0-art-dev`, which only the spoke image set mirrors,
+hence both folders.
+
+The PolicyGenerator plugin image is now taken by digest from the CSV of ACM: a digest is redirected to the mirror
+(ImageDigestMirrorSet), the tag `:v5.0` of Step 2 is not.
+
+### Step 43. Secrets of the spoke
+
+The pull secret of the spoke must also open the mirror registry:
+
+```bash
+PULL_SECRET_FILE=/opt/airgap/auth.json scripts/create-spoke-secrets.sh spoke03
+```
+
+### Step 44. Point Argo CD at Gitea
+
+```bash
+GIT_REPO=http://git.lab.test:3000/lab/assisted-installer-deepdive.git \
+SITECONFIG_PATH=ztp/siteconfig-disconnected POLICIES_PATH=ztp/policies-disconnected \
+  scripts/bootstrap-gitops.sh main
+```
+
+Expected: `clusters ztp/siteconfig-disconnected` and `policies ztp/policies-disconnected`, then `Synced`. Gitea
+copies GitHub every 10 minutes; after a push, ask it now:
+
+```bash
+curl -u gitadmin:$(cat /opt/airgap/gitea-admin-password) -X POST \
+  http://git.lab.test:3000/api/v1/repos/lab/assisted-installer-deepdive/mirror-sync
+```
+
+### Step 45. Watch the installation
+
+As in Step 8. In order: BareMetalHost `inspecting` (Ironic ramdisk; it already carries the network of the node,
+so the console shows the name and addresses of spoke03), `provisioning`, Agent `known`, installation, import,
+then the ztp-install ClusterGroupUpgrade, wave by wave.
+
+```bash
+oc -n spoke03 get bmh,agent,agentclusterinstall
+oc get managedcluster spoke03
+oc -n ztp-install get cgu spoke03
+oc -n spoke03 get policy
+```
+
+On the spoke, the pods keep the original names of their images (`quay.io/...`, `registry.redhat.io/...`): the
+ImageDigestMirrorSets send each pull to the mirror. With the boundary, an image that is not in the mirror cannot
+come from anywhere else: the check is that no pod waits for an image, and that the drop counter of the boundary
+grows (the cluster tries the Internet, telemetry for instance, and is stopped):
+
+```bash
+oc get pods -A | grep -E 'ImagePull|ErrImage'                 # nothing
+oc get idms -o jsonpath='{range .items[*].spec.imageDigestMirrors[*]}{.source}{"\n"}{end}'
+nft list table bridge airgap | grep counter                    # on the spokes host
+```
+
+Measured on 2026-12-11: Argo CD sync 03:35, BareMetalHost `provisioning` 03:45, Agent `known` 04:08 (after the
+signature fix below), installation 04:12 to 04:47, ClusterGroupUpgrade 04:47 to 05:04 (12 policies, ten minutes of it
+waiting for the Service Mesh images, troubleshooting below). Without both problems: about 1 h 10 from the sync.
+
+### Step 46. Start again from nothing
+
+[scripts/wipe-lab.sh](scripts/wipe-lab.sh) removes the spoke VMs of the spokes host and the hub on the hub host,
+and keeps the Assisted Installer, the mirror registry, Gitea, the image server, the network, DNS and sushy-tools:
+
+```bash
+scripts/wipe-lab.sh --dry-run
+scripts/wipe-lab.sh            # asks first; -y to skip the question
+```
+
+Then docs/14 step 4 (the hub), Step 42 to 44 here, and the spoke VM again (part 9, Step 16 and Step 17).
+
+### How it works: the folders of the disconnected lab
+
+`siteconfig-disconnected/kustomization.yaml` takes `../siteconfig/spoke03` and patches its ClusterInstance:
+
+| Change | Why |
+| --- | --- |
+| `clusterImageSetNameRef: img4.22.22-x86-64-mirror` | The Assisted Installer of the hub reads the release image by tag: a tag is not redirected by the digest mirrors, so the ClusterImageSet names the mirror itself |
+| `extraManifestsRefs`: OperatorHub without default sources, CatalogSource `redhat-operators` on the mirrored 4.22 catalog, tag mirrors | The spoke uses the mirrored catalog from its first minute |
+| `ignitionConfigOverride`: `/etc/containers/policy.json` of the discovery ISO | RHCOS requires a Red Hat GPG signature for `registry.redhat.io` images and fetches it from `registry.redhat.io`, out of reach: the agent image of MCE is refused and the host never registers. The installed nodes accept the images of the mirror (OpenShift default policy); the discovery ISO now does the same |
+| `ztp-workloads` label removed | The workloads come back when they stop downloading from the Internet |
+
+`policies-disconnected/` adds the policy `sno-rhoai-mirror-catalog` in wave 1: the same CatalogSource, compliant
+once the catalog serves (`status.connectionState.lastObservedState: READY`). On a single node the day-1 manifest
+can be lost at the end of the bootstrap (the CatalogSource kind does not exist yet, docs/14 step 4): the policy
+creates it before the operators of wave 10 subscribe to it.
+
+### Troubleshooting the disconnected spoke
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| BareMetalHost `provisioning`, no Agent; on the node `journalctl`: `agent-pull-image ... A signature was required, but no signature exists` | `policy.json` of the discovery ISO requires a Red Hat signature, looked up on the Internet | `ignitionConfigOverride` of `siteconfig-disconnected` (above) |
+| The spoke console shows its old name and addresses while the BareMetalHost is `inspecting` | Not the old cluster: the Ironic ramdisk with the network of the node | Nothing |
+| Argo CD on an old commit | Gitea mirrors every 10 minutes | `mirror-sync` (Step 44) |
+| `istiod-openshift-gateway` in `openshift-ingress` in `ImagePullBackOff` (`registry.redhat.io/openshift-service-mesh/istio-pilot-rhel9@sha256:...`), OpenShift AI policies stay NonCompliant | The ingress operator deploys the Gateway API of OpenShift AI 3 with Service Mesh images pinned in its code: in no catalog and not in the release | Mirror them (`additionalImages` of `airgap/imageset-spoke.yaml`, digests from `oc -n openshift-ingress get cm -o yaml`), then delete the istiod pod |
+| ClusterInstance `InProgress`, no InfraEnv image | ClusterImageSet on a release not mirrored | A release of the spoke image set (`skopeo list-tags docker://registry.lab.test:8443/mirror/openshift/release-images`) |

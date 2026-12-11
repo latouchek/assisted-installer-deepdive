@@ -61,6 +61,8 @@ The agent runs commands as root on the lab host, with `KUBECONFIG` pointing at t
 - "Fill the OGX vector store again and compare the two RAG engines of the chat on one question."
 - "Create a data science project with a workbench and an S3 connection on spoke03 through the API."
 - "Show me the policies of spoke03 that are not compliant and the message of each."
+- "The lab is disconnected: install spoke03 from the mirror registry through Gitea and check that every image of the spoke comes from the mirror."
+- "Wipe the hub and the spokes, keep the mirror, and show me first what would be removed."
 
 ## What the agent will not do without asking
 

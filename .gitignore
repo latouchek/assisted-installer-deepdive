@@ -23,3 +23,6 @@ crash.log
 
 # Deployment lock (scripts/deploy-cluster.sh)
 .deploy-*.lock
+
+# Files written by scripts/ai-pod.sh render
+assisted-installer/rendered/

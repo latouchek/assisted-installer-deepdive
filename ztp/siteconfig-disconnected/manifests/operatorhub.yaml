@@ -1,0 +1,8 @@
+# Disconnected cluster: no default catalog (they point to registry.redhat.io and friends). The mirrored catalog
+# is added as a CatalogSource named redhat-operators, the name the Assisted Installer and the ZTP guide use.
+apiVersion: config.openshift.io/v1
+kind: OperatorHub
+metadata:
+  name: cluster
+spec:
+  disableAllDefaultSources: true

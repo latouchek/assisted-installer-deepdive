@@ -1,0 +1,17 @@
+# Mirrored operator catalog of the 4.22 spokes, under the name the Subscriptions of policies/ use.
+# The status field is the check: compliant once the catalog serves.
+apiVersion: operators.coreos.com/v1alpha1
+kind: CatalogSource
+metadata:
+  name: redhat-operators
+  namespace: openshift-marketplace
+spec:
+  sourceType: grpc
+  image: registry.lab.test:8443/mirror/redhat/redhat-operator-index:v4.22
+  displayName: Red Hat Operators (mirror)
+  publisher: Red Hat
+  grpcPodConfig:
+    securityContextConfig: restricted
+status:
+  connectionState:
+    lastObservedState: READY

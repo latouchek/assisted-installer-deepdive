@@ -1,0 +1,52 @@
+# Images of the hub: OpenShift 5.0 (from the release the lab installs), the operators of the hub, the
+# Assisted Installer pod of the hub host. airgap/mirror.sh hub
+# One image set per cluster version: with both platform channels in one set, oc-mirror looks for an upgrade
+# path between them (4.22 -> 5.0, through stable-4.23 that does not exist) and fails.
+# defaultChannel: needed when the default channel of the catalog is not mirrored (gitops: latest, rhods:
+# stable-3.x); set on every package.
+kind: ImageSetConfiguration
+apiVersion: mirror.openshift.io/v2alpha1
+mirror:
+  platform:
+    graph: true
+    channels:
+    - name: stable-5.0
+      minVersion: 5.0.1
+      type: ocp
+  operators:
+  - catalog: registry.redhat.io/redhat/redhat-operator-index:v5.0
+    packages:
+    - name: advanced-cluster-management
+      channels:
+      - name: release-5.0
+        minVersion: 5.0.1
+      defaultChannel: release-5.0
+    - name: multicluster-engine
+      channels:
+      - name: stable-5.0
+        minVersion: 5.0.1
+      defaultChannel: stable-5.0
+    - name: topology-aware-lifecycle-manager
+      channels:
+      - name: stable
+        minVersion: 5.0.0
+      defaultChannel: stable
+    - name: openshift-gitops-operator
+      channels:
+      - name: gitops-1.22
+        minVersion: 1.22.6
+      defaultChannel: gitops-1.22
+    - name: lvms-operator
+      channels:
+      - name: stable-5.0
+        minVersion: 5.0.0
+      defaultChannel: stable-5.0
+    - name: cincinnati-operator
+  additionalImages:
+  - name: quay.io/edge-infrastructure/assisted-service:latest
+  - name: quay.io/edge-infrastructure/assisted-image-service:latest
+  - name: quay.io/edge-infrastructure/assisted-installer-ui:latest
+  - name: quay.io/edge-infrastructure/assisted-installer-agent:latest
+  - name: quay.io/edge-infrastructure/assisted-installer:latest
+  - name: quay.io/edge-infrastructure/assisted-installer-controller:latest
+  - name: registry.redhat.io/rhel9/postgresql-16:latest

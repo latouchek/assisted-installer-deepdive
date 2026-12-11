@@ -7,7 +7,8 @@
 # Steps (each one = a section of docs/, with the same curl to run it by hand):
 #   1. checks                       docs/01-api-basics.md
 #   2. POST /v2/clusters             docs/02-sno.md, docs/03-compact.md
-#   3. POST /v2/clusters/{id}/manifests (optional)
+#      disconnected (MIRROR_RESOURCES_DIR): PATCH /v2/clusters/{id}/install-config, docs/14-disconnected.md
+#   3. POST /v2/clusters/{id}/manifests (optional; disconnected: OperatorHub, catalog, tag mirrors, signatures)
 #   4. POST /v2/infra-envs (static nmstate per node) + PATCH (discovery password)
 #   5. ISO download, VM(s) with terraform
 #   6. hosts discovered -> names/roles (PATCH host) -> cluster 'ready'
@@ -38,6 +39,13 @@ SUPPORTED=$(curl -s "$API/supported-operators")
 for op in ${OLM_OPERATORS//,/ }; do
   jq -e --arg op "$op" 'index($op)' <<<"$SUPPORTED" >/dev/null || die "unknown operator '$op'. Available: $(jq -r 'join(",")' <<<"$SUPPORTED")"
 done
+if [ -n "$MIRROR_RESOURCES_DIR" ]; then
+  [ -n "$PY3" ] || die "disconnected installation: python3 with PyYAML needed"
+  [ -s "$MIRROR_CA_FILE" ] || die "MIRROR_CA_FILE not found: '$MIRROR_CA_FILE' (CA of the mirror registry)"
+  compgen -G "$MIRROR_RESOURCES_DIR/idms-*.yaml" >/dev/null || die "no idms-*.yaml in MIRROR_RESOURCES_DIR=$MIRROR_RESOURCES_DIR"
+  compgen -G "$MIRROR_RESOURCES_DIR/cs-*.yaml" >/dev/null || die "no cs-*.yaml (operator catalog) in $MIRROR_RESOURCES_DIR"
+  MIRROR_PY="$REPO_DIR/scripts/lib/mirror.py"
+fi
 [ -z "$(cluster_id_by_name "$CLUSTER_NAME")" ] || die "a cluster named '$CLUSTER_NAME' already exists (scripts/destroy-cluster.sh $TOPO)"
 log "Topology $TOPO: cluster $CLUSTER_NAME.$BASE_DOMAIN, $NB_NODES node(s), OpenShift $OCP_VERSION, operators [${OLM_OPERATORS}]"
 
@@ -74,12 +82,25 @@ CLUSTER_ID=$(jq -r '.id // empty' <<<"$R")
 [ -n "$CLUSTER_ID" ] || die "cluster creation failed: $(jq -c . <<<"$R")"
 log "CLUSTER_ID=$CLUSTER_ID ($(jq -r .status <<<"$R"))"
 
+# Disconnected: the nodes pull every release image from the mirror registry, which they trust.
+# imageDigestSources (the ImageDigestMirrorSet oc-mirror wrote) and the CA go into install-config.yaml.
+if [ -n "$MIRROR_RESOURCES_DIR" ]; then
+  DIGEST_SOURCES=$("$PY3" -I "$MIRROR_PY" digest-sources "$MIRROR_RESOURCES_DIR") || die "cannot read the mirrors of $MIRROR_RESOURCES_DIR"
+  OVERRIDES=$(jq -nc --rawfile ca "$MIRROR_CA_FILE" --argjson ids "$DIGEST_SOURCES" \
+    '{additionalTrustBundle: $ca, additionalTrustBundlePolicy: "Always", imageDigestSources: $ids}')
+  # The body is the overrides as a JSON string
+  jq -n --arg o "$OVERRIDES" '$o' | curl -sf -X PATCH "$API/clusters/$CLUSTER_ID/install-config" \
+    -H 'Content-Type: application/json' -d @- >/dev/null || die "install-config overrides failed"
+  log "install-config: $(jq length <<<"$DIGEST_SOURCES") mirrored sources (${MIRROR_REGISTRY:-mirror}), CA $(basename "$MIRROR_CA_FILE")"
+fi
+
 #### 3. Extra manifests ####
-for m in $EXTRA_MANIFESTS; do
-  f="$REPO_DIR/manifests/$m"
+# upload_manifest <file> <name in the openshift/ folder>
+upload_manifest() {
+  local f=$1 name=$2
   [ -s "$f" ] || die "manifest not found: $f"
   # A document without apiVersion or kind makes bootkube fail in a loop, 20 min later: check it now
-  [ -n "$PY3" ] && { "$PY3" -I - "$f" <<'PY' || die "invalid manifest $m"
+  [ -n "$PY3" ] && { "$PY3" -I - "$f" <<'PY' || die "invalid manifest $name"
 import sys, yaml
 bad = [f"document {i}: missing {', '.join(k for k in ('apiVersion', 'kind') if k not in d)}"
        for i, d in enumerate(yaml.safe_load_all(open(sys.argv[1]))) if d is not None and not {"apiVersion", "kind"} <= d.keys()]
@@ -87,12 +108,24 @@ if bad:
     sys.exit("; ".join(bad))
 PY
   }
-  # file_name cannot contain a '/': upload under the base name
-  R=$(jq -n --arg name "$(basename "$m")" --rawfile c "$f" '{folder: "openshift", file_name: $name, content: ($c | @base64)}' \
+  R=$(jq -n --arg name "$name" --rawfile c "$f" '{folder: "openshift", file_name: $name, content: ($c | @base64)}' \
     | curl -s -X POST "$API/clusters/$CLUSTER_ID/manifests" -H 'Content-Type: application/json' -d @-)
-  jq -e '.file_name' <<<"$R" >/dev/null 2>&1 || die "manifest upload failed ($m): $(jq -r '.reason // .message // .' <<<"$R")"
-  log "Manifest added: openshift/$(basename "$m")"
-done
+  jq -e '.file_name' <<<"$R" >/dev/null 2>&1 || die "manifest upload failed ($name): $(jq -r '.reason // .message // .' <<<"$R")"
+  log "Manifest added: openshift/$name"
+}
+# file_name cannot contain a '/': upload under the base name
+for m in $EXTRA_MANIFESTS; do upload_manifest "$REPO_DIR/manifests/$m" "$(basename "$m")"; done
+
+# Disconnected: no default catalog, the mirrored one under the name redhat-operators (the Assisted Installer
+# subscribes its operators, LVM Storage for instance, to that source), tag mirrors, release signatures.
+if [ -n "$MIRROR_RESOURCES_DIR" ]; then
+  MDIR=$(mktemp -d); trap 'rm -rf "$MDIR"' EXIT
+  "$PY3" -I "$MIRROR_PY" catalog-source "$MIRROR_RESOURCES_DIR" redhat-operators > "$MDIR/catalog.yaml" || die "no catalog in $MIRROR_RESOURCES_DIR"
+  upload_manifest "$REPO_DIR/manifests/disconnected/operatorhub.yaml" 99-mirror-operatorhub.yaml
+  upload_manifest "$MDIR/catalog.yaml" 99-mirror-catalogsource-redhat-operators.yaml
+  for f in "$MIRROR_RESOURCES_DIR"/itms-*.yaml; do [ -s "$f" ] && upload_manifest "$f" "99-mirror-$(basename "$f")"; done
+  [ -s "$MIRROR_RESOURCES_DIR/signature-configmap.yaml" ] && upload_manifest "$MIRROR_RESOURCES_DIR/signature-configmap.yaml" 99-mirror-release-signatures.yaml
+fi
 
 #### 4. Infra-env: one static network config per node ####
 STATIC_NET="[]"
@@ -128,6 +161,13 @@ if [ -n "$DISCOVERY_PASSWORD" ]; then
   HASH=$(openssl passwd -6 "$DISCOVERY_PASSWORD")
   IGN=$(jq -c --arg h "$HASH" '. + {passwd: {users: [{name: "core", passwordHash: $h}]}}' <<<"$IGN")
 fi
+# Disconnected: the discovery agent pulls its images from the mirror registry, and trusts it
+if [ -n "$MIRROR_RESOURCES_DIR" ]; then
+  IGN=$(jq -c --arg r "data:;base64,$("$PY3" -I "$MIRROR_PY" registries-conf "$MIRROR_RESOURCES_DIR" | base64 -w0)" \
+              --arg ca "data:;base64,$(base64 -w0 "$MIRROR_CA_FILE")" \
+    '.storage.files += [{path: "/etc/containers/registries.conf", mode: 420, overwrite: true, contents: {source: $r}},
+                        {path: "/etc/pki/ca-trust/source/anchors/mirror-registry-ca.crt", mode: 420, overwrite: true, contents: {source: $ca}}]' <<<"$IGN")
+fi
 for entry in ${DISCOVERY_FILES:-}; do
   dest=${entry%%=*}; src=$REPO_DIR/${entry#*=}
   [ -s "$src" ] || die "DISCOVERY_FILES: $src not found"
@@ -140,6 +180,7 @@ if [ "$IGN" != '{"ignition":{"version":"3.1.0"}}' ]; then
     || die "ignition override failed"
   [ -n "$DISCOVERY_PASSWORD" ] && log "Discovery ISO: console login core / $DISCOVERY_PASSWORD"
   for entry in ${DISCOVERY_FILES:-}; do log "Discovery ISO: file ${entry%%=*} from ${entry#*=}"; done
+  [ -n "$MIRROR_RESOURCES_DIR" ] && log "Discovery ISO: registries.conf of the mirror and its CA"
 fi
 
 #### 5. Discovery ISO and VMs ####
@@ -193,6 +234,17 @@ done
 
 #### 7. Installation ####
 start_install() { curl -s -X POST "$API/clusters/$CLUSTER_ID/actions/install" | jq -r '"install: \(.status) - \(.status_info)"'; }
+# Disconnected: on a single node the bootstrap can end before OLM has created the CatalogSource kind, and the
+# manifest of the mirrored catalog is then dropped. The operators of OLM_OPERATORS (LVM Storage...) wait for it,
+# and the installation stays in 'finalizing'. Apply it as soon as the API answers (idempotent).
+ensure_mirror_catalog() {
+  local kc; kc=$(mktemp)
+  if curl -sf "$API/clusters/$CLUSTER_ID/downloads/credentials?file_name=kubeconfig" -o "$kc" \
+     && ! KUBECONFIG=$kc oc -n openshift-marketplace get catalogsource redhat-operators >/dev/null 2>&1; then
+    KUBECONFIG=$kc oc apply -f "$MDIR/catalog.yaml" >/dev/null 2>&1 && log "CatalogSource redhat-operators (mirror) applied"
+  fi
+  rm -f "$kc"
+}
 start_install
 log "Installation in progress (timeout 120 min)..."
 LAST=""; RETRIES=0
@@ -201,6 +253,7 @@ for i in $(seq 1 240); do
   CSTATUS=$(jq -r .status <<<"$C")
   CUR="$CSTATUS | $(jq -r '.progress.total_percentage // 0' <<<"$C")% | $(jq -r .status_info <<<"$C")"
   [ "$CUR" != "$LAST" ] && log "$CUR" && LAST=$CUR
+  [ -n "$MIRROR_RESOURCES_DIR" ] && [ "$CSTATUS" = finalizing ] && ensure_mirror_catalog
   case "$CSTATUS" in
     installed) break ;;
     error|cancelled) die "installation failed: $(jq -r .status_info <<<"$C")" ;;

@@ -1,7 +1,7 @@
 ---
 name: ztp-lab
-description: "Install, replace, watch, debug and remove OpenShift spoke clusters, their configuration and their workloads with GitOps Zero Touch Provisioning on the local KVM lab: a SNO hub (ACM, MCE, SiteConfig, TALM, OpenShift GitOps) installs spokes described in Git (ClusterInstance) on libvirt VMs whose BMC is emulated by sushy-tools, then applies their configuration with PolicyGenerator policies in TALM waves (LVM Storage, OpenShift AI or Open Data Hub, S3 object storage). Use when asked to prepare the ZTP hub, add/replace/remove a spoke, change a spoke's version or configuration, follow or debug a ZTP installation, check policies, or create OpenShift AI projects, connections and workbenches on a spoke through the API."
-version: 2.0.0
+description: "Install, replace, watch, debug and remove OpenShift spoke clusters, their configuration and their workloads with GitOps Zero Touch Provisioning on the local KVM lab: a SNO hub (ACM, MCE, SiteConfig, TALM, OpenShift GitOps) installs spokes described in Git (ClusterInstance) on libvirt VMs whose BMC is emulated by sushy-tools, then applies their configuration with PolicyGenerator policies in TALM waves (LVM Storage, OpenShift AI or Open Data Hub, S3 object storage), connected or disconnected (mirror registry, Gitea, no Internet for the VMs). Use when asked to prepare the ZTP hub, add/replace/remove a spoke, change a spoke's version or configuration, follow or debug a ZTP installation, check policies, or create OpenShift AI projects, connections and workbenches on a spoke through the API."
+version: 2.1.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -40,6 +40,7 @@ Run everything from `$ZTP_DIR`, as root (the paths below, `scripts/`, `siteconfi
 | DNS | dnsmasq on each host (`lab/two-hosts/`): the hub host answers for `hub-cluster.lab.test`, the spokes host for the spokes (`/etc/dnsmasq.d/ztp-<spoke>.conf`) and forwards `hub-cluster` to the hub host. Laptop: `lab/two-hosts/dnsmasq-laptop.conf` |
 | Git | Argo CD Applications `clusters` (`siteconfig/`) and `policies` (`policies/`), repo and branch shown by `oc -n openshift-gitops get applications.argoproj.io -o custom-columns=APP:.metadata.name,REV:.spec.source.targetRevision` |
 | Credentials | hub: `/opt/assisted-installer-deepdive/kube/config-hub-cluster`, `.../credentials/pwd-hub-cluster`; spokes, same place and names: `kube/config-<spoke>`, `credentials/pwd-<spoke>`, written by `scripts/spoke-credentials.sh <spoke>` from the Secrets `<spoke>-admin-kubeconfig` / `<spoke>-admin-password` of the hub (run it after each install, `--remove` after a removal). Never print the passwords |
+| Disconnected lab | README part 17 and deepdive `docs/14-disconnected.md`. Mode of the lab: `oc -n openshift-gitops get applications.argoproj.io clusters -o jsonpath='{.spec.source.repoURL} {.spec.source.path}'` = `http://git.lab.test:3000/... ztp/siteconfig-disconnected` means disconnected. Then: images from Quay `registry.lab.test:8443/mirror`, ISOs `http://images.lab.test`, Git = Gitea mirror of GitHub (refreshed every 10 min, `mirror-sync` to force), the VMs reach the LAN only (boundary `airgap-boundary.sh` on both hosts), spoke pull secret `/opt/airgap/auth.json`, folders `siteconfig-disconnected/` and `policies-disconnected/`, workloads not deployed (label removed). The disconnected settings (`MIRROR_*`, `ZTP_MIRROR_RESOURCES_DIRS`) are in `config/local.env` of the **hub host** only |
 | Memory | the spokes host (128 GiB) runs the spokes only: **one spoke at a time** at 28 vCPU / 96 GiB; stop Ollama (`systemctl stop ollama`) before installing a spoke, after asking. The hub host (93 GiB) runs the hub |
 
 ## Long steps: detached, polled
@@ -66,6 +67,25 @@ If the hub is missing: deploy it on the hub host with the skill `assisted-instal
 Provisioning, PolicyGenerator plugin in Argo CD. Then `scripts/bootstrap-gitops.sh <branch>`
 (`GIT_REPO=<fork url>` for a fork). A new OpenShift minor version for spokes needs its ISO in
 `hub/agentserviceconfig.yaml` (`osImages`), then `oc apply -f hub/agentserviceconfig.yaml`.
+
+### 1b. Disconnected lab (README part 17), in this order
+1. Hub from the mirror: skill `assisted-installer-lab` on the hub host (`scripts/ai-pod.sh restart configmap-disconnected.yml`,
+   then `scripts/deploy-sno-hub.sh`), credentials copied to the spokes host.
+2. `prepare-hub.sh` **on the hub host** (its `config/local.env` has the mirror settings):
+   `ssh root@192.168.8.80 'cd /opt/assisted-installer-deepdive/ztp && KUBECONFIG=../kube/config-hub-cluster scripts/prepare-hub.sh'`.
+   Expected: `disconnected: ISOs from http://images.lab.test, mirrors of 20 sources handed to the spokes` and the
+   plugin image by digest (`@sha256:`). Without that line the hub would hand no mirror to the spokes: stop and report.
+3. Spoke VM, BMC, DNS as in procedure 2 (steps 1-2); secrets with the mirror credentials:
+   `PULL_SECRET_FILE=/opt/airgap/auth.json scripts/create-spoke-secrets.sh <spoke>`.
+4. Argo CD on Gitea: `GIT_REPO=http://git.lab.test:3000/lab/assisted-installer-deepdive.git SITECONFIG_PATH=ztp/siteconfig-disconnected POLICIES_PATH=ztp/policies-disconnected scripts/bootstrap-gitops.sh <branch>`.
+   The branch must exist in Gitea: `git ls-remote http://git.lab.test:3000/lab/assisted-installer-deepdive.git <branch>`;
+   force a refresh with `curl -u gitadmin:$(ssh root@192.168.8.80 cat /opt/airgap/gitea-admin-password) -X POST http://git.lab.test:3000/api/v1/repos/lab/assisted-installer-deepdive/mirror-sync`.
+5. Watch as usual. Plateaus seen: BMH `inspecting` ~9 min, `provisioning` to Agent `known` ~5 min, installation ~35 min,
+   policies (13, one in wave 1: `sno-rhoai-mirror-catalog`). On the spoke, check that the images come from the mirror
+   (README Step 45) and that `oc -n openshift-marketplace get catalogsource redhat-operators` is `READY` on the mirror.
+6. Start again from nothing: `scripts/wipe-lab.sh --dry-run`, then `scripts/wipe-lab.sh -y` only if the user asked for a
+   wipe. It keeps the mirror, Gitea, the network and DNS; the spoke VM must then be created again (procedure 2, step 1,
+   and `lab/setup-sushy.sh` for its new UUID).
 
 ### 2. Add a spoke (README parts 4, 5, 8)
 1. VM: `terraform -chdir=lab/terraform/spoke workspace select -or-create <spoke>` then
@@ -223,6 +243,9 @@ Kubernetes API of the spoke, then an S3 PUT/GET from the workbench. Connection a
 - Report with numbers (versions, states, durations); separate what you checked (cite the command) from what you
   assume. A policy `Compliant` is not the end: check the spoke itself (nodes, ClusterVersion, DSC, StorageCluster).
 - Do not create a second spoke while one is running unless the user agrees (memory).
+- Disconnected lab: the VMs have no Internet on purpose. A pull or signature error is a missing image or mirror
+  setting to report (README part 17 troubleshooting, deepdive `docs/14-disconnected.md`); never turn the boundary
+  off, never point the cluster back at quay.io or GitHub, never delete images of the mirror registry.
 
 ## References (in the repo)
 - `docs/rag-on-openshift-ai.md`: how the RAG of OpenShift AI works (OGX, KServe/vLLM, pgvector, Docling, KFP, Gen AI
@@ -230,6 +253,7 @@ Kubernetes API of the spoke, then an S3 PUT/GET from the workbench. Connection a
 - `README.md` parts 1-2 (concepts, lab), 3 (hub), 4-5 (bare metal, ClusterInstance), 6 (policies, TALM),
   7 (first spoke), 8 (replace a spoke, S3 object storage), 9 (spoke with the network of the hub: bond, VLAN,
   secondary NIC), 10 (workloads from Git, external model, OpenShift AI through the API),
-  11 (RAG application), 12 (monitor and debug), 13 (living with Git), 14 (troubleshooting), 15 (this skill);
+  11 (RAG application), 12 (monitor and debug), 13 (living with Git), 14 (troubleshooting), 15 (this skill),
+  16 (two hosts, ports between hub and spoke), 17 (disconnected lab; deepdive `docs/14-disconnected.md`);
   workloads/ = the third layer (parts 10, 11)
 - `skills/ztp-lab/README.md` user guide of this skill

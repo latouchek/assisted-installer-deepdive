@@ -143,6 +143,13 @@ The SNO installation looks stuck at 80%. Use the assisted-installer-lab skill to
 the Assisted Installer API and from the cluster, without destroying anything.
 ```
 
+**Disconnected lab** (mirror registry already filled, `docs/14-disconnected.md`):
+```text
+Use the assisted-installer-lab skill. The lab is disconnected: check the mirror registry, the image server and
+the boundary, start the Assisted Installer from the mirror, deploy the hub (sno-hub) and show me that every
+image of the hub comes from registry.lab.test.
+```
+
 ## Following a run from another terminal
 
 ```bash
