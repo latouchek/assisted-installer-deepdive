@@ -9,7 +9,10 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - clusterimagesets.yaml
-  - ../siteconfig-okd
+  # Only the spoke, not siteconfig-okd/clusterimagesets.yaml: the Assisted Installer of the hub reads every
+  # ClusterImageSet when it builds a discovery ISO, and a release on quay.io costs a network timeout behind the boundary
+  # (15 s per ISO: metal3 gives up after 5 s, "Validation of image href ... failed")
+  - ../siteconfig-okd/spoke03
 configMapGenerator:
   - name: spoke03-disconnected-manifests
     namespace: spoke03

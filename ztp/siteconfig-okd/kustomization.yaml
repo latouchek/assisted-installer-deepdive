@@ -5,33 +5,4 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - clusterimagesets.yaml
-  - ../siteconfig/spoke03
-patches:
-  - target:
-      kind: ClusterInstance
-      name: spoke03
-    patch: |-
-      - op: replace
-        path: /spec/clusterImageSetNameRef
-        value: img4.22.0-okd-scos.10-x86-64
-      # Policies of policies-okd/: OKD profile (catalog of the lab, LVM Storage upstream, Open Data Hub 2.35) and
-      # NMState upstream for bond2 and VLAN 21
-      - op: replace
-        path: /spec/extraLabels/ManagedCluster/ztp-profile
-        value: okd-odh
-      - op: replace
-        path: /spec/extraLabels/ManagedCluster/ztp-network
-        value: okd-bond2-trunk
-      # Workloads come later: they are built for OpenShift AI
-      - op: remove
-        path: /spec/extraLabels/ManagedCluster/ztp-workloads
-      # CA of the registry of the lab (public certificate of airgap/lab-ca.sh): the spoke pulls the catalog of the lab
-      # (okd-lab-operators) from it. The AI templates of stolostron 0.8.2 do not use caBundleRef.
-      - op: add
-        path: /spec/installConfigOverrides
-        value: '{"additionalTrustBundle":"-----BEGIN CERTIFICATE-----\nMIIFHjCCAwagAwIBAgIUdamewzqIr7SEsgyleMxG7LAq7AYwDQYJKoZIhvcNAQEL\nBQAwJzEMMAoGA1UECgwDTGFiMRcwFQYDVQQDDA5MYWIgYWlyLWdhcCBDQTAeFw0y\nNjEyMTAyMzI0NDZaFw0zNjEyMDcyMzI0NDZaMCcxDDAKBgNVBAoMA0xhYjEXMBUG\nA1UEAwwOTGFiIGFpci1nYXAgQ0EwggIiMA0GCSqGSIb3DQEBAQUAA4ICDwAwggIK\nAoICAQDKd0YLuZO8uoxKMpZtLy+PHSV66/eSzf69YyHHZw0twVrpEK2/MOw23KLb\nDliusPJc00T2ZN4EYuoGfiNXGss6JgEHGWM7WWxsk/poJMrjeGn1IsEfAti8YabM\nfNU2NR6ACcZ5R+6V5kSM3wMxLOZ/ROvWXH9mo8vy8WHnMonsnAm9JqbzDraGrsGB\nWjXQH7vTAbsEp9Qr5YV69GexduIygjiCLn9W1iTzyRLnczVr6CQpLLTXV2Lm1H4x\naq19KBlCtZ8pmEZh62m7k7o6Esa8HmoXYwkuGkKrgpXnIVsUiAN86JzkdzFyaxA7\n3jjMEsnaMurkaGccqx/ySp+kC9rW7wkXQsonK0uu3pI11jC9Qs8NERqSn2CBH+/K\nJocyHq2JJwyVA92pM1TY/5EZraZXiJqmJM4nzX7YNbInmym7MjRC4k3kE6+8NOyB\nV1DVVIak9oIIwLTlC1fpCQOdB5oFT37G+zRFx6IfnDleFOkLtCRUZWJhbouHCtNb\nQOWVqKPKyukjuZo5wAkNF5ujcOCZpKmOFj8KvkBHYKl8g2Tg4jcO7NdnFrCuqdQI\numDflTkmBlqXeKjuXLkI63dFTuj2fR5YIJytvjR4rYgEj6JPG2ARwW2HUP7j92ST\nMMMgvyP9FIRAd/XfbwVp+FtxHvK3g60tDS6QkKM5BgrepMKN6QIDAQABo0IwQDAP\nBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjAdBgNVHQ4EFgQUC2cz1mfA\n9u9ctoPfqYFoJiZgNl4wDQYJKoZIhvcNAQELBQADggIBAMpjvJ3bT0DzcuaxHk/g\nGQg+bF4c3iTO+qSnni2xVRDgco4UJBD5VWt+AlcGnqU8yiIyKBPUOhCb3bDFPQID\nV243rfoNOC46CNdhEnHeWPHl+4rC9Gl9uYhqoOHIna+FL+7aaH703hkZpF/gCWJt\nFHC0YAPsvffFu7sSAp2rTHoM0N1bkP2ldQRmvXJjfqiGguOhbwtq09N4HiCYukwS\nltDeoPf84QakUG5HtaOvC9J1ZLUzdSO8jf24jibFjwxPbe1AI0baUoYVlprmfTgg\nZpWT8+pAiBjqt8l8ubigZR+N7hCoFvFhGY2+mtn2fCDq1VGKny+FjqEd1L2lPIgY\nRdVekc0vO5PfqwdbcGeCVrb+ov0/nafmbTjjOabmX+0L4zLzZKjmJe3jsYa/Js63\nKYT0PBwCoKVAH5//RwpqO+KoNU1edNAbGN8npR2hzhRCVeJsrHyIgb8lz0Y5dxIM\nZYB0o/Abw0KwVURluNwB9WksYjyLQSo0zdunQWHaq55rFpHjajtLf7gnqTVRHVEL\n9kJ9O5SVQANpC/ti8v7BAisJ4t355aS7io982LlTlBZmQy30AamSnL8RuSCmPWXH\nMtNRE8DWhv1Pa9JNXr25gF4mlQs8P0mkYsRN89vKcsHKHbEQcdicxIolEC4mYF3X\nW4sauF++gJUtFW5/D5GzmpGn\n-----END CERTIFICATE-----\n","additionalTrustBundlePolicy":"Always"}'
-      # Discovery ISO: recent SCOS images ship policy.json in /usr/share/containers only, where CRI-O does not look
-      # (docs/11-okd-sno.md of the repository); same file as config/okd/discovery-policy.json
-      - op: add
-        path: /spec/ignitionConfigOverride
-        value: '{"ignition":{"version":"3.2.0"},"storage":{"files":[{"path":"/etc/containers/policy.json","mode":420,"overwrite":true,"contents":{"source":"data:;base64,ewogICJkZWZhdWx0IjogW3sidHlwZSI6ICJpbnNlY3VyZUFjY2VwdEFueXRoaW5nIn1dLAogICJ0cmFuc3BvcnRzIjogewogICAgImRvY2tlci1kYWVtb24iOiB7IiI6IFt7InR5cGUiOiAiaW5zZWN1cmVBY2NlcHRBbnl0aGluZyJ9XX0KICB9Cn0K"}}]}}'
+  - spoke03
