@@ -3,7 +3,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - ../policies/namespaces.yaml
+  - namespaces.yaml          # same as policies/namespaces.yaml (kustomize loads no file outside the folder)
 generators:
   - okd-odh.yaml
   - okd-bond2-trunk.yaml
