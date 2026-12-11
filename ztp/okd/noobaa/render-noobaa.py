@@ -62,6 +62,10 @@ for f in FILES:
         fix(d)
         if d["kind"] in ("Role", "RoleBinding", "ServiceAccount", "Deployment") and "namespace" not in d["metadata"]:
             d["metadata"]["namespace"] = NAMESPACE
+        # ServiceAccount subjects without namespace (the noobaa CLI fills it in)
+        for subj in d.get("subjects", []) if d["kind"] in ("RoleBinding", "ClusterRoleBinding") else []:
+            if subj.get("kind") == "ServiceAccount" and not subj.get("namespace"):
+                subj["namespace"] = NAMESPACE
         if d["kind"] == "Deployment":
             for c in d["spec"]["template"]["spec"]["containers"]:
                 if c["image"] == "NOOBAA_OPERATOR_IMAGE":

@@ -5448,6 +5448,7 @@ metadata:
 subjects:
 - kind: ServiceAccount
   name: noobaa
+  namespace: openshift-storage
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -5465,6 +5466,7 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: noobaa-core
+  namespace: openshift-storage
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -5474,6 +5476,7 @@ metadata:
 subjects:
 - kind: ServiceAccount
   name: noobaa-db
+  namespace: openshift-storage
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -5487,6 +5490,7 @@ metadata:
 subjects:
 - kind: ServiceAccount
   name: noobaa-endpoint
+  namespace: openshift-storage
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -5505,6 +5509,7 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: custom-metrics-prometheus-adapter
+  namespace: openshift-storage
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -5520,6 +5525,7 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: custom-metrics-prometheus-adapter
+  namespace: openshift-storage
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -5534,6 +5540,7 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: custom-metrics-prometheus-adapter
+  namespace: openshift-storage
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -5549,6 +5556,7 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: custom-metrics-prometheus-adapter
+  namespace: openshift-storage
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
