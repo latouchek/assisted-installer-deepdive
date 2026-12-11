@@ -2737,14 +2737,20 @@ oc -n ztp-install get cgu spoke03
 oc -n spoke03 get policy
 ```
 
-On the spoke, every image comes from the mirror:
+On the spoke, the pods keep the original names of their images (`quay.io/...`, `registry.redhat.io/...`): the
+ImageDigestMirrorSets send each pull to the mirror. With the boundary, an image that is not in the mirror cannot
+come from anywhere else: the check is that no pod waits for an image, and that the drop counter of the boundary
+grows (the cluster tries the Internet, telemetry for instance, and is stopped):
 
 ```bash
-oc get pods -A -o jsonpath='{range .items[*]}{range .spec.containers[*]}{.image}{"\n"}{end}{end}' | sort -u \
-  | grep -vE '^(registry.lab.test:8443/|quay.io/openshift-release-dev/ocp-v4.0-art-dev@)'
+oc get pods -A | grep -E 'ImagePull|ErrImage'                 # nothing
+oc get idms -o jsonpath='{range .items[*].spec.imageDigestMirrors[*]}{.source}{"\n"}{end}'
+nft list table bridge airgap | grep counter                    # on the spokes host
 ```
 
-(Images referenced by their original name are pulled from the mirror through the ImageDigestMirrorSet.)
+Measured on 2026-12-11: Argo CD sync 03:35, BareMetalHost `provisioning` 03:45, Agent `known` 04:08 (after the
+signature fix below), installation 04:12 to 04:47, ClusterGroupUpgrade 04:47 to 05:04 (12 policies, ten minutes of it
+waiting for the Service Mesh images, troubleshooting below). Without both problems: about 1 h 10 from the sync.
 
 ### Step 46. Start again from nothing
 
