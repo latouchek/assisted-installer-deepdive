@@ -24,7 +24,9 @@ REG=$REGISTRY_HOST:8443/$MIRROR_PATH
 # 1. Releases
 for rel in $OKD_RELEASES; do
   for try in $(seq 1 "$TRIES"); do
-    oc adm release mirror -a "$AIRGAP_DIR/auth.json" --max-per-registry=3 \
+    # --keep-manifest-list: the release references some components (the node image of OKD 4.22) by the digest of a
+    # manifest list; without it only the image of the architecture is copied, and the node never finds its image
+    oc adm release mirror -a "$AIRGAP_DIR/auth.json" --max-per-registry=3 --keep-manifest-list=true \
       --from="quay.io/okd/scos-release:$rel" --to="$REG/okd/release" \
       --to-release-image="$REG/okd/release-images:$rel" --print-mirror-instructions=idms > "$W/release-$rel.log" 2>&1
     rc=$?; echo "$(date +%T) release $rel try=$try rc=$rc"
