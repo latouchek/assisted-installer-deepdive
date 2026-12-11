@@ -239,9 +239,11 @@ start_install() { curl -s -X POST "$API/clusters/$CLUSTER_ID/actions/install" | 
 # and the installation stays in 'finalizing'. Apply it as soon as the API answers (idempotent).
 ensure_mirror_catalog() {
   local kc; kc=$(mktemp)
+  # oc create: logs only a real creation ("AlreadyExists" when the CatalogSource is there, nothing when the API
+  # does not answer yet)
   if curl -sf "$API/clusters/$CLUSTER_ID/downloads/credentials?file_name=kubeconfig" -o "$kc" \
-     && ! KUBECONFIG=$kc oc -n openshift-marketplace get catalogsource redhat-operators >/dev/null 2>&1; then
-    KUBECONFIG=$kc oc apply -f "$MDIR/catalog.yaml" >/dev/null 2>&1 && log "CatalogSource redhat-operators (mirror) applied"
+     && KUBECONFIG=$kc oc create -f "$MDIR/catalog.yaml" >/dev/null 2>&1; then
+    log "CatalogSource redhat-operators (mirror) created: the bootstrap had lost it"
   fi
   rm -f "$kc"
 }

@@ -2751,6 +2751,7 @@ nft list table bridge airgap | grep counter                    # on the spokes h
 Measured on 2026-12-11: Argo CD sync 03:35, BareMetalHost `provisioning` 03:45, Agent `known` 04:08 (after the
 signature fix below), installation 04:12 to 04:47, ClusterGroupUpgrade 04:47 to 05:04 (12 policies, ten minutes of it
 waiting for the Service Mesh images, troubleshooting below). Without both problems: about 1 h 10 from the sync.
+Replayed by Hermes from wiped VMs the same day: sync 06:22, `ztp-done` 07:40.
 
 ### Step 46. Start again from nothing
 
@@ -2788,4 +2789,5 @@ creates it before the operators of wave 10 subscribe to it.
 | The spoke console shows its old name and addresses while the BareMetalHost is `inspecting` | Not the old cluster: the Ironic ramdisk with the network of the node | Nothing |
 | Argo CD on an old commit | Gitea mirrors every 10 minutes | `mirror-sync` (Step 44) |
 | `istiod-openshift-gateway` in `openshift-ingress` in `ImagePullBackOff` (`registry.redhat.io/openshift-service-mesh/istio-pilot-rhel9@sha256:...`), OpenShift AI policies stay NonCompliant | The ingress operator deploys the Gateway API of OpenShift AI 3 with Service Mesh images pinned in its code: in no catalog and not in the release | Mirror them (`additionalImages` of `airgap/imageset-spoke.yaml`, digests from `oc -n openshift-ingress get cm -o yaml`), then delete the istiod pod |
+| The Service Mesh images back in `ImagePullBackOff` a few hours after they were copied by hand | Quay removes manifests without a tag | `airgap/copy-image.sh` of the repository (tags `sha256-<digest>`) |
 | ClusterInstance `InProgress`, no InfraEnv image | ClusterImageSet on a release not mirrored | A release of the spoke image set (`skopeo list-tags docker://registry.lab.test:8443/mirror/openshift/release-images`) |

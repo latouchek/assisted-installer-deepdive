@@ -301,6 +301,12 @@ mirrors and the CA to the spokes and takes the ISOs from nginx (part 17 of the Z
 The mirror does not make the installation faster: on a single node the time goes to the operators starting one
 after the other, not to the downloads. It makes it independent of the Internet.
 
+The whole chain was replayed by an agent (Hermes, Kimi K3, skills of this repository) from wiped VMs on
+2026-12-11: hub 50 min (the catalog lost at the end of the bootstrap was put back by `deploy-cluster.sh` alone),
+ZTP hub 9 min, spoke03 from Argo CD sync to `ztp-done` 1 h 18, with no change to the repository. Two incidents
+slowed it, both outside the guide: the hub host rebooted for its package updates, and two images copied by hand
+had been removed by Quay (both in the troubleshooting table).
+
 ## Back to connected
 
 ```bash
@@ -330,4 +336,8 @@ scripts/ai-pod.sh restart
 | Catalog pod `CrashLoopBackOff`: `integrity check failed: cache requires rebuild` | Default marketplace source serving an oc-mirror v2 catalog | A CatalogSource of our own (above) |
 | `installer-N-<node>` pods in `Error` during the installation | API timeouts while the static pods roll out on a single node | Nothing: retried by the operators |
 | `istiod-openshift-gateway` in `openshift-ingress` in `ImagePullBackOff` (`registry.redhat.io/openshift-service-mesh/istio-pilot-rhel9@sha256:...`), OpenShift AI policies stay NonCompliant | The ingress operator deploys the Gateway API of OpenShift AI 3 with Service Mesh images pinned in its code: in no catalog and not in the release | Mirror them (`additionalImages` of `airgap/imageset-spoke.yaml`, digests from `oc -n openshift-ingress get cm -o yaml`), then delete the istiod pod |
+| An image copied into the mirror registry by hand (`skopeo copy ...@sha256:...`) is gone a few hours later: `manifest unknown`, the pod back in `ImagePullBackOff` | Quay removes the manifests that no tag references; oc-mirror tags every image `sha256-<digest>` | `airgap/copy-image.sh <image>@sha256:<digest>` (same tag), and add the image to the image set |
+| ClusterVersion of a new cluster `Progressing` for 10 minutes on `openshift-samples` | The samples operator tests `github.com` first; the boundary drops it | Nothing: after its retries it reports `Available` (`TermsBasedRegistryUnreachable`) and the installation goes on |
+| A host rebooted by itself in the middle of an installation: `systemd-logind: System is rebooting (Rebooting after applying package updates)` | `dnf5-automatic` with `reboot = when-needed` | `reboot = never` in `/etc/dnf/dnf5-plugins/automatic.conf` of the lab hosts; reboot by hand, one host at a time |
+| After a reboot of the hub host, `http://<host>:8090` does not answer | The podman Assisted Installer pod is not a service: it does not start again | `scripts/ai-pod.sh restart configmap-disconnected.yml` (only needed to install a hub; the spokes use the Assisted Installer of the hub) |
 | `WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED` | New node, same address | `ssh-keygen -R <address>` |
