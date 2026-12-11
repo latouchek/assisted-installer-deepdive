@@ -7,9 +7,16 @@
 #   5. PolicyGenerator plugin in Argo CD (hub/argocd-policy-generator-patch.yaml)
 # Each step waits for its result and can be run again. Needs oc logged in to the hub as cluster-admin.
 #
+# Disconnected lab (docs/14-disconnected.md of the repository): with MIRROR_REGISTRY set in config/local.env,
+# the Assisted Installer of the hub takes the RHCOS ISOs from IMAGES_URL and hands the mirrors of
+# ZTP_MIRROR_RESOURCES_DIRS (registries.conf) and the CA of the registry to the spokes (mirrorRegistryRef).
+#
 # Usage: scripts/prepare-hub.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
+REPO_ROOT=$(cd .. && pwd)
+# shellcheck disable=SC1091
+[ -f "$REPO_ROOT/config/lab.env" ] && source "$REPO_ROOT/config/lab.env"
 log() { printf '%s %s\n' "$(date +%T)" "$*"; }
 die() { log "ERROR: $*" >&2; exit 1; }
 # wait_for <timeout-s> <description> <command...>: runs the command every 10 s until it succeeds
@@ -50,7 +57,21 @@ wait_for 300 "default ClusterInstance templates" oc -n open-cluster-management g
 wait_for 900 "TALM operator" csv_ok openshift-operators topology-aware-lifecycle-manager
 
 log "3. Assisted Installer service (AgentServiceConfig)"
-oc apply -f hub/agentserviceconfig.yaml >/dev/null
+if [ -n "${MIRROR_REGISTRY:-}" ]; then
+  for v in ZTP_MIRROR_RESOURCES_DIRS MIRROR_CA_FILE IMAGES_URL; do [ -n "${!v:-}" ] || die "disconnected hub: $v is empty"; done
+  PY=$(command -v python3) || die "python3 with PyYAML needed"
+  regconf=$(mktemp); trap 'rm -f "$regconf"' EXIT
+  "$PY" -I "$REPO_ROOT/scripts/lib/mirror.py" registries-conf "$ZTP_MIRROR_RESOURCES_DIRS" > "$regconf"
+  # The ConfigMap must be in the namespace of the AgentServiceConfig, with the label app=assisted-service
+  oc -n multicluster-engine create configmap mirror-registry-config --from-file=registries.conf="$regconf" \
+    --from-file=ca-bundle.crt="$MIRROR_CA_FILE" --dry-run=client -o yaml \
+    | oc label --local -f - app=assisted-service -o yaml | oc apply -f - >/dev/null
+  sed "s#https://mirror.openshift.com#${IMAGES_URL%/}#" hub/agentserviceconfig.yaml | oc apply -f - >/dev/null
+  oc patch agentserviceconfig agent --type merge -p '{"spec":{"mirrorRegistryRef":{"name":"mirror-registry-config"}}}' >/dev/null
+  log "   disconnected: ISOs from $IMAGES_URL, mirrors of $(grep -c '^\[\[registry\]\]' "$regconf") sources handed to the spokes"
+else
+  oc apply -f hub/agentserviceconfig.yaml >/dev/null
+fi
 wait_for 900 "assisted-service" oc -n multicluster-engine rollout status deployment/assisted-service --timeout=10s
 wait_for 900 "assisted-image-service" oc -n multicluster-engine rollout status statefulset/assisted-image-service --timeout=10s
 
@@ -60,11 +81,15 @@ wait_for 900 "metal3 (Ironic, bare metal operator)" oc -n openshift-machine-api 
 
 log "5. PolicyGenerator plugin in Argo CD"
 acm=$(oc -n open-cluster-management get subscriptions.operators.coreos.com advanced-cluster-management -o jsonpath='{.status.installedCSV}')
-tag=v$(echo "$acm" | sed -E 's/.*\.v([0-9]+\.[0-9]+).*/\1/')       # advanced-cluster-management.v2.16.1 -> v2.16
+# The image of the ACM release installed, by digest, from the relatedImages of its CSV: a digest is redirected to
+# a mirror registry (ImageDigestMirrorSet), a tag is not. Fallback: the tag of the minor version.
+img=$(oc -n open-cluster-management get csv "$acm" -o json \
+  | jq -r '[.spec.relatedImages[]?.image | select(test("/multicluster-operators-subscription-rhel9@sha256:"))][0] // empty')
+[ -n "$img" ] || img=registry.redhat.io/rhacm2/multicluster-operators-subscription-rhel9:v$(echo "$acm" | sed -E 's/.*\.v([0-9]+\.[0-9]+).*/\1/')
 wait_for 600 "Argo CD instance openshift-gitops" oc -n openshift-gitops get argocd openshift-gitops
 oc -n openshift-gitops patch argocd openshift-gitops --type merge \
-  --patch "$(sed "s/ACM_IMAGE_TAG/$tag/" hub/argocd-policy-generator-patch.yaml)" >/dev/null
-log "   plugin image tag $tag ($acm)"
+  --patch "$(sed "s#registry.redhat.io/rhacm2/multicluster-operators-subscription-rhel9:ACM_IMAGE_TAG#$img#" hub/argocd-policy-generator-patch.yaml)" >/dev/null
+log "   plugin image $img ($acm)"
 wait_for 600 "Argo CD repo server with the plugin" bash -c \
   'oc -n openshift-gitops get deployment openshift-gitops-repo-server -o jsonpath="{.spec.template.spec.initContainers[*].name}" | grep -q policy-generator-install &&
    oc -n openshift-gitops rollout status deployment/openshift-gitops-repo-server --timeout=10s'

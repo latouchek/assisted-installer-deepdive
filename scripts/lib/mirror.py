@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Mirror settings of a disconnected installation, read from the cluster-resources folder oc-mirror writes
-(idms-*.yaml, itms-*.yaml, cs-*.yaml). Used by deploy-cluster.sh and ai-pod.sh (docs/14-disconnected.md).
+(idms-*.yaml, itms-*.yaml, cs-*.yaml). Used by deploy-cluster.sh, ai-pod.sh and ztp/scripts/prepare-hub.sh
+(docs/14-disconnected.md). <dir> may list several folders separated by ':' (the image sets of a hub and of
+its spokes), for registries-conf and digest-sources.
 
   mirror.py registries-conf <dir>        registries.conf for the discovery ISO and assisted-service
   mirror.py digest-sources <dir>         imageDigestSources of install-config.yaml, as JSON
@@ -22,10 +24,11 @@ def documents(pattern):
 def mirror_map(folder, prefix, key):
     """{source: [mirrors]} of every ImageDigestMirrorSet (idms) or ImageTagMirrorSet (itms) of the folder."""
     result = {}
-    for doc in documents(f"{folder}/{prefix}-*.yaml"):
-        for entry in doc.get("spec", {}).get(key, []):
-            mirrors = result.setdefault(entry["source"], [])
-            mirrors += [m for m in entry.get("mirrors", []) if m not in mirrors]
+    for one in folder.split(":"):
+        for doc in documents(f"{one}/{prefix}-*.yaml"):
+            for entry in doc.get("spec", {}).get(key, []):
+                mirrors = result.setdefault(entry["source"], [])
+                mirrors += [m for m in entry.get("mirrors", []) if m not in mirrors]
     return result
 
 
