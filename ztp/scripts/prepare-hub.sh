@@ -104,6 +104,14 @@ wait_for 1800 "MultiClusterHub Running" \
 wait_for 600 "ClusterInstance API (SiteConfig operator)" oc get crd clusterinstances.siteconfig.open-cluster-management.io
 wait_for 300 "default ClusterInstance templates" oc -n open-cluster-management get configmap ai-cluster-templates-v1 ai-node-templates-v1
 wait_for 900 "TALM operator ($TALM_PKG)" csv_ok openshift-operators $TALM_PKG
+if [ "$HUB_FLAVOR" = okd ]; then
+  # Image service able to read the EROFS root of CentOS Stream 10 CoreOS ISOs (hub-okd/image-overrides.yaml)
+  mce_ns=$(oc get multiclusterengine -o jsonpath='{.items[0].spec.targetNamespace}')
+  oc -n "$mce_ns" apply -f hub-okd/image-overrides.yaml >/dev/null
+  oc annotate multiclusterengine multiclusterengine --overwrite \
+    installer.multicluster.openshift.io/image-overrides-configmap=okd-image-overrides >/dev/null
+  log "   image overrides of the engine: assisted-image-service of the Assisted Installer project"
+fi
 
 log "3. Assisted Installer service (AgentServiceConfig)"
 # Namespace of the multicluster engine: multicluster-engine (MCE), stolostron-engine (community, OKD)
