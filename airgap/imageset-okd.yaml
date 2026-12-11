@@ -1,0 +1,17 @@
+# Images of the OKD lab (ztp/README.md part 18), besides the OKD releases (airgap/mirror-okd.sh copies them with
+# oc adm release mirror: oc-mirror's type okd reads an update graph endpoint that answers 503).
+#  - the operator catalog of the lab (ztp/okd/catalog, built by ztp/scripts/build-okd-catalog.sh into the registry):
+#    all its packages, oc-mirror copies the images of their bundles;
+#  - the images outside any catalog: LVM Storage upstream (manifests/okd/lvms-operator.yaml), NooBaa and its database
+#    (ztp/policies-okd/source-crs/s3), the image service of the Assisted Installer project (ztp/hub-okd/image-overrides.yaml).
+kind: ImageSetConfiguration
+apiVersion: mirror.openshift.io/v2alpha1
+mirror:
+  operators:
+    - catalog: registry.lab.test:8443/mirror/okd/okd-lab-operators:v1
+  additionalImages:
+    - name: quay.io/lvms_dev/lvms-operator@sha256:61ee853baeb0476d83e5e0b21199e004f9cef0e76de79202bb9f1976e5e7bec0
+    - name: quay.io/noobaa/noobaa-operator:6.0-20261123
+    - name: quay.io/noobaa/noobaa-core:6.0-20261123
+    - name: quay.io/sclorg/postgresql-16-c10s:latest
+    - name: quay.io/edge-infrastructure/assisted-image-service@sha256:b444b9571ad40e8d753ded64200416e1e90a5dd6fafe93f188057cdea8e1112f
