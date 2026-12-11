@@ -1,0 +1,65 @@
+# Assisted Installer pod of a disconnected lab (docs/14-disconnected.md): pod.yml with
+#  - every image from the mirror registry (scripts/ai-pod.sh fills in @MIRROR_REGISTRY@);
+#  - hostAliases: podman containers ask the DNS server of the host's uplink, which may not know the lab names;
+#  - the registries.conf and the CA of the mirror mounted in the service container: it inspects the release
+#    images in the mirror (keys registries.conf and tls-ca-bundle.pem of configmap-disconnected.yml).
+# The PostgreSQL image is the Red Hat build (rhel9/postgresql-16): the CentOS Stream one of pod.yml is an
+# OCI index that some registries refuse to store as is. Same variables (POSTGRESQL_*).
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    app: assisted-installer
+  name: assisted-installer
+spec:
+  hostAliases:
+  - ip: "@MIRROR_HOST_IP@"
+    hostnames: [@MIRROR_HOSTNAMES@]
+  containers:
+  - args:
+    - run-postgresql
+    image: @MIRROR_REGISTRY@/rhel9/postgresql-16:latest
+    imagePullPolicy: Always
+    name: db
+    envFrom:
+    - configMapRef:
+        name: config
+  - image: @MIRROR_REGISTRY@/edge-infrastructure/assisted-installer-ui:latest
+    imagePullPolicy: Always
+    name: ui
+    ports:
+    - hostPort: 8080
+    envFrom:
+    - configMapRef:
+        name: config
+  - image: @MIRROR_REGISTRY@/edge-infrastructure/assisted-image-service:latest
+    imagePullPolicy: Always
+    name: image-service
+    ports:
+    - hostPort: 8888
+    envFrom:
+    - configMapRef:
+        name: config
+  - image: @MIRROR_REGISTRY@/edge-infrastructure/assisted-service:latest
+    imagePullPolicy: Always
+    name: service
+    ports:
+    - hostPort: 8090
+    envFrom:
+    - configMapRef:
+        name: config
+    volumeMounts:
+    - mountPath: /etc/containers
+      name: mirror-registry-config
+    - mountPath: /etc/pki/ca-trust/extracted/pem
+      name: mirror-registry-config
+  volumes:
+  - name: mirror-registry-config
+    configMap:
+      name: config
+      items:
+      - key: registries.conf
+        path: registries.conf
+      - key: tls-ca-bundle.pem
+        path: tls-ca-bundle.pem
+  restartPolicy: Never
