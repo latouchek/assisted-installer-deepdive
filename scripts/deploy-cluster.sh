@@ -234,6 +234,17 @@ done
 
 #### 7. Installation ####
 start_install() { curl -s -X POST "$API/clusters/$CLUSTER_ID/actions/install" | jq -r '"install: \(.status) - \(.status_info)"'; }
+# Disconnected: on a single node the bootstrap can end before OLM has created the CatalogSource kind, and the
+# manifest of the mirrored catalog is then dropped. The operators of OLM_OPERATORS (LVM Storage...) wait for it,
+# and the installation stays in 'finalizing'. Apply it as soon as the API answers (idempotent).
+ensure_mirror_catalog() {
+  local kc; kc=$(mktemp)
+  if curl -sf "$API/clusters/$CLUSTER_ID/downloads/credentials?file_name=kubeconfig" -o "$kc" \
+     && ! KUBECONFIG=$kc oc -n openshift-marketplace get catalogsource redhat-operators >/dev/null 2>&1; then
+    KUBECONFIG=$kc oc apply -f "$MDIR/catalog.yaml" >/dev/null 2>&1 && log "CatalogSource redhat-operators (mirror) applied"
+  fi
+  rm -f "$kc"
+}
 start_install
 log "Installation in progress (timeout 120 min)..."
 LAST=""; RETRIES=0
@@ -242,6 +253,7 @@ for i in $(seq 1 240); do
   CSTATUS=$(jq -r .status <<<"$C")
   CUR="$CSTATUS | $(jq -r '.progress.total_percentage // 0' <<<"$C")% | $(jq -r .status_info <<<"$C")"
   [ "$CUR" != "$LAST" ] && log "$CUR" && LAST=$CUR
+  [ -n "$MIRROR_RESOURCES_DIR" ] && [ "$CSTATUS" = finalizing ] && ensure_mirror_catalog
   case "$CSTATUS" in
     installed) break ;;
     error|cancelled) die "installation failed: $(jq -r .status_info <<<"$C")" ;;
