@@ -47,8 +47,9 @@ csv_ok() {   # csv_ok <namespace> <package>: the CSV of the package's Subscripti
 oc whoami >/dev/null 2>&1 || die "oc is not logged in (KUBECONFIG)"
 HUB_FLAVOR=${HUB_FLAVOR:-auto}
 if [ "$HUB_FLAVOR" = auto ]; then
-  case "$(oc get clusterversion version -o jsonpath='{.status.desired.image}')" in
-    quay.io/okd/*) HUB_FLAVOR=okd ;; *) HUB_FLAVOR=ocp ;;
+  # OKD: version x.y.z-okd-scos.n, release image quay.io/okd/... or its mirror .../okd/... (disconnected)
+  case "$(oc get clusterversion version -o jsonpath='{.status.desired.version} {.status.desired.image}')" in
+    *-okd-*|*/okd/*) HUB_FLAVOR=okd ;; *) HUB_FLAVOR=ocp ;;
   esac
 fi
 case "$HUB_FLAVOR" in
