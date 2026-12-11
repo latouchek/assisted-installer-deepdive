@@ -69,7 +69,9 @@ up() {
 
 down() {
   log "Stopping the Assisted Installer (it forgets every cluster it holds)"
-  podman play kube --down "$POD" >/dev/null 2>&1 || true
+  # pod.yml in every case: same pod name, and pod-disconnected.yml cannot be read before it is filled in
+  podman play kube --down "$REPO_DIR/assisted-installer/pod.yml" >/dev/null 2>&1 || true
+  ! podman pod exists assisted-installer || die "the pod assisted-installer is still there: podman pod rm -f assisted-installer"
 }
 
 render() {
