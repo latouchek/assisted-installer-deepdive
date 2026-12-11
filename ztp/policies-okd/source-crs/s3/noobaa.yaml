@@ -1,0 +1,23 @@
+# NooBaa system of the OKD spokes: S3 object storage on LVM Storage, as the standalone Multicloud Object Gateway of
+# OpenShift (policies/source-crs/odf-mcg). No dbSpec: the standalone database (StatefulSet), no CloudNativePG.
+# Single node: no core high availability, no LoadBalancer Service (no MetalLB); the S3 endpoint is the Service s3 and
+# the Route s3. Default backing store: pv-pool on lvms-vg1. Buckets: ObjectBucketClaim, StorageClass
+# openshift-storage.noobaa.io (same name as on OpenShift).
+apiVersion: noobaa.io/v1alpha1
+kind: NooBaa
+metadata:
+  name: noobaa
+  namespace: openshift-storage
+spec:
+  image: quay.io/noobaa/noobaa-core:6.0-20261123
+  dbImage: quay.io/sclorg/postgresql-16-c10s:latest
+  dbType: postgres
+  dbStorageClass: lvms-vg1
+  dbVolumeResources:
+    requests:
+      storage: 10Gi
+  pvPoolDefaultStorageClass: lvms-vg1
+  disableLoadBalancerService: true
+  disableCoreHA: true
+status:
+  phase: Ready                     # check: compliant once the system and its default backing store are ready

@@ -1,5 +1,6 @@
 # Policies of the OKD spokes labelled ztp-profile=okd-odh (part 18): the OKD counterparts of sno-odh.yaml, with
-# the catalog of the lab in the first wave (OKD has no Red Hat catalog), LVM Storage upstream and Open Data Hub 2.35.
+# the catalog of the lab in the first wave (OKD has no Red Hat catalog), LVM Storage upstream, Open Data Hub 2.35 and
+# NooBaa upstream for S3.
 # Same rules: "inform" policies, applied in enforce mode by TALM wave after wave, "status" fields as checks.
 apiVersion: policy.open-cluster-management.io/v1
 kind: PolicyGenerator
@@ -45,3 +46,14 @@ policies:
       ran.openshift.io/ztp-deploy-wave: "40"
     manifests:
       - path: source-crs/odh/datasciencecluster.yaml
+  # S3 object storage: NooBaa upstream (ODF is a Red Hat product), standalone, on LVM Storage
+  - name: okd-odh-s3-operator
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "50"
+    manifests:
+      - path: source-crs/s3/noobaa-operator.yaml
+  - name: okd-odh-s3
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "60"
+    manifests:
+      - path: source-crs/s3/noobaa.yaml
