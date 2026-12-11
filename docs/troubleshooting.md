@@ -1,6 +1,11 @@
 # Troubleshooting
 
-Problems met on this lab, as **symptom → cause → fix**. First reflexes:
+Problems met on this lab, as **symptom → cause → fix**.
+
+A disconnected lab (mirror registry, oc-mirror, catalog, discovery ISO from the mirror) has its own table at the
+end of [docs/14-disconnected.md](14-disconnected.md#troubleshooting).
+
+First reflexes:
 
 ```bash
 source config/lab.env && source config/sno.env     # or compact.env

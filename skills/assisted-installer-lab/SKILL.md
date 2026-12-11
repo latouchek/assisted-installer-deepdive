@@ -1,7 +1,7 @@
 ---
 name: assisted-installer-lab
-description: "Deploy, check and destroy OpenShift clusters on a local KVM lab with a podman Assisted Installer and its REST API: Single Node OpenShift or a compact 3-node cluster, operators at install time or day 2, OpenShift AI with S3 object storage (ODF MCG on SNO, full ODF on the compact cluster). Use when asked to deploy/redeploy/destroy an SNO or compact cluster, install an operator, set up OpenShift AI or S3, show or run the Assisted Installer API calls by hand, or debug an installation."
-version: 2.5.0
+description: "Deploy, check and destroy OpenShift clusters on a local KVM lab with a podman Assisted Installer and its REST API: Single Node OpenShift or a compact 3-node cluster, operators at install time or day 2, OpenShift AI with S3 object storage (ODF MCG on SNO, full ODF on the compact cluster), disconnected (air-gapped) installations from a mirror registry. Use when asked to deploy/redeploy/destroy an SNO or compact cluster, install an operator, set up OpenShift AI or S3, show or run the Assisted Installer API calls by hand, or debug an installation."
+version: 2.6.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -37,6 +37,7 @@ Run everything from `$REPO_DIR`, as root.
 | SNO hub (`sno-hub`) | same cluster and VM as SNO, OpenShift 5.0 (`HUB_OCP_VERSION`), 16 vCPU / 48 GiB, `lvm` only: the hub of the GitOps ZTP guide (`ztp/` of this repository, skill `ztp-lab`, `docs/12-sno-hub.md`) |
 | Compact | `compact.lab.test`, API VIP `.20`, Ingress VIP `.21`, `compact-master0..2` = `.22-.24`, 3 × 8 vCPU / 24 GiB |
 | Compact AI (`compact-ai`) | same cluster and VMs as Compact, 3 × 12 vCPU / 40 GiB (memory overcommit on this host), `odf` (+ `lso`), OpenShift AI on day 2, no CNV |
+| Disconnected lab (`docs/14-disconnected.md`) | On when `MIRROR_RESOURCES_DIR` is set in `config/local.env` (hub host 192.168.8.80 today): Quay `registry.lab.test:8443/mirror`, RHCOS ISOs `http://images.lab.test`, Gitea `http://git.lab.test:3000`, CA `/opt/airgap/ca/lab-ca.pem`, credentials `/opt/airgap/auth.json` (= `PULL_SECRET_FILE`), oc-mirror resources `/opt/airgap/cluster-resources/{hub,spoke}`. The VMs reach the LAN only (`airgap/airgap-boundary.sh status`): only mirrored releases install (`skopeo list-tags docker://registry.lab.test:8443/mirror/openshift/release-images`) |
 | Credentials | `$REPO_DIR/kube/config-<cluster>`, `$REPO_DIR/credentials/pwd-<cluster>` (never print the password). The same folders hold the credentials of the spoke clusters that the hub installs with GitOps ZTP (`kube/config-spoke03`...), written by `scripts/spoke-credentials.sh` of `ztp/`sitory (skill `ztp-lab`). `destroy-cluster.sh` only removes the files of its own cluster; the files of a spoke go with `ztp/scripts/spoke-credentials.sh <spoke> --remove` |
 
 The host cannot run the SNO and the compact cluster at the same time (RAM). `compact` and `compact-ai` are
@@ -64,7 +65,11 @@ ask before editing `/etc`.
 ### 1. Assisted Installer (if `curl -s -o /dev/null -w '%{http_code}' $AI_URL/ready` ≠ 200)
 ```bash
 scripts/ai-pod.sh restart        # = podman play kube --down / --configmap configmap.yml, SERVICE_BASE_URL from AI_URL
+scripts/ai-pod.sh restart configmap-disconnected.yml   # disconnected lab (MIRROR_RESOURCES_DIR set): pod and images from the mirror
 ```
+Disconnected lab: always `configmap-disconnected.yml` (the plain one pulls from quay.io and the VMs could not use
+it); `scripts/ai-pod.sh render configmap-disconnected.yml` writes the filled-in files to `assisted-installer/rendered/`
+to check them; `openshift-versions` lists only the mirrored releases (4.22.22, 5.0.1).
 No persistent volume, on purpose: never switch to one. Wait for `http://127.0.0.1:8888/health` = 200.
 Versions: `OS_IMAGES` / `RELEASE_IMAGES` in `configmap.yml` (short lists, one `"default": true`), rebuilt from
 mirror.openshift.com by `scripts/update-ai-versions.sh [-n] [-d x.y] [minor...]`; `--restart` restarts the pod and
@@ -120,6 +125,10 @@ With a full ODF (`compact-ai`) it uses its MCG; otherwise ODF MCG standalone on 
 `scripts/destroy-cluster.sh <sno|sno-ai|compact|compact-ai> --dry-run` (show), then `-y`. VMs + disks, cluster and
 infra-env in the Assisted Installer, ISO, kubeconfig, password. The Assisted Installer pod stays.
 
+### 6b. Wipe the whole lab (hub and spokes)
+From `ztp/` on the spokes host: `scripts/wipe-lab.sh --dry-run`, then without it (asks; `-y` only if the user asked to
+wipe). Keeps the Assisted Installer, the mirror registry, Gitea, the network and DNS.
+
 ### 7. Manual mode: the user wants to see or run the API calls
 `docs/02-sno.md` and `docs/03-compact.md` give every curl of a deployment in order, `docs/01-api-basics.md`
 the read calls (status, validations, events), `docs/04-operators.md` the operator calls (Assisted
@@ -127,6 +136,18 @@ Installer and Kubernetes API), `docs/06-destroy.md` the deletion. When asked to 
 to explain a step: `source config/lab.env && source config/<topology>.env`, then show and run the
 curl of that step from the docs, one step at a time, and show the relevant part of the response.
 Delete temporary JSON files that contain the pull secret.
+
+### 8. Disconnected lab (`docs/14-disconnected.md`)
+- Services up: `curl -s https://registry.lab.test:8443/health/instance`, `curl -s http://images.lab.test/healthz`,
+  `curl -s -o /dev/null -w '%{http_code}' http://git.lab.test:3000/api/healthz`; `airgap/airgap-boundary.sh status` on each host.
+- Deploy as usual (`scripts/deploy-sno-hub.sh`): `deploy-cluster.sh` adds the mirror to the install-config, the
+  discovery ISO and the manifests, and logs `install-config: N mirrored sources` and `Manifest added: openshift/99-mirror-*`.
+  Missing lines mean `config/local.env` does not set `MIRROR_RESOURCES_DIR`: stop and report.
+- Check after the installation: `oc -n openshift-marketplace get catalogsource` (`redhat-operators`, image on the
+  mirror, `READY`), `oc get operatorhub cluster -o jsonpath='{.spec}'` (`disableAllDefaultSources: true`), every pod
+  image from `registry.lab.test:8443` or the release digests.
+- Mirroring (`airgap/mirror.sh`), the services (`airgap/setup-*.sh`) and the boundary (`airgap-boundary.sh on|off`)
+  are host operations of several hours or that change the network: only when the user asks.
 
 ## Rules
 - Ask for confirmation before any destruction, or before editing host files, unless the user explicitly asked for it.
@@ -142,6 +163,9 @@ Delete temporary JSON files that contain the pull secret.
   timestamps to make a check or an operator pass: it hides the cause and leaves the cluster lying about its
   state. Fix the cause (`docs/troubleshooting.md`, `scripts/day2.sh`), or stop and report.
 - Do not patch or restart cluster components outside the documented fixes without asking first.
+- Disconnected lab: never turn the boundary off, delete images of the mirror registry or remove `/opt/airgap` without
+  the user asking. A pull error is a missing image or mirror setting to report (`docs/14-disconnected.md`,
+  troubleshooting), not a reason to give the VMs the Internet.
 
 ## References (in the repo)
 - `docs/00-lab-setup.md` host, network, DNS, NTP, Assisted Installer pod
@@ -155,5 +179,6 @@ Delete temporary JSON files that contain the pull secret.
 - `docs/09-openshift-versions.md` choosing the OpenShift version, updating the versions and the Assisted Installer
 - `docs/10-ovs-vlans.md` Open vSwitch trunk, simulated VLANs, VLAN networks on the SNO bond
 - `docs/11-okd-sno.md` OKD: release, SCOS ISO, policy.json fix, community operators
+- `docs/14-disconnected.md` disconnected lab: services, mirror, boundary, hub from the mirror, its troubleshooting
 - `docs/troubleshooting.md` problems already met and their fixes
 - `README.md` (this directory) user guide: install the skill, example prompts
