@@ -772,6 +772,7 @@ In the order of this guide:
 | [12-sno-hub](docs/12-sno-hub.md) | A smaller SNO used as the hub that installs other clusters with GitOps ZTP |
 | [13-lab-subnet](docs/13-lab-subnet.md) | Another lab subnet, or lab-net bridged on the LAN: VMs with LAN addresses, clusters spread over several hosts |
 | [14-disconnected](docs/14-disconnected.md) | A disconnected lab: mirror registry, RHCOS image server, Git mirror, the VMs kept on the LAN, the hub installed from the mirror |
+| [15-web-consoles](docs/15-web-consoles.md) | The web consoles of the lab: every address and login (hub, Fleet management, Argo CD, spokes, OpenShift AI, Quay, Gitea), with screenshots |
 | [troubleshooting](docs/troubleshooting.md) | Problems met and their fixes |
 
 Repository layout:

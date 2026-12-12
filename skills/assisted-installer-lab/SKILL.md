@@ -1,7 +1,7 @@
 ---
 name: assisted-installer-lab
 description: "Deploy, check and destroy OpenShift clusters on a local KVM lab with a podman Assisted Installer and its REST API: Single Node OpenShift or a compact 3-node cluster, operators at install time or day 2, OpenShift AI with S3 object storage (ODF MCG on SNO, full ODF on the compact cluster), disconnected (air-gapped) installations from a mirror registry. Use when asked to deploy/redeploy/destroy an SNO or compact cluster, install an operator, set up OpenShift AI or S3, show or run the Assisted Installer API calls by hand, or debug an installation."
-version: 2.7.0
+version: 2.7.1
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -180,6 +180,7 @@ Delete temporary JSON files that contain the pull secret.
 - `docs/09-openshift-versions.md` choosing the OpenShift version, updating the versions and the Assisted Installer
 - `docs/10-ovs-vlans.md` Open vSwitch trunk, simulated VLANs, VLAN networks on the SNO bond
 - `docs/11-okd-sno.md` OKD: release, SCOS ISO, policy.json fix, community operators
+- `docs/15-web-consoles.md` web consoles of the lab: addresses, logins, screenshots
 - `docs/14-disconnected.md` disconnected lab: services, mirror, boundary, hub from the mirror, its troubleshooting
 - `docs/troubleshooting.md` problems already met and their fixes
 - `README.md` (this directory) user guide: install the skill, example prompts

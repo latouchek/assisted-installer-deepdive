@@ -1,7 +1,7 @@
 ---
 name: ztp-lab
 description: "Install, replace, watch, debug and remove OpenShift spoke clusters, their configuration and their workloads with GitOps Zero Touch Provisioning on the local KVM lab: a SNO hub (ACM, MCE, SiteConfig, TALM, OpenShift GitOps) installs spokes described in Git (ClusterInstance) on libvirt VMs whose BMC is emulated by sushy-tools, then applies their configuration with PolicyGenerator policies in TALM waves (LVM Storage, OpenShift AI or Open Data Hub, S3 object storage), connected or disconnected (mirror registry, Gitea, no Internet for the VMs), with OpenShift or with OKD only (stolostron, Open Data Hub, NooBaa). Use when asked to prepare the ZTP hub, add/replace/remove a spoke, change a spoke's version or configuration, follow or debug a ZTP installation, check policies, or create OpenShift AI projects, connections and workbenches on a spoke through the API."
-version: 2.3.0
+version: 2.3.1
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -271,6 +271,8 @@ Kubernetes API of the spoke, then an S3 PUT/GET from the workbench. Connection a
   off, never point the cluster back at quay.io or GitHub, never delete images of the mirror registry.
 
 ## References (in the repo)
+- deepdive `docs/15-web-consoles.md`: every web address of the lab with its login and where the password is (give
+  these to a user who asks how to reach a console; never print a password)
 - `docs/rag-on-openshift-ai.md`: how the RAG of OpenShift AI works (OGX, KServe/vLLM, pgvector, Docling, KFP, Gen AI
   Studio, TrustyAI; ingestion and question flows; lessons of the Technology Preview)
 - `README.md` parts 1-2 (concepts, lab), 3 (hub), 4-5 (bare metal, ClusterInstance), 6 (policies, TALM),

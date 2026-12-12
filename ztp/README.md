@@ -2621,7 +2621,7 @@ From the laptop, with the DNS of Step 38:
 | OpenShift AI, spoke03 | `https://rh-ai.apps.spoke03.lab.test` |
 
 The `kubeadmin` passwords are in `credentials/pwd-hub-cluster` and `credentials/pwd-spoke03` of the deepdive
-repository, on the spokes host. The workloads need the key of the external model (Step 22), once per
+repository, on the spokes host. Every console of the lab, with screenshots: [docs/15-web-consoles.md](../docs/15-web-consoles.md). The workloads need the key of the external model (Step 22), once per
 namespace: `scripts/llm-key-secret.sh spoke03 rhoai-demo` and `scripts/llm-key-secret.sh spoke03 rag-demo`.
 
 ---
@@ -2876,7 +2876,7 @@ The web consoles, as on the OpenShift hub:
 | OKD console, Fleet management perspective | `https://console-openshift-console.apps.hub-cluster.lab.test` | `kubeadmin` |
 | Argo CD | `https://openshift-gitops-server-openshift-gitops.apps.hub-cluster.lab.test` | LOG IN VIA OPENSHIFT, `kubeadmin` (group `system:cluster-admins` = Argo CD admin) |
 
-Neither comes ready-made with the community operators; `prepare-hub.sh` adds what is missing:
+What they look like: [docs/15-web-consoles.md](../docs/15-web-consoles.md). Neither comes ready-made with the community operators; `prepare-hub.sh` adds what is missing:
 
 - **Fleet management.** The console plugins of stolostron 0.8.2 use PatternFly 5, and the OKD 5.0 console has
   PatternFly 6 only: without the plugins of the 5.0 line (`hub-okd/acm-image-overrides.yaml`,
