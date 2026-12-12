@@ -1,14 +1,14 @@
 ---
 name: ztp-lab
-description: "Install, replace, watch, debug and remove OpenShift spoke clusters, their configuration and their workloads with GitOps Zero Touch Provisioning on the local KVM lab: a SNO hub (ACM, MCE, SiteConfig, TALM, OpenShift GitOps) installs spokes described in Git (ClusterInstance) on libvirt VMs whose BMC is emulated by sushy-tools, then applies their configuration with PolicyGenerator policies in TALM waves (LVM Storage, OpenShift AI or Open Data Hub, S3 object storage), connected or disconnected (mirror registry, Gitea, no Internet for the VMs). Use when asked to prepare the ZTP hub, add/replace/remove a spoke, change a spoke's version or configuration, follow or debug a ZTP installation, check policies, or create OpenShift AI projects, connections and workbenches on a spoke through the API."
-version: 2.1.0
+description: "Install, replace, watch, debug and remove OpenShift spoke clusters, their configuration and their workloads with GitOps Zero Touch Provisioning on the local KVM lab: a SNO hub (ACM, MCE, SiteConfig, TALM, OpenShift GitOps) installs spokes described in Git (ClusterInstance) on libvirt VMs whose BMC is emulated by sushy-tools, then applies their configuration with PolicyGenerator policies in TALM waves (LVM Storage, OpenShift AI or Open Data Hub, S3 object storage), connected or disconnected (mirror registry, Gitea, no Internet for the VMs), with OpenShift or with OKD only (stolostron, Open Data Hub, NooBaa). Use when asked to prepare the ZTP hub, add/replace/remove a spoke, change a spoke's version or configuration, follow or debug a ZTP installation, check policies, or create OpenShift AI projects, connections and workbenches on a spoke through the API."
+version: 2.2.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
   commands: [oc, terraform, virsh, curl, jq, git, dig, htpasswd, podman]
 metadata:
   hermes:
-    tags: [OpenShift, ZTP, GitOps, ACM, MCE, SiteConfig, ClusterInstance, TALM, PolicyGenerator, ArgoCD, metal3, Redfish, sushy-tools, KVM, OpenShiftAI, RHOAI, ODF, NooBaa, S3]
+    tags: [OpenShift, ZTP, GitOps, ACM, MCE, SiteConfig, ClusterInstance, TALM, PolicyGenerator, ArgoCD, metal3, Redfish, sushy-tools, KVM, OpenShiftAI, RHOAI, ODF, NooBaa, S3, OKD, stolostron, OpenDataHub]
     category: devops
     related_skills: [assisted-installer-lab]
 ---
@@ -86,6 +86,24 @@ Provisioning, PolicyGenerator plugin in Argo CD. Then `scripts/bootstrap-gitops.
 6. Start again from nothing: `scripts/wipe-lab.sh --dry-run`, then `scripts/wipe-lab.sh -y` only if the user asked for a
    wipe. It keeps the mirror, Gitea, the network and DNS; the spoke VM must then be created again (procedure 2, step 1,
    and `lab/setup-sushy.sh` for its new UUID).
+
+### 1c. The same lab with OKD (README part 18)
+OKD only, no Red Hat product: hub OKD 5.0.0-okd-scos.10 (`scripts/deploy-sno-okd-hub.sh` with the Assisted Installer
+started from `configmap-okd.yml`, or `configmap-okd-disconnected.yml`), spoke03 OKD 4.22.0-okd-scos.10.
+1. Catalog of the lab: `scripts/build-okd-catalog.sh` (opm, public bundles: stolostron 0.8.2, TALM upstream,
+   argocd-operator, Open Data Hub 2.35, NMState) → `registry.lab.test:8443/mirror/okd/okd-lab-operators:v1`.
+2. `scripts/prepare-hub.sh`: detects OKD from the version (`*-okd-*`) and uses `hub-okd/` (catalog, CA of the
+   registry, ArgoCD instance `openshift-gitops`, image override of the image service for the EROFS root of SCOS).
+   Engine namespace `stolostron-engine`, not `multicluster-engine`.
+3. Spoke pull secret `/opt/airgap/okd-auth.json` (`fake` + the registry of the lab), then
+   `SITECONFIG_PATH=ztp/siteconfig-okd POLICIES_PATH=ztp/policies-okd scripts/bootstrap-gitops.sh main`
+   (disconnected: `GIT_REPO=http://git.lab.test:3000/...` and `ztp/siteconfig-okd-disconnected`).
+   Labels `ztp-profile=okd-odh`, `ztp-network=okd-bond2-trunk`; 10 policies (LVMS upstream, ODH 2.35, NooBaa 6.0, NMState).
+4. Disconnected: `airgap/mirror-okd.sh` (releases with `oc adm release mirror --keep-manifest-list`, catalog and
+   `airgap/imageset-okd.yaml`), `SCOS_ISOS=... airgap/setup-images.sh`, OKD block of `config/local.env` of the hub
+   host (`MIRROR_RESOURCES_DIR=/opt/airgap/cluster-resources/okd`, `MIRROR_AUTH_FILE=/opt/airgap/okd-auth.json`).
+Checks: DSC `Ready` (Open Data Hub 2.35.0), `noobaa` `Ready`, an ObjectBucketClaim on `openshift-storage.noobaa.io`
+bound. Known issues and fixes: README part 18 troubleshooting table (read it before debugging an OKD spoke).
 
 ### 2. Add a spoke (README parts 4, 5, 8)
 1. VM: `terraform -chdir=lab/terraform/spoke workspace select -or-create <spoke>` then
@@ -254,6 +272,6 @@ Kubernetes API of the spoke, then an S3 PUT/GET from the workbench. Connection a
   7 (first spoke), 8 (replace a spoke, S3 object storage), 9 (spoke with the network of the hub: bond, VLAN,
   secondary NIC), 10 (workloads from Git, external model, OpenShift AI through the API),
   11 (RAG application), 12 (monitor and debug), 13 (living with Git), 14 (troubleshooting), 15 (this skill),
-  16 (two hosts, ports between hub and spoke), 17 (disconnected lab; deepdive `docs/14-disconnected.md`);
+  16 (two hosts, ports between hub and spoke), 17 (disconnected lab; deepdive `docs/14-disconnected.md`), 18 (the same lab with OKD);
   workloads/ = the third layer (parts 10, 11)
 - `skills/ztp-lab/README.md` user guide of this skill

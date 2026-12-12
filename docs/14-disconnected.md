@@ -301,6 +301,13 @@ mirrors and the CA to the spokes and takes the ISOs from nginx (part 17 of the Z
 The mirror does not make the installation faster: on a single node the time goes to the operators starting one
 after the other, not to the downloads. It makes it independent of the Internet.
 
+## With OKD
+
+The same services carry an OKD lab (hub OKD 5.0, spoke OKD 4.22): `airgap/mirror-okd.sh` mirrors the OKD releases,
+the operator catalog of the lab and `airgap/imageset-okd.yaml` into `cluster-resources/okd`, and
+`configmap-okd-disconnected.yml` starts the Assisted Installer. Steps, timings and the issues found:
+[ztp/README.md part 18](../ztp/README.md#step-52-the-disconnected-okd-lab).
+
 ## Back to connected
 
 ```bash

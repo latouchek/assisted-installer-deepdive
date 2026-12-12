@@ -20,7 +20,8 @@ subscription. The Assisted Installer installs it like OpenShift, with a few diff
 | Operator catalogs | Red Hat, certified, community | Community catalog only; others can be added (OperatorHub.io...) |
 
 Profiles of this repository: `sno-okd` (OKD alone) and `sno-okd-ai` (OKD with LVM Storage and Open Data
-Hub at install time).
+Hub at install time), and `sno-okd-hub` (the hub of a GitOps ZTP lab with OKD only, connected or
+disconnected: [ztp/README.md part 18](../ztp/README.md#18-the-same-lab-with-okd)).
 
 ## Step 1. Choose the OKD release and its boot image
 

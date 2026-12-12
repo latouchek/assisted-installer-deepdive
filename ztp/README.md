@@ -44,6 +44,7 @@ your own fork of this repository and give its URL to the bootstrap script (`GIT_
 | [15. An agent for this lab](#15-an-agent-for-this-lab) | | The skill `ztp-lab` for Hermes |
 | [16. The hub and the spokes on two hosts](#16-the-hub-and-the-spokes-on-two-hosts) | [36](#step-36-put-both-hosts-on-a-bridge-of-the-lan) Bridge of the LAN · [37](#step-37-deploy-the-hub-on-the-hub-host) Hub on the hub host · [38](#step-38-dns-for-the-two-hosts-and-the-laptop) DNS · [39](#step-39-prepare-the-spokes-host) Spokes host · [40](#step-40-prepare-the-hub-point-argo-cd-at-git) Hub and Argo CD · [41](#step-41-watch-spoke03-and-its-workloads) Watch | The hub on a second machine, every VM on the LAN, the consoles from a laptop |
 | [17. A disconnected lab](#17-a-disconnected-lab) | [42](#step-42-prepare-the-hub-from-the-mirror) Hub from the mirror · [43](#step-43-secrets-of-the-spoke) Secrets · [44](#step-44-point-argo-cd-at-gitea) Argo CD on Gitea · [45](#step-45-watch-the-installation) Watch · [46](#step-46-start-again-from-nothing) Start again | The hub and spoke03 installed with no Internet |
+| [18. The same lab with OKD](#18-the-same-lab-with-okd) | [47](#step-47-the-okd-hub) OKD hub · [48](#step-48-the-catalog-of-the-lab) Catalog · [49](#step-49-prepare-the-okd-hub) Prepare the hub · [50](#step-50-spoke03-with-okd) spoke03 · [51](#step-51-s3-with-noobaa) S3 · [52](#step-52-the-disconnected-okd-lab) Disconnected | The lab with OKD only, connected and disconnected |
 
 ---
 
@@ -2789,3 +2790,171 @@ creates it before the operators of wave 10 subscribe to it.
 | Argo CD on an old commit | Gitea mirrors every 10 minutes | `mirror-sync` (Step 44) |
 | `istiod-openshift-gateway` in `openshift-ingress` in `ImagePullBackOff` (`registry.redhat.io/openshift-service-mesh/istio-pilot-rhel9@sha256:...`), OpenShift AI policies stay NonCompliant | The ingress operator deploys the Gateway API of OpenShift AI 3 with Service Mesh images pinned in its code: in no catalog and not in the release | Mirror them (`additionalImages` of `airgap/imageset-spoke.yaml`, digests from `oc -n openshift-ingress get cm -o yaml`), then delete the istiod pod |
 | ClusterInstance `InProgress`, no InfraEnv image | ClusterImageSet on a release not mirrored | A release of the spoke image set (`skopeo list-tags docker://registry.lab.test:8443/mirror/openshift/release-images`) |
+
+---
+
+## 18. The same lab with OKD
+
+The hub and spoke03 of parts 16 and 17 with OKD only, the community distribution of OpenShift on CentOS Stream
+CoreOS (SCOS): no Red Hat product, connected first, then disconnected like part 17. OKD on a single node is in
+[docs/11-okd-sno.md](../docs/11-okd-sno.md) of the repository; this part adds the hub and GitOps ZTP.
+
+```mermaid
+graph LR
+  subgraph RH [OpenShift lab]
+    A1[ACM 5.0 + MCE] --- A2[TALM] --- A3[OpenShift GitOps]
+    A4[LVMS, NMState] --- A5[OpenShift AI 3.6] --- A6[ODF MCG]
+  end
+  subgraph OKD [OKD lab]
+    B1[stolostron 0.8.2<br/>upstream of ACM 2.15 + MCE 2.10] --- B2[TALM upstream<br/>cluster-group-upgrades-operator] --- B3[argocd-operator 0.19]
+    B4[LVMS upstream, NMState upstream] --- B5[Open Data Hub 2.35] --- B6[NooBaa 6.0 upstream]
+  end
+  A1 -.-> B1
+  A2 -.-> B2
+  A3 -.-> B3
+  A4 -.-> B4
+  A5 -.-> B5
+  A6 -.-> B6
+
+  classDef rh fill:#f8d7da,stroke:#c0392b,color:#4a0f0b
+  classDef okd fill:#d1e7dd,stroke:#2f855a,color:#0b3d20
+  class A1,A2,A3,A4,A5,A6 rh
+  class B1,B2,B3,B4,B5,B6 okd
+```
+
+| | OpenShift lab | OKD lab |
+| --- | --- | --- |
+| Hub | OpenShift 5.0.1, profile `sno-hub` | OKD 5.0.0-okd-scos.10, profile `sno-okd-hub` |
+| Spoke | OpenShift 4.22.22 | OKD 4.22.0-okd-scos.10 |
+| Operator catalog | `redhat-operators` | `okd-lab-operators`, built from public bundles ([okd/catalog](okd/catalog/okd-lab-operators.yaml)) |
+| ACM / MCE | 5.0 | stolostron 0.8.2 (ACM 2.15, MCE 2.10): the only community release; its bundles stop at OpenShift 4.20 |
+| Argo CD | OpenShift GitOps | argocd-operator, instance `openshift-gitops` created by `prepare-hub.sh` |
+| AI | OpenShift AI 3.6 EA | Open Data Hub 2.35: ODH 3.x needs the Gateway API, whose istiod images are on registry.redhat.io (okd#2332) |
+| S3 | ODF MCG | NooBaa 6.0 upstream, standalone database, same StorageClass `openshift-storage.noobaa.io` |
+| Folders | `hub/`, `siteconfig/`, `policies/` | `hub-okd/`, `siteconfig-okd/`, `policies-okd/` (and `siteconfig-okd-disconnected/`) |
+
+### Step 47. The OKD hub
+
+On the hub host, as docs/11, with the hub profile:
+
+```bash
+scripts/ai-pod.sh restart configmap-okd.yml
+scripts/deploy-sno-okd-hub.sh          # 35 min: OKD 5.0, LVM Storage from manifests/okd
+```
+
+### Step 48. The catalog of the lab
+
+OKD has no Red Hat catalog, and its community catalogs do not list stolostron or Open Data Hub 2.x for OKD 5.0.
+[okd/catalog/okd-lab-operators.yaml](okd/catalog/okd-lab-operators.yaml) is an opm basic template of six public
+bundles, pinned by digest; [scripts/build-okd-catalog.sh](scripts/build-okd-catalog.sh) builds it into an image
+and pushes it to the registry of the lab (docs/14, step 1):
+
+```bash
+OPM=/opt/airgap/tools/opm scripts/build-okd-catalog.sh   # opm from mirror.openshift.com clients
+```
+
+Expected: `Packages: argocd-operator cluster-group-upgrades-operator kubernetes-nmstate-operator opendatahub-operator stolostron stolostron-engine`.
+
+### Step 49. Prepare the OKD hub
+
+The same script as Step 2: it recognizes OKD (version `*-okd-*`) and uses `hub-okd/`.
+
+```bash
+scripts/prepare-hub.sh
+```
+
+Expected, besides the steps of Step 2: `0. Catalog of the OKD lab`, `OK: catalog okd-lab-operators READY` (the hub
+trusts the CA of the registry and gets its credentials in the global pull secret), `OK: ACM operator (stolostron)`,
+`OK: GitOps operator (argocd-operator)`, `image overrides of the engine`, and the plugin image
+`quay.io/stolostron/multicluster-operators-subscription@sha256:...`. About 5 minutes for the MultiClusterHub.
+
+### Step 50. spoke03 with OKD
+
+The VM, its BMC and DNS as in part 9. Its pull secret only needs the registry of the lab (the catalog image):
+
+```bash
+python3 -c 'import json; a=json.load(open("/opt/airgap/auth.json"))["auths"]["registry.lab.test:8443"]; print(json.dumps({"auths":{"fake":{"auth":"aWQ6cGFzcwo="},"registry.lab.test:8443":a}}))' > /opt/airgap/okd-auth.json
+PULL_SECRET_FILE=/opt/airgap/okd-auth.json scripts/create-spoke-secrets.sh spoke03
+SITECONFIG_PATH=ztp/siteconfig-okd POLICIES_PATH=ztp/policies-okd scripts/bootstrap-gitops.sh main
+```
+
+`siteconfig-okd/spoke03` patches the ClusterInstance of `siteconfig/spoke03`: OKD release, labels `ztp-profile=okd-odh`
+and `ztp-network=okd-bond2-trunk`, the CA of the registry in the install-config (`installConfigOverrides`: the
+templates of stolostron 0.8.2 ignore `caBundleRef`), and the `policy.json` of the SCOS discovery ISO (docs/11).
+`policies-okd/` has 10 policies: the catalog in wave 1, LVM Storage from the manifests of docs/11 (10, 20), Open Data
+Hub 2.35 (30, 40), NooBaa (50, 60), NMState, bond2 and VLAN 21 (70, 80, 90).
+
+Measured on 2026-12-11: Argo CD sync 15:21, Agent registered 15:26, installed 16:00, ClusterGroupUpgrade 10/10 at 16:05.
+
+### Step 51. S3 with NooBaa
+
+[okd/noobaa/render-noobaa.py](okd/noobaa/render-noobaa.py) renders the `deploy/` manifests of noobaa-operator v6.0.0
+into `openshift-storage`, so the ObjectBucketClaim StorageClass keeps its OpenShift name. The NooBaa resource has no
+`dbSpec`: NooBaa then runs its standalone database (no CloudNativePG). On a single node: `disableCoreHA`,
+`disableLoadBalancerService`, `pv-pool` on `lvms-vg1`. Check from a pod of the spoke:
+
+```bash
+oc -n openshift-storage get noobaa noobaa -o jsonpath='{.status.phase}'      # Ready
+# an ObjectBucketClaim on openshift-storage.noobaa.io, then put/get with boto3 on https://s3.openshift-storage.svc
+```
+
+### Step 52. The disconnected OKD lab
+
+With the services of docs/14 (registry, image server, Gitea, boundary):
+
+```bash
+airgap/mirror-okd.sh                     # OKD releases (oc adm release mirror), catalog of the lab and the images of airgap/imageset-okd.yaml
+SCOS_ISOS=10.0.20261201-0 airgap/setup-images.sh
+```
+
+`config/local.env` of the hub host:
+
+```bash
+MIRROR_RESOURCES_DIR=/opt/airgap/cluster-resources/okd
+MIRROR_REGISTRY=registry.lab.test:8443/mirror
+MIRROR_CA_FILE=/opt/airgap/ca/lab-ca.pem
+MIRROR_HOST_IP=192.168.8.80
+IMAGES_URL=http://images.lab.test
+OKD_PULL_SECRET_FILE=/opt/airgap/okd-auth.json
+MIRROR_AUTH_FILE=/opt/airgap/okd-auth.json
+ZTP_MIRROR_RESOURCES_DIRS=/opt/airgap/cluster-resources/okd
+```
+
+Then the steps above, with the disconnected files:
+
+```bash
+scripts/ai-pod.sh restart configmap-okd-disconnected.yml
+scripts/deploy-sno-okd-hub.sh            # 45 min
+ztp/scripts/prepare-hub.sh               # mirrors of 15 sources handed to the spokes
+GIT_REPO=http://git.lab.test:3000/lab/assisted-installer-deepdive.git \
+SITECONFIG_PATH=ztp/siteconfig-okd-disconnected POLICIES_PATH=ztp/policies-okd scripts/bootstrap-gitops.sh main
+```
+
+Measured on 2026-12-11: hub 45 min, spoke from Argo CD sync to 10/10 compliant in 1 h 45 (with the incidents of the
+table below, all fixed in the repository since).
+
+### How it works: what the mirror must hold for OKD
+
+oc-mirror's `type: okd` reads the update graph of `origin-release.ci.openshift.org`, which answered 503:
+`airgap/mirror-okd.sh` copies the releases with `oc adm release mirror --keep-manifest-list` and writes their IDMS
+next to the resources of oc-mirror (catalog and other images). Operators deploy images that are in no
+`relatedImages`: the Argo CD and Redis images of argocd-operator, the components of Open Data Hub, the console plugin
+of NMState. The reliable way to find them is to run the lab connected once, list the images of every pod, and check
+each one in the registry (a covered prefix is not enough); `airgap/imageset-okd.yaml` lists them.
+
+### Troubleshooting the OKD lab
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| On the OKD hub, PVCs `Pending` (`binding volumes: context deadline exceeded`), LVM Storage `nodes is forbidden` | The Hive operator of the engine deletes its legacy ClusterRole `manager-role` / ClusterRoleBinding `manager-rolebinding`: the upstream LVMS manifests used the same names | Cluster RBAC of `manifests/okd/lvms-operator.yaml` prefixed `lvms-` |
+| `assisted-image-service` in `CrashLoopBackOff`: `Could not open root.squashfs` | The image service of MCE 2.10 expects a squashfs root; SCOS 10 ISOs have an EROFS root | `hub-okd/image-overrides.yaml`: the image service of the Assisted Installer project (applied by `prepare-hub.sh`) |
+| `prepare-hub.sh`: `timeout waiting for assisted-service` while it runs | Community MCE deploys in `stolostron-engine`, not `multicluster-engine` | The script reads the namespace of the MultiClusterEngine |
+| MultiClusterHub `Installing`, no `stolostron-engine` Subscription; log `found more than one stolostron-engine catalogSource` | Two catalog sources with the same packages (disconnected: `redhat-operators` created at install time) | `MIRROR_CATALOG_NAME=""` in the OKD profiles: no catalog at install time |
+| `prepare-hub.sh` runs in OpenShift mode on a disconnected OKD hub | The release image is on the mirror, not `quay.io/okd` | OKD detected from the version (`*-okd-*`) |
+| BareMetalHost `inspection error: Validation of image href ... Read timed out (read timeout=5)` | The Assisted Installer reads every ClusterImageSet for each ISO; releases on quay.io time out behind the boundary (15 s per ISO) | `siteconfig-okd-disconnected` takes only the spoke and the ClusterImageSets on the mirror; then `oc annotate bmh <bmh> inspect.metal3.io=` |
+| Spoke installation stuck at 29%, `node-image-pull.service`: `reading manifest sha256:... manifest unknown` | The node image of OKD 4.22 is referenced by a manifest list digest; `oc adm release mirror` without `--keep-manifest-list` copies only the amd64 image | `--keep-manifest-list=true` (`airgap/mirror-okd.sh`) |
+| Pods of `opendatahub` in `ImagePullBackOff` on a disconnected spoke | Component images deployed by the operator, not in its bundle | Add them to `airgap/imageset-okd.yaml` (list from a connected run), mirror, apply the new IDMS/ITMS to the running spoke |
+| `odh-dashboard` 2/3, `oauth-proxy` image `quay.io/okd/scos-content@sha256:042eab...` cannot be pulled | The subscription pinned the oauth-proxy of another OKD release | The oauth-proxy of the release of the cluster (`oc adm release info --image-for=oauth-proxy`) |
+| ClusterVersion `image-registry is degraded`, the installation stays at 87% | The daily `image-pruner` job ran at 00:00 UTC during the installation and failed | Delete the failed `image-pruner-*` job (as `scripts/day2.sh` of the repository) |
+| oc-mirror: `unauthorized` on `quay.io/stolostron/flightctl-*` | Related images of stolostron 0.8.2 that quay.io no longer serves | `blockedImages` of `airgap/imageset-okd.yaml` (components unused by the lab) |
+| Argo CD `policies`: `file ... is not in or below ...` | kustomize loads no file outside the folder (a folder is allowed) | `policies-okd/namespaces.yaml`, own copy |
