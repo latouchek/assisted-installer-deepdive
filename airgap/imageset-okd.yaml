@@ -10,6 +10,12 @@ mirror:
   operators:
     - catalog: registry.lab.test:8443/mirror/okd/okd-lab-operators:v1
   additionalImages:
+    # Console plugins of the 5.0 line (PatternFly 6): the 0.8.2 plugins use PatternFly 5, which the OKD 5.0 console no
+    # longer provides, and show without styles. hub-okd/image-overrides.yaml points ACM and the engine at them.
+    - name: quay.io/stolostron/console@sha256:23dd4d1a5fd93017023ab2c706f5cdd0eb8fc97e0ad8e162c06c1d9076e628d0
+    - name: quay.io/stolostron/console-mce@sha256:1787ca005b439eecf21fe20eb01b999c4f27f4e8306af2b02c795816f9464085
+    # Dex of argocd-operator 0.19 (default image of the operator): OpenShift login of Argo CD (hub-okd/argocd.yaml)
+    - name: ghcr.io/dexidp/dex@sha256:b8469881d3cb3a73001506f0d3aaefecb9c45d2311c1e0f405d8ac538316c59d
     - name: quay.io/lvms_dev/lvms-operator@sha256:61ee853baeb0476d83e5e0b21199e004f9cef0e76de79202bb9f1976e5e7bec0
     - name: quay.io/noobaa/noobaa-operator:6.0-20261123
     - name: quay.io/noobaa/noobaa-core:6.0-20261123

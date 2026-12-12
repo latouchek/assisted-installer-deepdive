@@ -92,6 +92,11 @@ wait_for 900 "GitOps operator ($GITOPS_PKG)"  csv_ok $GITOPS_NS $GITOPS_PKG
 if [ "$HUB_FLAVOR" = okd ]; then
   # argocd-operator creates no instance: openshift-gitops, as with OpenShift GitOps
   wait_for 300 "ArgoCD CRD" oc get crd argocds.argoproj.io
+  # CA of the ingress for the Argo CD server (hub-okd/argocd.yaml, OpenShift login through Dex)
+  oc create namespace openshift-gitops --dry-run=client -o yaml | oc apply -f - >/dev/null
+  oc -n openshift-config-managed get configmap default-ingress-cert -o jsonpath='{.data.ca-bundle\.crt}' |
+    oc -n openshift-gitops create configmap okd-lab-ingress-ca --from-file=ca-bundle.crt=/dev/stdin \
+      --dry-run=client -o yaml | oc apply -f - >/dev/null
   oc apply -f hub-okd/argocd.yaml >/dev/null
 fi
 # TALM is checked after step 2: its controller needs the ManifestWork API of the multicluster engine and
@@ -111,7 +116,12 @@ if [ "$HUB_FLAVOR" = okd ]; then
   oc -n "$mce_ns" apply -f hub-okd/image-overrides.yaml >/dev/null
   oc annotate multiclusterengine multiclusterengine --overwrite \
     installer.multicluster.openshift.io/image-overrides-configmap=okd-image-overrides >/dev/null
-  log "   image overrides of the engine: assisted-image-service of the Assisted Installer project"
+  # Console plugins of the 5.0 line (PatternFly 6, like the OKD 5.0 console): hub-okd/*image-overrides.yaml
+  oc apply -f hub-okd/console-rbac.yaml >/dev/null
+  oc apply -f hub-okd/acm-image-overrides.yaml >/dev/null
+  oc -n open-cluster-management annotate multiclusterhub multiclusterhub --overwrite \
+    installer.open-cluster-management.io/image-overrides-configmap=okd-acm-image-overrides >/dev/null
+  log "   image overrides: assisted-image-service of the Assisted Installer project, console plugins of the 5.0 line"
 fi
 
 log "3. Assisted Installer service (AgentServiceConfig)"
