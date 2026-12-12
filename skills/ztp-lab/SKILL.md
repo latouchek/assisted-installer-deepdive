@@ -1,7 +1,7 @@
 ---
 name: ztp-lab
 description: "Install, replace, watch, debug and remove OpenShift spoke clusters, their configuration and their workloads with GitOps Zero Touch Provisioning on the local KVM lab: a SNO hub (ACM, MCE, SiteConfig, TALM, OpenShift GitOps) installs spokes described in Git (ClusterInstance) on libvirt VMs whose BMC is emulated by sushy-tools, then applies their configuration with PolicyGenerator policies in TALM waves (LVM Storage, OpenShift AI or Open Data Hub, S3 object storage), connected or disconnected (mirror registry, Gitea, no Internet for the VMs), with OpenShift or with OKD only (stolostron, Open Data Hub, NooBaa). Use when asked to prepare the ZTP hub, add/replace/remove a spoke, change a spoke's version or configuration, follow or debug a ZTP installation, check policies, or create OpenShift AI projects, connections and workbenches on a spoke through the API."
-version: 2.2.0
+version: 2.3.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -93,8 +93,13 @@ started from `configmap-okd.yml`, or `configmap-okd-disconnected.yml`), spoke03 
 1. Catalog of the lab: `scripts/build-okd-catalog.sh` (opm, public bundles: stolostron 0.8.2, TALM upstream,
    argocd-operator, Open Data Hub 2.35, NMState) → `registry.lab.test:8443/mirror/okd/okd-lab-operators:v1`.
 2. `scripts/prepare-hub.sh`: detects OKD from the version (`*-okd-*`) and uses `hub-okd/` (catalog, CA of the
-   registry, ArgoCD instance `openshift-gitops`, image override of the image service for the EROFS root of SCOS).
-   Engine namespace `stolostron-engine`, not `multicluster-engine`.
+   registry, ArgoCD instance `openshift-gitops` with Dex and the OpenShift login, image overrides: image service for
+   the EROFS root of SCOS, console plugins of the 5.0 line for PatternFly 6). Engine namespace `stolostron-engine`.
+   Check the consoles after it: Fleet management pages styled (not raw buttons), Argo CD login page with
+   LOG IN VIA OPENSHIFT. A plugin pod in CrashLoopBackOff with `TLS profile watch: Forbidden` = `hub-okd/console-rbac.yaml`
+   not applied; Argo CD `has_sso_error` = `oc -n openshift-gitops get secret argocd-secret` without
+   `oidc.dex.clientSecret` (Role `okd-lab-argocd-operator-dex-token`); `failed to verify the token` = ConfigMap
+   `okd-lab-ingress-ca` missing (README part 18 troubleshooting).
 3. Spoke pull secret `/opt/airgap/okd-auth.json` (`fake` + the registry of the lab), then
    `SITECONFIG_PATH=ztp/siteconfig-okd POLICIES_PATH=ztp/policies-okd scripts/bootstrap-gitops.sh main`
    (disconnected: `GIT_REPO=http://git.lab.test:3000/...` and `ztp/siteconfig-okd-disconnected`).
