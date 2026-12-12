@@ -12,7 +12,25 @@ metadata:
   name: openshift-gitops
   namespace: openshift-gitops
 spec:
+  # Log in with OpenShift accounts (button "LOG IN VIA OPENSHIFT"), as OpenShift GitOps does by default; without it
+  # the UI only accepts the local admin (Secret openshift-gitops-cluster). Dex image = default of the operator,
+  # ghcr.io/dexidp/dex by digest (airgap/imageset-okd.yaml).
+  sso:
+    provider: dex
+    dex:
+      openShiftOAuth: true
   server:
+    # The server checks the session tokens against Dex at its public URL (the route): it must trust the CA of the
+    # ingress, or the login ends in "failed to verify the token: x509: certificate signed by unknown authority".
+    # ConfigMap okd-lab-ingress-ca = copy of openshift-config-managed/default-ingress-cert, made by prepare-hub.sh.
+    volumes:
+      - name: ingress-ca
+        configMap:
+          name: okd-lab-ingress-ca
+    volumeMounts:
+      - name: ingress-ca
+        mountPath: /etc/ssl/certs/okd-lab-ingress-ca.pem
+        subPath: ca-bundle.crt
     route:
       enabled: true
       tls:
@@ -24,3 +42,30 @@ spec:
       g, system:cluster-admins, role:admin
       g, cluster-admins, role:admin
     scopes: "[groups]"
+---
+# argocd-operator 0.19 gets the OAuth client secret of Dex with a TokenRequest (serviceaccounts/token), but its bundle
+# does not grant that subresource: "failed to create token for dex service account", argocd-secret without
+# oidc.dex.clientSecret, and the OpenShift login of Argo CD ends in has_sso_error (unauthorized_client).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: okd-lab-argocd-operator-dex-token
+  namespace: openshift-gitops
+rules:
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: okd-lab-argocd-operator-dex-token
+  namespace: openshift-gitops
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: okd-lab-argocd-operator-dex-token
+subjects:
+  - kind: ServiceAccount
+    name: argocd-operator-controller-manager
+    namespace: openshift-operators

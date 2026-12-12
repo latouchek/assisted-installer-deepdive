@@ -1,0 +1,19 @@
+# Image override of ACM (stolostron 0.8.2 = ACM 2.15): its console plugin (Fleet Management) uses PatternFly 5, which
+# the OKD 5.0 console no longer provides, and shows without styles. The plugin of the 5.0 line (quay.io/stolostron/console,
+# tag latest-5.0 of 2026-12-10, pinned by digest) uses PatternFly 6. prepare-hub.sh applies it in open-cluster-management
+# and points the MultiClusterHub at it (annotation installer.open-cluster-management.io/image-overrides-configmap).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: okd-acm-image-overrides
+  namespace: open-cluster-management
+data:
+  manifest.json: |-
+    [
+      {
+        "image-key": "console",
+        "image-remote": "quay.io/stolostron",
+        "image-name": "console",
+        "image-digest": "sha256:23dd4d1a5fd93017023ab2c706f5cdd0eb8fc97e0ad8e162c06c1d9076e628d0"
+      }
+    ]

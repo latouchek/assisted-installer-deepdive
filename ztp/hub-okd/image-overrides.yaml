@@ -1,7 +1,10 @@
-# Image overrides of the multicluster engine (stolostron-engine 0.8.2 = MCE 2.10) for the OKD spokes: its
+# Image overrides of the multicluster engine (stolostron-engine 0.8.2 = MCE 2.10).
+# 1. For the OKD spokes: its
 # assisted-image-service (2.15 era) looks for root.squashfs in the rootfs of the discovery ISO, but CentOS Stream 10
 # CoreOS ships an EROFS root: "Could not open root.squashfs", the image service restarts in a loop and no spoke ISO is
 # ever served. The upstream build of the Assisted Installer project (the one of assisted-installer/pod.yml) handles it.
+# 2. Its console plugin (Infrastructure, Host inventory): the 0.8.2 plugin uses PatternFly 5, which the OKD 5.0
+# console no longer provides (styles missing, pages unreadable); the plugin of the 5.0 line uses PatternFly 6.
 # prepare-hub.sh applies it in the namespace of the engine and points the MultiClusterEngine at it
 # (annotation installer.multicluster.openshift.io/image-overrides-configmap).
 apiVersion: v1
@@ -16,5 +19,11 @@ data:
         "image-remote": "quay.io/edge-infrastructure",
         "image-name": "assisted-image-service",
         "image-digest": "sha256:b444b9571ad40e8d753ded64200416e1e90a5dd6fafe93f188057cdea8e1112f"
+      },
+      {
+        "image-key": "console_mce",
+        "image-remote": "quay.io/stolostron",
+        "image-name": "console-mce",
+        "image-digest": "sha256:1787ca005b439eecf21fe20eb01b999c4f27f4e8306af2b02c795816f9464085"
       }
     ]

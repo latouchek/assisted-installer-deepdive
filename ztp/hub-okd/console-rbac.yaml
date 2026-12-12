@@ -1,0 +1,27 @@
+# The console plugins of the 5.0 line (hub-okd/*image-overrides.yaml) read the TLS profile of the cluster
+# (apiservers.config.openshift.io) before they listen; the RBAC of stolostron 0.8.2 does not allow it: "TLS profile
+# watch: Forbidden", liveness probe refused, CrashLoopBackOff. Read only, on that resource, for the two consoles.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: okd-lab-console-tls-profile
+rules:
+  - apiGroups: [config.openshift.io]
+    resources: [apiservers]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: okd-lab-console-tls-profile
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: okd-lab-console-tls-profile
+subjects:
+  - kind: ServiceAccount
+    name: console-chart
+    namespace: open-cluster-management
+  - kind: ServiceAccount
+    name: console-mce
+    namespace: stolostron-engine
