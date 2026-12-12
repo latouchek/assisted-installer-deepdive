@@ -1,0 +1,14 @@
+# Kubernetes NMState from the catalog of the lab (operatorhub.io build, install mode AllNamespaces).
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: kubernetes-nmstate-operator
+  namespace: openshift-operators
+spec:
+  name: kubernetes-nmstate-operator
+  channel: alpha
+  source: okd-lab-operators
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Automatic
+status:
+  state: AtLatestKnown

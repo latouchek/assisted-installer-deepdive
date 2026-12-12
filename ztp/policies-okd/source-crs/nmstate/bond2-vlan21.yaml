@@ -1,0 +1,48 @@
+# VLAN 21 on bond2, with an address on 10.21.0.0/24 (the host is 10.21.0.1 on its Open vSwitch port vlan21).
+# The address is per node: the template, evaluated on the managed cluster, loops over its nodes and takes
+# the last byte of each node's IPv4 address on the machine network (192.168.8.42 -> 10.21.0.42). One
+# NodeNetworkConfigurationPolicy per node, pinned to it with a nodeSelector.
+# The status is a check: compliant once nmstate has applied it on the node (Available).
+apiVersion: policy.open-cluster-management.io/v1
+kind: ConfigurationPolicy
+metadata:
+  name: bond2-vlan21
+spec:
+  remediationAction: inform
+  severity: medium
+  object-templates-raw: |
+    {{- range $node := (lookup "v1" "Node" "" "").items }}
+    {{- range $addr := $node.status.addresses }}
+    {{- if and (eq $addr.type "InternalIP") (contains "." $addr.address) }}
+    - complianceType: musthave
+      objectDefinition:
+        apiVersion: nmstate.io/v1
+        kind: NodeNetworkConfigurationPolicy
+        metadata:
+          name: bond2-vlan21-{{ $node.metadata.name }}
+        spec:
+          nodeSelector:
+            kubernetes.io/hostname: {{ $node.metadata.name }}
+          desiredState:
+            interfaces:
+              - name: bond2.21
+                type: vlan
+                state: up
+                vlan:
+                  base-iface: bond2
+                  id: 21
+                ipv4:
+                  enabled: true
+                  dhcp: false
+                  address:
+                    - ip: 10.21.0.{{ index (split "." $addr.address) "_3" }}
+                      prefix-length: 24
+                ipv6:
+                  enabled: false
+        status:
+          conditions:
+            - type: Available
+              status: "True"
+    {{- end }}
+    {{- end }}
+    {{- end }}

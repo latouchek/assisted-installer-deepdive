@@ -1,0 +1,59 @@
+# Hub operators of the OKD lab, from the catalog okd-lab-operators (part 18): the community counterparts of
+# hub/operators.yaml.
+#   stolostron 0.8.2             upstream of ACM 2.15; its MultiClusterHub installs stolostron-engine (MCE 2.10:
+#                                assisted-service, hive, cluster-proxy) from the same catalog
+#   argocd-operator 0.19.0       Argo CD; the instance is ArgoCD openshift-gitops (argocd.yaml), as with OpenShift GitOps
+#   cluster-group-upgrades-operator  TALM upstream
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: open-cluster-management
+---
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: open-cluster-management
+  namespace: open-cluster-management
+spec:
+  targetNamespaces: [open-cluster-management]
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: stolostron
+  namespace: open-cluster-management
+spec:
+  name: stolostron
+  channel: community-0.8
+  source: okd-lab-operators
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Automatic
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: argocd-operator
+  namespace: openshift-operators
+spec:
+  name: argocd-operator
+  channel: alpha
+  source: okd-lab-operators
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Automatic
+  config:
+    env:
+      # The instance of openshift-gitops may manage cluster-scoped resources (ClusterInstances, policies...)
+      - name: ARGOCD_CLUSTER_CONFIG_NAMESPACES
+        value: openshift-gitops
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: cluster-group-upgrades-operator
+  namespace: openshift-operators
+spec:
+  name: cluster-group-upgrades-operator
+  channel: alpha
+  source: okd-lab-operators
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Automatic

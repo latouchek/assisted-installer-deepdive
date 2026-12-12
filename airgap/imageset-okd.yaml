@@ -1,0 +1,48 @@
+# Images of the OKD lab (ztp/README.md part 18), besides the OKD releases (airgap/mirror-okd.sh copies them with
+# oc adm release mirror: oc-mirror's type okd reads an update graph endpoint that answers 503).
+#  - the operator catalog of the lab (ztp/okd/catalog, built by ztp/scripts/build-okd-catalog.sh into the registry):
+#    all its packages, oc-mirror copies the images of their bundles;
+#  - the images outside any catalog: LVM Storage upstream (manifests/okd/lvms-operator.yaml), NooBaa and its database
+#    (ztp/policies-okd/source-crs/s3), the image service of the Assisted Installer project (ztp/hub-okd/image-overrides.yaml).
+kind: ImageSetConfiguration
+apiVersion: mirror.openshift.io/v2alpha1
+mirror:
+  operators:
+    - catalog: registry.lab.test:8443/mirror/okd/okd-lab-operators:v1
+  additionalImages:
+    - name: quay.io/lvms_dev/lvms-operator@sha256:61ee853baeb0476d83e5e0b21199e004f9cef0e76de79202bb9f1976e5e7bec0
+    - name: quay.io/noobaa/noobaa-operator:6.0-20261123
+    - name: quay.io/noobaa/noobaa-core:6.0-20261123
+    - name: quay.io/sclorg/postgresql-16-c10s:latest
+    - name: quay.io/edge-infrastructure/assisted-image-service@sha256:b444b9571ad40e8d753ded64200416e1e90a5dd6fafe93f188057cdea8e1112f
+    # Default images of the Argo CD instance, set by argocd-operator itself (not in its bundle): found by comparing the
+    # images running on the connected OKD hub with the mirror
+    - name: quay.io/argoproj/argocd@sha256:2fb3efa9eaa42382acb39c9a1485eaac7a1ad7a09e8aa7da7143ca256fa6da09
+    - name: public.ecr.aws/docker/library/redis@sha256:08ad0b1d280850169a790dba1393ff7a90aef951fc19632cf4d3ce4f78e679ba
+    # Images the operators deploy from their own manifests (not in the relatedImages of their bundles): Open Data Hub
+    # 2.35 components, the NMState console plugin. Found by listing the images running on the connected OKD lab and
+    # checking each one in the registry (a covered prefix is not enough).
+    - name: quay.io/nmstate/nmstate-console-plugin:release-1.0.0
+    - name: quay.io/opendatahub/codeflare-operator:v1.16.0
+    - name: quay.io/opendatahub/data-science-pipelines-operator@sha256:c73655993c372f879632f16fcb31a759df690921e32c5d5b5fe1c2131b1e3281
+    - name: quay.io/opendatahub/kserve-controller:odh-v2.35
+    - name: quay.io/opendatahub/kubeflow-notebook-controller:v1.10.0-6
+    - name: quay.io/opendatahub/kuberay-operator:v1.4.0
+    - name: quay.io/opendatahub/odh-dashboard:v2.38.1-odh
+    - name: quay.io/opendatahub/odh-mod-arch-modular-architecture:main
+    - name: quay.io/opendatahub/odh-model-controller:odh-v2.35
+    - name: quay.io/opendatahub/odh-notebook-controller:v1.10.0-6
+  # Related images of stolostron 0.8.2 that quay.io no longer serves (unauthorized: private or removed): Flight Control
+  # and the AWS Cluster API controllers, unused by the lab. Without this, every run of oc-mirror fails on them.
+  blockedImages:
+    - name: quay.io/stolostron/flightctl-alert-exporter
+    - name: quay.io/stolostron/flightctl-alertmanager-proxy
+    - name: quay.io/stolostron/flightctl-api
+    - name: quay.io/stolostron/flightctl-cli-artifacts
+    - name: quay.io/stolostron/flightctl-db-setup
+    - name: quay.io/stolostron/flightctl-ocp-ui
+    - name: quay.io/stolostron/flightctl-periodic
+    - name: quay.io/stolostron/flightctl-ui
+    - name: quay.io/stolostron/flightctl-userinfo-proxy
+    - name: quay.io/stolostron/flightctl-worker
+    - name: quay.io/stolostron/ose_aws_cluster_api_controllers_rhel9

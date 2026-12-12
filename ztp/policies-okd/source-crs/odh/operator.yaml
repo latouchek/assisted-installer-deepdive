@@ -1,0 +1,48 @@
+# oauth-proxy of OKD 4.22.0-okd-scos.10 (oc adm release info --image-for=oauth-proxy quay.io/okd/scos-release:4.22.0-okd-scos.10): an image of
+# the release the cluster runs, so it is mirrored with it in a disconnected lab.
+# Open Data Hub 2.35 (channel fast) from the catalog of the lab, with the fixes of manifests/okd/odh-operator.yaml:
+# oauth-proxy image of OKD, read access of the dashboard to the apiservers.
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: opendatahub-operator
+  namespace: openshift-operators
+spec:
+  name: opendatahub-operator
+  channel: fast
+  source: okd-lab-operators
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Automatic
+  config:
+    env:
+    - name: RELATED_IMAGE_OSE_OAUTH_PROXY_IMAGE
+      value: quay.io/okd/scos-content@sha256:1068fe3b6acb3e332fd5eb375100812b9f1b882743c6e9bc911ec3b55bf3a753
+status:
+  state: AtLatestKnown
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: odh-dashboard-read-apiserver
+rules:
+- apiGroups:
+  - config.openshift.io
+  resources:
+  - apiservers
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: odh-dashboard-read-apiserver
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: odh-dashboard-read-apiserver
+subjects:
+- kind: ServiceAccount
+  name: odh-dashboard
+  namespace: opendatahub

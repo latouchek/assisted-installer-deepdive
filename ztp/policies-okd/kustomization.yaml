@@ -1,0 +1,9 @@
+# Policies of the OKD lab (part 18). Argo CD follows this folder instead of policies/:
+#   POLICIES_PATH=ztp/policies-okd SITECONFIG_PATH=ztp/siteconfig-okd scripts/bootstrap-gitops.sh <branch>
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespaces.yaml          # same as policies/namespaces.yaml (kustomize loads no file outside the folder)
+generators:
+  - okd-odh.yaml
+  - okd-bond2-trunk.yaml

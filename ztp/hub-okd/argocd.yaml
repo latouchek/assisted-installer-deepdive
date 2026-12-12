@@ -1,0 +1,26 @@
+# The Argo CD instance of the hub. OpenShift GitOps creates it by itself; argocd-operator does not. Same name and
+# namespace as OpenShift GitOps, so the Applications, the route and the service accounts keep their names
+# (openshift-gitops-server, openshift-gitops-argocd-application-controller).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openshift-gitops
+---
+apiVersion: argoproj.io/v1beta1
+kind: ArgoCD
+metadata:
+  name: openshift-gitops
+  namespace: openshift-gitops
+spec:
+  server:
+    route:
+      enabled: true
+      tls:
+        termination: reencrypt
+        insecureEdgeTerminationPolicy: Redirect
+  rbac:
+    defaultPolicy: role:readonly
+    policy: |
+      g, system:cluster-admins, role:admin
+      g, cluster-admins, role:admin
+    scopes: "[groups]"

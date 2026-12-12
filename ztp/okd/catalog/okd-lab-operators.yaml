@@ -1,0 +1,74 @@
+# Operator catalog of the OKD lab (ztp/README.md part 18): the community operators the hub and the spokes need,
+# from their public bundles, pinned by digest. OKD has no Red Hat catalog, and the community catalogs of OKD 5.0 do
+# not list stolostron (its bundles stop at OpenShift 4.20) nor Open Data Hub 2.x. Built into an image by
+# scripts/build-okd-catalog.sh (opm basic template).
+#   hub:   stolostron 0.8.2 (upstream of ACM 2.15) and stolostron-engine 0.8.2 (MCE 2.10: assisted-service, hive,
+#          SiteConfig through the MultiClusterHub), TALM upstream (cluster-group-upgrades-operator), Argo CD operator
+#   spoke: Open Data Hub 2.35 (upstream of OpenShift AI 2.x, no Gateway API), Kubernetes NMState
+schema: olm.template.basic
+entries:
+  - schema: olm.package
+    name: stolostron
+    defaultChannel: community-0.8
+  - schema: olm.channel
+    package: stolostron
+    name: community-0.8
+    entries:
+      - name: stolostron.v0.8.2
+  - schema: olm.bundle
+    image: quay.io/community-operator-pipeline-prod/stolostron@sha256:924b3d003d81dc9cddb23276fe1b764f492e8d9d9247793881ff5bacd95ad4d6
+
+  - schema: olm.package
+    name: stolostron-engine
+    defaultChannel: community-0.8
+  - schema: olm.channel
+    package: stolostron-engine
+    name: community-0.8
+    entries:
+      - name: stolostron-engine.v0.8.2
+  - schema: olm.bundle
+    image: quay.io/community-operator-pipeline-prod/stolostron-engine@sha256:01f5bdd558b429c535e409128dc1132d1a420eae5b61b11ccc903b89604a1516
+
+  - schema: olm.package
+    name: cluster-group-upgrades-operator
+    defaultChannel: alpha
+  - schema: olm.channel
+    package: cluster-group-upgrades-operator
+    name: alpha
+    entries:
+      - name: cluster-group-upgrades-operator.v5.0.0
+  - schema: olm.bundle
+    image: quay.io/openshift-kni/cluster-group-upgrades-operator-bundle@sha256:80a20a9604e11aaab0f06bd39b51f9539d7a6f487d384782b37c284bf71fa844
+
+  - schema: olm.package
+    name: argocd-operator
+    defaultChannel: alpha
+  - schema: olm.channel
+    package: argocd-operator
+    name: alpha
+    entries:
+      - name: argocd-operator.v0.19.0
+  - schema: olm.bundle
+    image: quay.io/community-operator-pipeline-prod/argocd-operator@sha256:13436baefebb51ffaec0d7d09c6f78a0c08f74ae2b09bcdaee1c96cd24b684ce
+
+  - schema: olm.package
+    name: opendatahub-operator
+    defaultChannel: fast
+  - schema: olm.channel
+    package: opendatahub-operator
+    name: fast
+    entries:
+      - name: opendatahub-operator.v2.35.0
+  - schema: olm.bundle
+    image: quay.io/community-operator-pipeline-prod/opendatahub-operator@sha256:766bd1100612279fe43004997d9047199abe99cb7bd4cb2dcec53eac46b6c9e0
+
+  - schema: olm.package
+    name: kubernetes-nmstate-operator
+    defaultChannel: alpha
+  - schema: olm.channel
+    package: kubernetes-nmstate-operator
+    name: alpha
+    entries:
+      - name: kubernetes-nmstate-operator.v0.87.3
+  - schema: olm.bundle
+    image: quay.io/operatorhubio/kubernetes-nmstate-operator@sha256:eb18522bf14ca3f8a43367f4112eabed96b531ffde67b11299d167066d8edce6

@@ -18,6 +18,20 @@ for rel in $RHCOS_ISOS; do
       grep " $f\$" sha256sum.txt | sha256sum -c -
     fi )
 done
+# SCOS (OKD): same tree as rhcos.mirror.openshift.com, checked against the meta.json of the build
+for b in ${SCOS_ISOS:-}; do
+  d=$AIRGAP_DIR/images/art/storage/prod/streams/c10s/builds/$b/x86_64; f=scos-$b-live-iso.x86_64.iso; mkdir -p "$d"
+  ( cd "$d"
+    u=https://rhcos.mirror.openshift.com/art/storage/prod/streams/c10s/builds/$b/x86_64
+    curl -fsSL --retry 5 -o meta.json "$u/meta.json"
+    sum=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["images"]["live-iso"]["sha256"])' meta.json)
+    if [ -s "$f" ] && echo "$sum  $f" | sha256sum -c --quiet - 2>/dev/null; then echo "SCOS $b: $f present"
+    else
+      echo "SCOS $b: downloading $f"
+      curl -fsSL --retry 5 --connect-timeout 60 -o "$f" "$u/$f"
+      echo "$sum  $f" | sha256sum -c -
+    fi )
+done
 chmod -R a+rX "$AIRGAP_DIR/images"
 U=/etc/containers/systemd/airgap-images.container
 cat > "$U.new" <<UNIT

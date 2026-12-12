@@ -1,0 +1,14 @@
+# The OKD releases of siteconfig-okd/clusterimagesets.yaml, from the registry of the lab (airgap/mirror-okd.sh)
+apiVersion: hive.openshift.io/v1
+kind: ClusterImageSet
+metadata:
+  name: img4.22.0-okd-scos.10-x86-64-mirror
+spec:
+  releaseImage: registry.lab.test:8443/mirror/okd/release-images:4.22.0-okd-scos.10
+---
+apiVersion: hive.openshift.io/v1
+kind: ClusterImageSet
+metadata:
+  name: img5.0.0-okd-scos.10-x86-64-mirror
+spec:
+  releaseImage: registry.lab.test:8443/mirror/okd/release-images:5.0.0-okd-scos.10

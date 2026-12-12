@@ -1,0 +1,8 @@
+# Clusters of the OKD lab (part 18): spoke03 of siteconfig/, installed with OKD by a hub on OKD. Argo CD follows
+# this folder instead of siteconfig/:
+#   SITECONFIG_PATH=ztp/siteconfig-okd POLICIES_PATH=ztp/policies-okd scripts/bootstrap-gitops.sh <branch>
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - clusterimagesets.yaml
+  - spoke03

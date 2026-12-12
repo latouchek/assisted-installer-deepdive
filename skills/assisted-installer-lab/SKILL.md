@@ -1,7 +1,7 @@
 ---
 name: assisted-installer-lab
 description: "Deploy, check and destroy OpenShift clusters on a local KVM lab with a podman Assisted Installer and its REST API: Single Node OpenShift or a compact 3-node cluster, operators at install time or day 2, OpenShift AI with S3 object storage (ODF MCG on SNO, full ODF on the compact cluster), disconnected (air-gapped) installations from a mirror registry. Use when asked to deploy/redeploy/destroy an SNO or compact cluster, install an operator, set up OpenShift AI or S3, show or run the Assisted Installer API calls by hand, or debug an installation."
-version: 2.6.0
+version: 2.7.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -84,6 +84,7 @@ while one is installing. Cluster version: `OCP_VERSION=x.y scripts/deploy-...` (
 | Compact 3 nodes | `scripts/deploy-compact.sh` |
 | SNO as a ZTP hub | `scripts/deploy-sno-hub.sh` (OpenShift 5.0, `lvm`, 16 vCPU / 48 GiB). ACM, GitOps and TALM come next, from `ztp/` (skill `ztp-lab`) |
 | SNO with OKD | `scripts/deploy-sno-okd.sh` (OKD alone) or `deploy-sno-okd-ai.sh` (+ LVMS upstream, Open Data Hub). Needs the Assisted Installer started with `configmap-okd.yml` (`docs/11-okd-sno.md`) |
+| OKD SNO as a ZTP hub | `scripts/deploy-sno-okd-hub.sh` (OKD 5.0, LVMS upstream, 16 vCPU / 48 GiB, `configmap-okd.yml` or `configmap-okd-disconnected.yml`). The hub comes next from `ztp/` (skill `ztp-lab`, README part 18) |
 | Compact 3 nodes for OpenShift AI | `scripts/deploy-compact-ai.sh` (`odf`; day 2: ODF lean, registry on CephFS, `rhods-operator` + DSC KServe RawDeployment, S3 on the MCG of ODF). ~92 min; validated on 2026-12-06 (`docs/08-compact-odf-ai.md`). Host memory goes down to ~4 GiB available: stop local LLM servers first |
 | Other operators | `OLM_OPERATORS=lvm,nmstate,metallb scripts/deploy-sno.sh` (any `config/*.env` variable can be overridden) |
 | Extra manifests | `EXTRA_MANIFESTS="98-var-lib-containers.yaml examples/cert-manager-operator.yaml"` (files of `manifests/`) |

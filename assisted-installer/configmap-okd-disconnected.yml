@@ -1,0 +1,50 @@
+# Assisted Installer of the disconnected OKD lab (docs/14-disconnected.md, docs/11-okd-sno.md): configmap-disconnected.yml
+# with the OKD release mirrored by airgap/mirror-okd.sh and the SCOS live ISO of the image server (airgap/setup-images.sh,
+# SCOS_ISOS). scripts/ai-pod.sh up configmap-okd-disconnected.yml fills in the @...@ values.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: config
+data:
+  ASSISTED_SERVICE_HOST: 127.0.0.1:8090
+  ASSISTED_SERVICE_SCHEME: http
+  AUTH_TYPE: none
+  # PostgreSQL runs in the same pod and is reached on 127.0.0.1 only: pod.yml publishes ports 8080, 8090
+  # and 8888, never 5432. These are the credentials of the upstream podman example (assisted-service
+  # deploy/podman), not a secret. DB_* (assisted-service) and POSTGRESQL_* (database) must match.
+  DB_HOST: 127.0.0.1
+  DB_NAME: installer
+  DB_PASS: admin
+  DB_PORT: "5432"
+  DB_USER: admin
+  DEPLOY_TARGET: onprem
+  DEPLOYMENT_TYPE: "Podman"
+  DISK_ENCRYPTION_SUPPORT: "true"
+  DUMMY_IGNITION: "false"
+  ENABLE_OKD_SUPPORT: "true"
+  ENABLE_SINGLE_NODE_DNSMASQ: "true"
+  HW_VALIDATOR_REQUIREMENTS: '[{"version":"default","master":{"cpu_cores":4,"ram_mib":16384,"disk_size_gb":100,"installation_disk_speed_threshold_ms":10,"network_latency_threshold_ms":100,"packet_loss_percentage":0},"arbiter":{"cpu_cores":2,"ram_mib":8192,"disk_size_gb":50,"installation_disk_speed_threshold_ms":10,"network_latency_threshold_ms":1000,"packet_loss_percentage":0},"worker":{"cpu_cores":2,"ram_mib":8192,"disk_size_gb":100,"installation_disk_speed_threshold_ms":10,"network_latency_threshold_ms":1000,"packet_loss_percentage":10},"sno":{"cpu_cores":8,"ram_mib":16384,"disk_size_gb":100,"installation_disk_speed_threshold_ms":10},"edge-worker":{"cpu_cores":2,"ram_mib":8192,"disk_size_gb":15,"installation_disk_speed_threshold_ms":10}},{"version":"4.22","match_type":"min_version","sno":{"cpu_cores":4}}]'
+  IMAGE_SERVICE_BASE_URL: http://127.0.0.1:8888
+  IPV6_SUPPORT: "true"
+  ISO_IMAGE_TYPE: "full-iso"
+  LISTEN_PORT: "8888"
+  NTP_DEFAULT_SERVER: ""
+  OS_IMAGES: '[{"openshift_version":"5.0","cpu_architecture":"x86_64","url":"@IMAGES_URL@/art/storage/prod/streams/c10s/builds/10.0.20261201-0/x86_64/scos-10.0.20261201-0-live-iso.x86_64.iso","version":"10.0.20261201-0"}]'
+  POSTGRESQL_DATABASE: installer
+  POSTGRESQL_PASSWORD: admin
+  POSTGRESQL_USER: admin
+  PUBLIC_CONTAINER_REGISTRIES: 'quay.io,registry.ci.openshift.org'
+  RELEASE_IMAGES: '[{"openshift_version":"5.0","cpu_architecture":"x86_64","cpu_architectures":["x86_64"],"url":"@MIRROR_REGISTRY@/okd/release-images:5.0.0-okd-scos.10","version":"5.0.0-okd-scos.10","default":true,"support_level":"beta"}]'
+  SERVICE_BASE_URL: http://10.17.3.1:8090
+  STORAGE: filesystem
+  ENABLE_UPGRADE_AGENT: "true"
+  # Images the Assisted Installer hands to the nodes, from the mirror
+  AGENT_DOCKER_IMAGE: "@MIRROR_REGISTRY@/edge-infrastructure/assisted-installer-agent:latest"
+  CONTROLLER_IMAGE: "@MIRROR_REGISTRY@/edge-infrastructure/assisted-installer-controller:latest"
+  INSTALLER_IMAGE: "@MIRROR_REGISTRY@/edge-infrastructure/assisted-installer:latest"
+  # Mounted in the service container (pod-disconnected.yml): /etc/containers and the CA bundle it trusts.
+  # Written by ai-pod.sh from the oc-mirror resources (scripts/lib/mirror.py) and MIRROR_CA_FILE.
+  registries.conf: "@REGISTRIES_CONF@"
+  tls-ca-bundle.pem: "@CA_BUNDLE@"
+  # Dummy values, doesn't do anything
+  AIUI_CHAT_API_URL: http://localhost:12121

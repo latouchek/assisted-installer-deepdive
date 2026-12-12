@@ -120,9 +120,11 @@ for m in $EXTRA_MANIFESTS; do upload_manifest "$REPO_DIR/manifests/$m" "$(basena
 # subscribes its operators, LVM Storage for instance, to that source), tag mirrors, release signatures.
 if [ -n "$MIRROR_RESOURCES_DIR" ]; then
   MDIR=$(mktemp -d); trap 'rm -rf "$MDIR"' EXIT
-  "$PY3" -I "$MIRROR_PY" catalog-source "$MIRROR_RESOURCES_DIR" redhat-operators > "$MDIR/catalog.yaml" || die "no catalog in $MIRROR_RESOURCES_DIR"
   upload_manifest "$REPO_DIR/manifests/disconnected/operatorhub.yaml" 99-mirror-operatorhub.yaml
-  upload_manifest "$MDIR/catalog.yaml" 99-mirror-catalogsource-redhat-operators.yaml
+  if [ -n "${MIRROR_CATALOG_NAME:-}" ]; then
+    "$PY3" -I "$MIRROR_PY" catalog-source "$MIRROR_RESOURCES_DIR" "$MIRROR_CATALOG_NAME" > "$MDIR/catalog.yaml" || die "no catalog in $MIRROR_RESOURCES_DIR"
+    upload_manifest "$MDIR/catalog.yaml" "99-mirror-catalogsource-$MIRROR_CATALOG_NAME.yaml"
+  fi
   for f in "$MIRROR_RESOURCES_DIR"/itms-*.yaml; do [ -s "$f" ] && upload_manifest "$f" "99-mirror-$(basename "$f")"; done
   [ -s "$MIRROR_RESOURCES_DIR/signature-configmap.yaml" ] && upload_manifest "$MIRROR_RESOURCES_DIR/signature-configmap.yaml" 99-mirror-release-signatures.yaml
 fi
@@ -253,7 +255,7 @@ for i in $(seq 1 240); do
   CSTATUS=$(jq -r .status <<<"$C")
   CUR="$CSTATUS | $(jq -r '.progress.total_percentage // 0' <<<"$C")% | $(jq -r .status_info <<<"$C")"
   [ "$CUR" != "$LAST" ] && log "$CUR" && LAST=$CUR
-  [ -n "$MIRROR_RESOURCES_DIR" ] && [ "$CSTATUS" = finalizing ] && ensure_mirror_catalog
+  [ -n "$MIRROR_RESOURCES_DIR" ] && [ -n "${MIRROR_CATALOG_NAME:-}" ] && [ "$CSTATUS" = finalizing ] && ensure_mirror_catalog
   case "$CSTATUS" in
     installed) break ;;
     error|cancelled) die "installation failed: $(jq -r .status_info <<<"$C")" ;;

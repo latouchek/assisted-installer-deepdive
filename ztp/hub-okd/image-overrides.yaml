@@ -1,0 +1,20 @@
+# Image overrides of the multicluster engine (stolostron-engine 0.8.2 = MCE 2.10) for the OKD spokes: its
+# assisted-image-service (2.15 era) looks for root.squashfs in the rootfs of the discovery ISO, but CentOS Stream 10
+# CoreOS ships an EROFS root: "Could not open root.squashfs", the image service restarts in a loop and no spoke ISO is
+# ever served. The upstream build of the Assisted Installer project (the one of assisted-installer/pod.yml) handles it.
+# prepare-hub.sh applies it in the namespace of the engine and points the MultiClusterEngine at it
+# (annotation installer.multicluster.openshift.io/image-overrides-configmap).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: okd-image-overrides
+data:
+  manifest.json: |-
+    [
+      {
+        "image-key": "assisted_image_service",
+        "image-remote": "quay.io/edge-infrastructure",
+        "image-name": "assisted-image-service",
+        "image-digest": "sha256:b444b9571ad40e8d753ded64200416e1e90a5dd6fafe93f188057cdea8e1112f"
+      }
+    ]
