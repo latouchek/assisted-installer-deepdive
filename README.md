@@ -739,6 +739,7 @@ name is the argument of the scripts:
 | `compact-ai` | `deploy-compact-ai.sh` | Three nodes with ODF, OpenShift AI and S3 storage |
 | `sno-okd` | `deploy-sno-okd.sh` | SNO with OKD, the community distribution ([docs/11](docs/11-okd-sno.md)) |
 | `sno-okd-ai` | `deploy-sno-okd-ai.sh` | SNO with OKD, LVM Storage (upstream) and Open Data Hub |
+| `sno-okd-hub` | `deploy-sno-okd-hub.sh` | OKD 5.0 SNO as the hub of a GitOps ZTP lab with OKD only ([ztp/README.md part 18](ztp/README.md#18-the-same-lab-with-okd)) |
 | `sno-hub` | `deploy-sno-hub.sh` | SNO on OpenShift 5.0 sized as a management hub for GitOps ZTP ([docs/12](docs/12-sno-hub.md)) |
 
 ```bash
