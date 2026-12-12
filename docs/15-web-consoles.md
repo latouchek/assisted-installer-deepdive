@@ -1,10 +1,9 @@
 # 15. The web consoles of the lab
 
 Every cluster and service of the lab has a web interface. This page lists their addresses, how to log in, and
-what each one looks like. The screenshots come from the OKD lab of
-[ztp/README.md part 18](../ztp/README.md#18-the-same-lab-with-okd), disconnected, on 2026-12-12: hub OKD 5.0,
-spoke03 OKD 4.22. The OpenShift lab has the same addresses, a Red Hat logo, and OpenShift AI instead of Open
-Data Hub.
+what each one looks like. The screenshots come from the OpenShift lab of [ztp/README.md](../ztp/README.md) on
+2026-12-12: hub OpenShift 5.0.1 with ACM, spoke03 OpenShift 4.22.22 with OpenShift AI 3.6 and the workloads of
+parts 10 and 11. The OKD lab of part 18 has the same addresses; its screenshots are at the end of the page.
 
 ## Before you start: names, certificates, passwords
 
@@ -61,20 +60,20 @@ use the same pattern, `https://console-openshift-console.apps.<cluster>.lab.test
 
 ### OpenShift console
 
-The console of the hub. Its perspective switcher (top left) holds the Fleet management perspective, the one ACM
+The console of the hub. Its perspective switcher (top left) holds the Fleet management perspective that ACM
 adds. The blue banner reminds you that `kubeadmin` is a temporary account: fine for a lab.
 
 ![Overview of the hub](images/web-consoles/hub-console-overview.png)
 
-### Fleet management
+### Fleet management (ACM)
 
-**Home > Overview**: every cluster the hub manages, their versions, their policies. Here, the hub itself
-(`local-cluster`, OKD 5.0) and spoke03 (OKD 4.22), 11 policies without violation.
+**Home > Overview**: every cluster the hub manages, their versions, their policies.
 
 ![Fleet management overview](images/web-consoles/fleet-overview.png)
 
-**Infrastructure > Clusters**: the list of the clusters. spoke03 was installed by ZTP: its infrastructure is the host
-inventory (Assisted Installer), and it carries the `ztp-done` label set by TALM.
+**Infrastructure > Clusters**: the hub itself (`local-cluster`, OpenShift 5.0.1, an update available) and spoke03
+(OpenShift 4.22.22), both `Ready`. spoke03 was installed by ZTP: its infrastructure is the host inventory, and it
+carries the `ztp-done` label TALM sets once its policies are applied.
 
 ![List of the clusters](images/web-consoles/fleet-clusters.png)
 
@@ -83,8 +82,9 @@ the button copies it), its kubeconfig and the installation logs. It's the quicke
 
 ![Installation of spoke03](images/web-consoles/fleet-spoke03.png)
 
-**Governance > Policies**: the policies of [ztp/README.md part 6](../ztp/README.md), one line each, with the
-number of clusters that violate them. *Managed externally* = created by Argo CD from Git, not by hand.
+**Governance > Policies**: the policies of [ztp/README.md part 6](../ztp/README.md), one line each, with the number
+of clusters that violate them. *Managed externally* = created by Argo CD from Git, not by hand. The `sno-odh-*`
+policies have no cluster: no spoke carries that profile today.
 
 ![Policies](images/web-consoles/fleet-governance.png)
 
@@ -102,21 +102,28 @@ OpenShift login fails.
 
 ![Login page of Argo CD](images/web-consoles/argocd-login.png)
 
-Two Applications: `clusters` (the ClusterInstances, from `ztp/siteconfig*`) and `policies` (`ztp/policies*`), with
-the Git repository, branch and folder each one follows.
+Four Applications: `clusters` (the ClusterInstances, `ztp/siteconfig`), `policies` (`ztp/policies`), and one per
+workload and spoke, created by the ApplicationSet of part 10 (`rag-demo-spoke03`, `rhoai-demo-spoke03`, destination
+spoke03). `policies` shows *Degraded* while a policy is not compliant: here the update policy of spoke03, a day-2
+operation (part 13).
 
 ![Applications](images/web-consoles/argocd-applications.png)
 
-The tree of an Application: everything it created from Git, and the commit it is synced to. Here the
-ClusterInstance of spoke03, its namespace, its two ClusterImageSets and the ConfigMap of its install manifests.
+The tree of an Application: everything it created from Git, and the commit it is synced to. `clusters` holds the
+ClusterInstance of spoke03, its namespace and the ClusterImageSets.
 
 ![Tree of the clusters Application](images/web-consoles/argocd-clusters-tree.png)
 
+The tree of `rag-demo-spoke03`: the RAG application of part 11 (ConfigMaps, database, pipeline server...), deployed
+on spoke03 by the hub.
+
+![Tree of the rag-demo Application](images/web-consoles/argocd-rag-demo-tree.png)
+
 ### Assisted Installer
 
-The Assisted Installer in podman that installed the hub ([docs/00-lab-setup.md](00-lab-setup.md)). It shows the clusters it
-installed itself, not the spokes: those are installed by the Assisted Installer inside the hub, and show in Fleet
-management.
+The Assisted Installer in podman that installed the hub ([docs/00-lab-setup.md](00-lab-setup.md)). It shows the
+clusters it installed itself, not the spokes: those are installed by the Assisted Installer inside the hub, and show
+in Fleet management.
 
 ![Assisted Installer](images/web-consoles/assisted-installer-ui.png)
 
@@ -124,18 +131,41 @@ management.
 
 ### OpenShift console
 
-The console of spoke03, with its own `kubeadmin` (`credentials/pwd-spoke03`). Same console as the hub, without
-Fleet management: a spoke manages nobody.
+The console of spoke03, with its own `kubeadmin` (`credentials/pwd-spoke03`). The grey banner at the top says that
+the hub manages this cluster and links to its console.
 
 ![Overview of spoke03](images/web-consoles/spoke-console-overview.png)
 
-### Open Data Hub, OpenShift AI
+### OpenShift AI
 
-The dashboard of Open Data Hub on the OKD spoke: data science projects, workbenches, pipelines, models. On the
-OpenShift spoke, OpenShift AI has the same dashboard with a Red Hat banner, at `https://rh-ai.apps.spoke03.lab.test`.
-Log in with **Log in with OpenShift**, then the `kubeadmin` of the spoke.
+`https://rh-ai.apps.spoke03.lab.test`, **Log in with OpenShift**, then the `kubeadmin` of the spoke. The home page
+lists the data science projects: `rhoai-demo` and `rag-demo` deployed from Git by Argo CD (part 10, part 11),
+`demo-ai` created through the Kubernetes API (`ztp/scripts/rhoai-project.sh`, part 10).
 
-![Open Data Hub](images/web-consoles/odh-dashboard.png)
+![OpenShift AI](images/web-consoles/rhoai-dashboard.png)
+
+`rhoai-demo`: a workbench, and the model `mnist` served by KServe, `Ready`
+(`https://mnist-rhoai-demo.apps.spoke03.lab.test`).
+
+![Project rhoai-demo](images/web-consoles/rhoai-project-rhoai-demo.png)
+
+`rag-demo`: a workbench, the ingestion pipeline `rag-ingest` and its runs, and the two embedding models of the RAG
+application.
+
+![Project rag-demo](images/web-consoles/rhoai-project-rag-demo.png)
+
+`demo-ai`: what `rhoai-project.sh` creates through the API, the way the dashboard would: a workbench, an S3
+connection, a pipeline server.
+
+![Project demo-ai](images/web-consoles/rhoai-project-demo-ai.png)
+
+### The RAG application
+
+`https://rag-chat-rag-demo.apps.spoke03.lab.test`, no login: questions on the guides of this lab, answered by the
+external model with the documents found by OpenShift AI (OGX, `file_search`), the sources at the end. The
+knowledge base comes from the pipelines `rag-ingest` and `rag-ingest-ogx` (`ztp/scripts/rag-ingest.sh`, part 11).
+
+![RAG application](images/web-consoles/rag-chat.png)
 
 ## The services of the disconnected lab
 
@@ -156,3 +186,15 @@ The copy of this repository that Argo CD reads in the disconnected lab, refreshe
 (*synced 6 minutes ago*, under the name).
 
 ![Gitea](images/web-consoles/gitea-repository.png)
+
+## The OKD lab
+
+The same pages on the OKD lab of part 18 (disconnected, 2026-12-12): OKD logo, OKD versions, and Open Data Hub
+instead of OpenShift AI.
+
+| | |
+| --- | --- |
+| ![Fleet management, OKD](images/web-consoles/okd/fleet-clusters.png) Fleet management: hub OKD 5.0, spoke03 OKD 4.22 | ![Policies, OKD](images/web-consoles/okd/fleet-governance.png) The `okd-*` policies |
+| ![Installation of spoke03, OKD](images/web-consoles/okd/fleet-spoke03.png) spoke03 installed by ZTP | ![Argo CD, OKD](images/web-consoles/okd/argocd-clusters-tree.png) Argo CD on Gitea, `siteconfig-okd-disconnected` |
+| ![Console of spoke03, OKD](images/web-consoles/okd/spoke-console-overview.png) Console of the OKD spoke | ![Open Data Hub](images/web-consoles/okd/odh-dashboard.png) Open Data Hub: `https://odh-dashboard-opendatahub.apps.spoke03.lab.test` |
+

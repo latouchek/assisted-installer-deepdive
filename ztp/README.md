@@ -2380,6 +2380,7 @@ The reference run: spoke03 from 4.22.22 to 4.22.25, the hub from 5.0.1 to 5.0.4 
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
+| Spoke installed, but `ManagedCluster` stays `Unknown`; on the spoke the `klusterlet` pod is in `ImagePullBackOff`: `reading signatures: Get "https://access.redhat.com/webassets/docker/content/sigstore/...": i/o timeout` | CRI-O fetches the signatures of the Red Hat images from `access.redhat.com` (Akamai). On 2026-12-12 the router of the LAN lost the traffic to the Akamai edges in `23.x` that the usual resolvers return; `registry.redhat.io` itself answered | Find the route that loses it (`traceroute -n` to the address, compared with a working one). Workaround on each host: `/etc/dnsmasq.d/redhat-sigstore.conf` with `server=/access.redhat.com/1.1.1.1` (other, reachable edges), `systemctl restart dnsmasq`, then delete the klusterlet pod |
 | TALM pod in `CrashLoopBackOff`: `no matches for work.open-cluster-management.io/v1` | TALM needs the ManifestWork API, which the MultiClusterHub creates | Nothing: it starts once the MultiClusterHub is `Running`. `prepare-hub.sh` checks TALM after it |
 | `subscriptions.apps.open-cluster-management.io ... not found`, `applications.app.k8s.io ... not found` | Once ACM is installed, `subscription` and `application` are ambiguous short names | Use the full names: `subscriptions.operators.coreos.com`, `applications.argoproj.io` |
 | Argo CD: `resource :Secret is not permitted in project ztp-clusters` | A Secret in `siteconfig/`, or an old revision being synced | Keep secrets out of Git (Step 6); check the revision of the Application |
@@ -2876,7 +2877,7 @@ The web consoles, as on the OpenShift hub:
 | OKD console, Fleet management perspective | `https://console-openshift-console.apps.hub-cluster.lab.test` | `kubeadmin` |
 | Argo CD | `https://openshift-gitops-server-openshift-gitops.apps.hub-cluster.lab.test` | LOG IN VIA OPENSHIFT, `kubeadmin` (group `system:cluster-admins` = Argo CD admin) |
 
-What they look like: [docs/15-web-consoles.md](../docs/15-web-consoles.md). Neither comes ready-made with the community operators; `prepare-hub.sh` adds what is missing:
+What they look like: [docs/15-web-consoles.md](../docs/15-web-consoles.md#the-okd-lab). Neither comes ready-made with the community operators; `prepare-hub.sh` adds what is missing:
 
 - **Fleet management.** The console plugins of stolostron 0.8.2 use PatternFly 5, and the OKD 5.0 console has
   PatternFly 6 only: without the plugins of the 5.0 line (`hub-okd/acm-image-overrides.yaml`,
