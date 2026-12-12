@@ -1,3 +1,5 @@
+# oauth-proxy of OKD 5.0.0-okd-scos.10 (oc adm release info --image-for=oauth-proxy quay.io/okd/scos-release:5.0.0-okd-scos.10): an image of
+# the release the cluster runs, so it is mirrored with it in a disconnected lab.
 # Open Data Hub, the upstream of OpenShift AI, on OKD 5.0:
 #  - the community catalog of OKD 5.0 does not have opendatahub-operator yet (published for the 4.19-4.22
 #    indexes only): add the public 4.22 community index as a second catalog;
@@ -34,7 +36,7 @@ spec:
   config:
     env:
       - name: RELATED_IMAGE_OSE_OAUTH_PROXY_IMAGE
-        value: quay.io/okd/scos-content@sha256:042eab6878746b384ba6b87ec1323c121732c102e9d5f24e46077373618d5985
+        value: quay.io/okd/scos-content@sha256:b981435cdcbb05438bd6f48d333bf74d9e1f411d7c8d930b647b953c0a5ed1dd
 ---
 # The model-registry-ui container of the dashboard (image tag :main) reads the TLS profile of the cluster
 # APIServer, which the ODH 2.35 manifests do not allow: read-only access for the dashboard service account.
