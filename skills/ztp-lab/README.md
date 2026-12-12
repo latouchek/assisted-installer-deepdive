@@ -30,6 +30,7 @@ which deploys the SNO used as the hub (`scripts/deploy-sno-hub.sh`).
 | Workloads from Git: data science project and inference service on the spokes labelled `ztp-workloads` | a label in the ClusterInstance, then Argo CD (ApplicationSet) | part 10 | ~5 min |
 | RAG application on OpenShift AI: embeddings model, pgvector, ingestion pipelines, chat app, notebook, OGX (Llama Stack) server and Gen AI Studio playground | `workloads/rag-demo`, `scripts/rag-ingest.sh <spoke> [rag-ingest-ogx]` | part 11 | ~20 min |
 | OpenShift AI on a spoke: project, S3 connection, workbench, pipeline server | `scripts/rhoai-project.sh <spoke> [project]` | part 10, step 22 | ~1 min |
+| The same lab with OKD only: catalog of the lab, OKD hub (stolostron, argocd-operator with OpenShift login, Fleet management console), spoke with Open Data Hub and NooBaa, connected or disconnected | `scripts/build-okd-catalog.sh`, `scripts/prepare-hub.sh`, `siteconfig-okd*/`, `policies-okd/`, `airgap/mirror-okd.sh` | part 18 | hub ~35 min, spoke ~40 min + policies |
 
 ## Installation
 
@@ -63,6 +64,7 @@ The agent runs commands as root on the lab host, with `KUBECONFIG` pointing at t
 - "Show me the policies of spoke03 that are not compliant and the message of each."
 - "The lab is disconnected: install spoke03 from the mirror registry through Gitea and check that every image of the spoke comes from the mirror."
 - "Wipe the hub and the spokes, keep the mirror, and show me first what would be removed."
+- "The hub runs OKD: check that the Fleet management pages are styled and that Argo CD offers the OpenShift login."
 
 ## What the agent will not do without asking
 

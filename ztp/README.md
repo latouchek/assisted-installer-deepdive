@@ -2865,8 +2865,25 @@ scripts/prepare-hub.sh
 
 Expected, besides the steps of Step 2: `0. Catalog of the OKD lab`, `OK: catalog okd-lab-operators READY` (the hub
 trusts the CA of the registry and gets its credentials in the global pull secret), `OK: ACM operator (stolostron)`,
-`OK: GitOps operator (argocd-operator)`, `image overrides of the engine`, and the plugin image
-`quay.io/stolostron/multicluster-operators-subscription@sha256:...`. About 5 minutes for the MultiClusterHub.
+`OK: GitOps operator (argocd-operator)`, `image overrides: assisted-image-service of the Assisted Installer project,
+console plugins of the 5.0 line`, and the plugin image `quay.io/stolostron/multicluster-operators-subscription@sha256:...`.
+About 5 minutes for the MultiClusterHub.
+
+The web consoles, as on the OpenShift hub:
+
+| Console | Address | Login |
+| --- | --- | --- |
+| OKD console, Fleet management perspective | `https://console-openshift-console.apps.hub-cluster.lab.test` | `kubeadmin` |
+| Argo CD | `https://openshift-gitops-server-openshift-gitops.apps.hub-cluster.lab.test` | LOG IN VIA OPENSHIFT, `kubeadmin` (group `system:cluster-admins` = Argo CD admin) |
+
+Neither comes ready-made with the community operators; `prepare-hub.sh` adds what is missing:
+
+- **Fleet management.** The console plugins of stolostron 0.8.2 use PatternFly 5, and the OKD 5.0 console has
+  PatternFly 6 only: without the plugins of the 5.0 line (`hub-okd/acm-image-overrides.yaml`,
+  `hub-okd/image-overrides.yaml`, permission in `hub-okd/console-rbac.yaml`) the pages show without styles.
+- **Argo CD.** argocd-operator turns on no SSO. `hub-okd/argocd.yaml` adds Dex with the OpenShift login, the
+  token permission its bundle forgets, and the CA of the ingress for the server (ConfigMap `okd-lab-ingress-ca`).
+  Fallback: user `admin`, password in the Secret `openshift-gitops-cluster`.
 
 ### Step 50. spoke03 with OKD
 
