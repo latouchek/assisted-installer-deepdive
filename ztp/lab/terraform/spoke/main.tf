@@ -72,7 +72,7 @@ variable "os_disk_gib" {
 variable "data_disk_gib" {
   type        = number
   default     = 100
-  description = "vdb: the volume group of LVM Storage (StorageClass lvms-vg1)"
+  description = "vdb: the volume group of LVM Storage (StorageClass lvms-vg1), or a Ceph OSD (hci01)"
 }
 
 resource "libvirt_volume" "os" {

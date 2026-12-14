@@ -1,0 +1,36 @@
+# Network configuration for the clusters labelled ztp-network=hci-trunk (hci01): their NIC ens4 is on the Open
+# vSwitch trunk of the host, for the networks of the virtual machines. After the waves of hci.yaml.
+apiVersion: policy.open-cluster-management.io/v1
+kind: PolicyGenerator
+metadata:
+  name: hci-trunk
+placementBindingDefaults:
+  name: hci-trunk-placement-binding
+policyDefaults:
+  namespace: ztp-policies
+  placement:
+    name: hci-trunk-placement
+    labelSelector:
+      ztp-network: hci-trunk
+  remediationAction: inform
+  severity: medium
+  complianceType: musthave
+  evaluationInterval:
+    compliant: 10m
+    noncompliant: 10s
+policies:
+  - name: hci-trunk-nmstate-operator
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "70"
+    manifests:
+      - path: source-crs/nmstate/operator.yaml
+  - name: hci-trunk-nmstate
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "80"
+    manifests:
+      - path: source-crs/nmstate/nmstate.yaml
+  - name: hci-trunk-bridge
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "90"
+    manifests:
+      - path: source-crs/nmstate/br-trunk.yaml

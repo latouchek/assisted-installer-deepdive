@@ -1,0 +1,21 @@
+# Secondary network of the virtual machines: VLAN 22 of the trunk. Topology localnet = a network of OVN-Kubernetes
+# attached to a physical network of the nodes: "trunk", the bridge br-trunk on ens4 (policies/source-crs/nmstate/
+# br-trunk.yaml). OVN tags the frames of the VM with VLAN 22; the Open vSwitch of the host carries them to its port
+# vlan22. No IPAM: the VM sets its own address (fedora.yaml).
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: vlan22
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  config: |-
+    {
+      "cniVersion": "0.4.0",
+      "name": "vlan22",
+      "type": "ovn-k8s-cni-overlay",
+      "topology": "localnet",
+      "physicalNetworkName": "trunk",
+      "vlanID": 22,
+      "netAttachDefName": "vm-demo/vlan22"
+    }

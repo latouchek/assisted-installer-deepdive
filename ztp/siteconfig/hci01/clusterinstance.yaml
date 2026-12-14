@@ -1,0 +1,83 @@
+# Hyperconverged cluster "hci01": three nodes that are control plane, workers, Ceph storage (OpenShift Data
+# Foundation) and hosts of virtual machines (OpenShift Virtualization), each with three NICs, one of them on the
+# Open vSwitch trunk for the networks of the virtual machines (README part 19).
+apiVersion: siteconfig.open-cluster-management.io/v1alpha1
+kind: ClusterInstance
+metadata:
+  name: hci01
+  namespace: hci01
+spec:
+  clusterName: hci01
+  baseDomain: lab.test                       # API: api.hci01.lab.test, apps: *.apps.hci01.lab.test
+  clusterImageSetNameRef: img4.22.22-x86-64  # siteconfig/clusterimagesets.yaml
+  clusterType: HighlyAvailable               # three control plane nodes (a SNO is clusterType SNO)
+  pullSecretRef:
+    name: pull-secret                        # created by scripts/create-spoke-secrets.sh hci01
+  sshPublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEJFM7Q2m/hir2zgnmkkCYZZE0o2LCv43cmIhUO9bU9i"
+  networkType: OVNKubernetes
+  # Several nodes: the API and the ingress are virtual IPs on the machine network, held by keepalived on one
+  # node at a time and moved if it fails. They must be free addresses of the subnet (lab/dnsmasq-hci01.conf).
+  apiVIPs:
+    - 192.168.8.30
+  ingressVIPs:
+    - 192.168.8.34
+  machineNetwork:
+    - cidr: 192.168.8.0/24                   # the LAN: lab-net is bridged on it (README part 16)
+  clusterNetwork:
+    - cidr: 10.128.0.0/14
+      hostPrefix: 23
+  serviceNetwork:
+    - cidr: 172.30.0.0/16
+  additionalNTPSources:
+    - 192.168.8.83                           # chronyd of the spokes host
+  # Labels of the ManagedCluster: each label selects one generator of policies/, or a workload.
+  extraLabels:
+    ManagedCluster:
+      sites: lab
+      ztp-profile: hci                       # policies/hci.yaml: Local Storage, ODF Ceph, OpenShift Virtualization
+      ztp-network: hci-trunk                 # policies/hci-trunk.yaml: NMState, Open vSwitch bridge on the trunk
+      ztp-workloads: vm-demo                 # deployment/workloads-vm-demo.yaml: Argo CD deploys workloads/vm-demo
+  templateRefs:
+    - name: ai-cluster-templates-v1
+      namespace: open-cluster-management
+  nodes:
+    - hostName: hci01-node0
+      role: master                           # three control plane nodes that are also workers (compact cluster)
+      bmcAddress: redfish-virtualmedia+http://192.168.8.83:8100/redfish/v1/Systems/hci01-node0
+      bmcCredentialsName:
+        name: hci01-bmc                      # created by scripts/create-spoke-secrets.sh hci01
+      bootMACAddress: ba:bb:cc:11:96:20      # ens3
+      bootMode: legacy                       # the VMs boot in BIOS mode (machine type pc)
+      automatedCleaningMode: disabled
+      rootDeviceHints:
+        deviceName: /dev/vda                 # vdb is left to Ceph (Local Storage, then ODF)
+      templateRefs:
+        - name: ai-node-templates-v1
+          namespace: open-cluster-management
+    - hostName: hci01-node1
+      role: master                           # three control plane nodes that are also workers (compact cluster)
+      bmcAddress: redfish-virtualmedia+http://192.168.8.83:8100/redfish/v1/Systems/hci01-node1
+      bmcCredentialsName:
+        name: hci01-bmc                      # created by scripts/create-spoke-secrets.sh hci01
+      bootMACAddress: ba:bb:cc:11:96:21      # ens3
+      bootMode: legacy                       # the VMs boot in BIOS mode (machine type pc)
+      automatedCleaningMode: disabled
+      rootDeviceHints:
+        deviceName: /dev/vda                 # vdb is left to Ceph (Local Storage, then ODF)
+      templateRefs:
+        - name: ai-node-templates-v1
+          namespace: open-cluster-management
+    - hostName: hci01-node2
+      role: master                           # three control plane nodes that are also workers (compact cluster)
+      bmcAddress: redfish-virtualmedia+http://192.168.8.83:8100/redfish/v1/Systems/hci01-node2
+      bmcCredentialsName:
+        name: hci01-bmc                      # created by scripts/create-spoke-secrets.sh hci01
+      bootMACAddress: ba:bb:cc:11:96:22      # ens3
+      bootMode: legacy                       # the VMs boot in BIOS mode (machine type pc)
+      automatedCleaningMode: disabled
+      rootDeviceHints:
+        deviceName: /dev/vda                 # vdb is left to Ceph (Local Storage, then ODF)
+      templateRefs:
+        - name: ai-node-templates-v1
+          namespace: open-cluster-management
+      # Network of each node: network.yaml (added by kustomization.yaml)

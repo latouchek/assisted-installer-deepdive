@@ -50,9 +50,42 @@ spec:
   # replaces it.
   createPolicyTemplate: false
 ---
+# Placement and GitOpsCluster of the workload vm-demo (README part 19): the spokes labelled ztp-workloads=vm-demo
+apiVersion: cluster.open-cluster-management.io/v1beta1
+kind: Placement
+metadata:
+  name: vm-demo
+  namespace: openshift-gitops
+spec:
+  predicates:
+    - requiredClusterSelector:
+        labelSelector:
+          matchLabels:
+            ztp-workloads: vm-demo
+  tolerations:
+    - key: cluster.open-cluster-management.io/unreachable
+      operator: Exists
+    - key: cluster.open-cluster-management.io/unavailable
+      operator: Exists
+---
+apiVersion: apps.open-cluster-management.io/v1beta1
+kind: GitOpsCluster
+metadata:
+  name: vm-demo
+  namespace: openshift-gitops
+spec:
+  argoServer:
+    argoNamespace: openshift-gitops
+  placementRef:
+    apiVersion: cluster.open-cluster-management.io/v1beta1
+    kind: Placement
+    name: vm-demo
+  managedServiceAccountRef: argocd-application-manager
+  createPolicyTemplate: false
+---
 # For each spoke of the Placement: the service account of Argo CD and its rights. The template runs on the
 # hub ({{ }} is evaluated where the policy is enforced: the hub, local-cluster) and loops over the
-# PlacementDecisions of the Placement rhoai-demo.
+# PlacementDecisions of the Placements rhoai-demo and vm-demo.
 #
 # Rights on the spoke: read everything (Argo CD watches every kind of resource of a cluster it manages),
 # write only the kinds that workloads/ deploys. Creating a Role needs the rights the Role grants, hence
@@ -63,7 +96,7 @@ metadata:
   name: argocd-access-rhoai-demo
   namespace: openshift-gitops
   annotations:
-    policy.open-cluster-management.io/description: Service account and RBAC of Argo CD on the spokes of the Placement rhoai-demo
+    policy.open-cluster-management.io/description: Service account and RBAC of Argo CD on the spokes of the Placements rhoai-demo and vm-demo
 spec:
   remediationAction: enforce
   disabled: false
@@ -78,7 +111,7 @@ spec:
           severity: medium
           pruneObjectBehavior: DeleteIfCreated
           object-templates-raw: |
-            {{- range $pd := (lookup "cluster.open-cluster-management.io/v1beta1" "PlacementDecision" "openshift-gitops" "" "cluster.open-cluster-management.io/placement=rhoai-demo").items }}
+            {{- range $pd := (lookup "cluster.open-cluster-management.io/v1beta1" "PlacementDecision" "openshift-gitops" "" "cluster.open-cluster-management.io/placement in (rhoai-demo,vm-demo)").items }}
             {{- range $d := $pd.status.decisions }}
             - complianceType: musthave
               objectDefinition:
@@ -137,6 +170,17 @@ spec:
                         verbs: ["create", "update", "patch", "delete"]
                       - apiGroups: ["ogx.io"]
                         resources: ["ogxservers"]
+                        verbs: ["create", "update", "patch", "delete"]
+                      # vm-demo: a VirtualMachine with a DataVolume template (KubeVirt checks that its creator may
+                      # create DataVolumes) and its secondary network
+                      - apiGroups: ["kubevirt.io"]
+                        resources: ["virtualmachines"]
+                        verbs: ["create", "update", "patch", "delete"]
+                      - apiGroups: ["cdi.kubevirt.io"]
+                        resources: ["datavolumes"]
+                        verbs: ["create", "update", "patch", "delete"]
+                      - apiGroups: ["k8s.cni.cncf.io"]
+                        resources: ["network-attachment-definitions"]
                         verbs: ["create", "update", "patch", "delete"]
                   clusterRoleBinding:
                     subject:

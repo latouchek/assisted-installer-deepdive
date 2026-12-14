@@ -1,0 +1,29 @@
+# Local Storage Operator (redhat-operators, channel stable): turns the raw disks of the nodes into PersistentVolumes
+# of a StorageClass. ODF builds its Ceph OSDs on them when the cluster has no cloud disks.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openshift-local-storage
+---
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: openshift-local-storage
+  namespace: openshift-local-storage
+spec:
+  targetNamespaces:
+    - openshift-local-storage
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: local-storage-operator
+  namespace: openshift-local-storage
+spec:
+  name: local-storage-operator
+  channel: stable
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Automatic
+status:
+  state: AtLatestKnown

@@ -17,6 +17,8 @@ spec:
       namespace: rhoai-demo
     - name: '*'
       namespace: rag-demo
+    - name: '*'
+      namespace: vm-demo
   clusterResourceWhitelist:
     - group: ''
       kind: Namespace
@@ -38,6 +40,8 @@ spec:
     - {group: build.openshift.io, kind: BuildConfig}
     - {group: image.openshift.io, kind: ImageStream}
     - {group: ogx.io, kind: OGXServer}
+    - {group: kubevirt.io, kind: VirtualMachine}
+    - {group: k8s.cni.cncf.io, kind: NetworkAttachmentDefinition}
 ---
 # The generator asks ACM which clusters the Placement rhoai-demo selected (its PlacementDecisions, read through
 # the ConfigMap acm-placement that the GitOpsCluster created) and renders the template once per cluster.
@@ -97,3 +101,43 @@ spec:
             duration: 30s
             factor: 2
             maxDuration: 10m
+---
+# The workload vm-demo on the spokes of the Placement vm-demo (README part 19): same pattern, one workload.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: vm-demo
+  namespace: openshift-gitops
+spec:
+  generators:
+    - clusterDecisionResource:
+        configMapRef: acm-placement
+        labelSelector:
+          matchLabels:
+            cluster.open-cluster-management.io/placement: vm-demo
+        requeueAfterSeconds: 180
+  template:
+    metadata:
+      name: 'vm-demo-{{name}}'
+    spec:
+      project: ztp-workloads
+      source:
+        repoURL: https://github.com/latouchek/assisted-installer-deepdive.git
+        targetRevision: main
+        path: ztp/workloads/vm-demo
+      destination:
+        name: '{{name}}'
+        namespace: vm-demo
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - ServerSideApply=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 10m
+
