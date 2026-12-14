@@ -1,7 +1,7 @@
 # Policies for the clusters labelled ztp-profile=hci-ai (hci01 since README part 20): the hyperconverged storage of
 # profile hci (Local Storage, ODF Ceph) and OpenShift AI instead of OpenShift Virtualization. On a cluster that had
 # profile hci, the first two waves take OpenShift Virtualization away (complianceType mustnothave).
-#    5  HyperConverged deleted              6  operator of OpenShift Virtualization deleted
+#    4  namespace vm-demo deleted (its VM)  5  HyperConverged deleted  6  operator of OpenShift Virtualization deleted
 #   10  operators of Local Storage and ODF  20  local disks  30  Ceph and the console page of ODF
 #   40  default StorageClass ceph-rbd       45  internal registry on CephFS
 #   50  operator of OpenShift AI            60  DataScienceCluster  66  Gen AI Studio
@@ -24,6 +24,12 @@ policyDefaults:
     compliant: 10m
     noncompliant: 10s
 policies:
+  - name: hci-ai-no-vm-demo
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "4"
+    manifests:
+      - path: source-crs/cnv/vm-demo-removed.yaml
+        complianceType: mustnothave
   - name: hci-ai-no-virtualization
     policyAnnotations:
       ran.openshift.io/ztp-deploy-wave: "5"
