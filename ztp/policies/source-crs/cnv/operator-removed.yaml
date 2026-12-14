@@ -1,0 +1,12 @@
+# Then the operator of OpenShift Virtualization: its Subscription, and its namespace (deleting the namespace removes
+# the OperatorGroup, the ClusterServiceVersion and the operator pods). mustnothave in hci-ai.yaml.
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: hco-operatorhub
+  namespace: openshift-cnv
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openshift-cnv

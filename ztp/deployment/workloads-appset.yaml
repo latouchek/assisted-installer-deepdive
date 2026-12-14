@@ -119,6 +119,10 @@ spec:
   template:
     metadata:
       name: 'vm-demo-{{name}}'
+      # When a cluster leaves the Placement, the ApplicationSet deletes its Application; with this finalizer Argo CD
+      # first deletes what the Application created there (the VM), otherwise it stays on the cluster.
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io
     spec:
       project: ztp-workloads
       source:

@@ -1,0 +1,8 @@
+# The workload vm-demo taken away (mustnothave in hci-ai.yaml, wave 4, before OpenShift Virtualization): deleting its
+# namespace deletes the virtual machine, its DataVolume and disk, and its NetworkAttachmentDefinition. Needed because
+# Argo CD does not delete what an Application created when the Application goes, unless the Application carries the
+# finalizer resources-finalizer.argocd.argoproj.io (README part 20).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: vm-demo

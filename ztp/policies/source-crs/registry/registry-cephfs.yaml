@@ -1,0 +1,29 @@
+# Internal image registry on CephFS of ODF: a shared (RWX) volume, so two replicas and rolling updates, unlike the
+# registry of a SNO on LVM Storage (registry.yaml). Without storage the registry of a bare metal cluster stays
+# Removed, and nothing can be built on the cluster (OpenShift Builds, the images of rag-demo).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: image-registry-storage
+  namespace: openshift-image-registry
+spec:
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 50Gi
+  storageClassName: ocs-storagecluster-cephfs
+---
+apiVersion: imageregistry.operator.openshift.io/v1
+kind: Config
+metadata:
+  name: cluster
+spec:
+  managementState: Managed
+  replicas: 2
+  rolloutStrategy: RollingUpdate
+  defaultRoute: true
+  storage:
+    pvc:
+      claim: image-registry-storage
+status:
+  readyReplicas: 2                 # check: compliant once both replicas run

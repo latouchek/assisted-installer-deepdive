@@ -11,3 +11,4 @@ generators:
   - bond2-trunk.yaml # clusters with bond2 on the trunk: NMState + VLAN 21 (label ztp-network)
   - hci.yaml       # hyperconverged clusters: Local Storage, ODF Ceph, OpenShift Virtualization (part 19)
   - hci-trunk.yaml # their trunk NIC as an Open vSwitch bridge for the virtual machines (label ztp-network)
+  - hci-ai.yaml    # hyperconverged storage + OpenShift AI, without OpenShift Virtualization (part 20)
