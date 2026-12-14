@@ -45,7 +45,7 @@ cat /opt/assisted-installer-deepdive/credentials/pwd-hub-cluster
 | Assisted Installer (podman, installs the hub) | `http://192.168.8.80:8080` (API `http://192.168.8.80:8090`) | none |
 | **Spoke** console | `https://console-openshift-console.apps.<spoke>.lab.test` | `kubeadmin` of the spoke |
 | OpenShift AI (OpenShift lab) | `https://rh-ai.apps.<spoke>.lab.test` | OpenShift login of the spoke |
-| A workspace of Workbenches as a Service (part 22) | the same dashboard, **Log in with OpenShift**, provider **lab-users** | `alice`, `bob`, `carol`: `credentials/users-spoke03` |
+| A user workspace (Workspace as a Service, part 22) | the same dashboard, **Log in with OpenShift**, provider **lab-users** | `alice`, `bob`, `carol`: `credentials/users-spoke03` |
 | Open Data Hub (OKD lab) | `https://odh-dashboard-opendatahub.apps.<spoke>.lab.test` | OpenShift login of the spoke |
 | S3 endpoint (MCG or NooBaa) | `https://s3-openshift-storage.apps.<spoke>.lab.test` | keys of an ObjectBucketClaim (API, no web page) |
 | **Hyperconverged cluster** hci01 console | `https://console-openshift-console.apps.hci01.lab.test` (API VIP `192.168.8.30`, Ingress VIP `192.168.8.34`) | `kubeadmin` of hci01, `credentials/pwd-hci01` |

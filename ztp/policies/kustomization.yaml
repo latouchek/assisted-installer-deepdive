@@ -12,4 +12,4 @@ generators:
   - hci.yaml       # hyperconverged clusters: Local Storage, ODF Ceph, OpenShift Virtualization (part 19)
   - hci-trunk.yaml # their trunk NIC as an Open vSwitch bridge for the virtual machines (label ztp-network)
   - hci-ai.yaml    # hyperconverged storage + OpenShift AI, without OpenShift Virtualization (part 20)
-  - waas.yaml      # Workbenches as a Service: identity provider of the users (label ztp-waas, part 22)
+  - waas.yaml      # Workspace as a Service: identity provider of the users (label ztp-waas, part 22)

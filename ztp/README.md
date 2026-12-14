@@ -48,7 +48,7 @@ your own fork of this repository and give its URL to the bootstrap script (`GIT_
 | [19. A hyperconverged cluster](#19-a-hyperconverged-cluster) | [53](#step-53-make-room-remove-spoke03) Remove spoke03 · [54](#step-54-the-vms-their-bmcs-the-dns-ksm) VMs, BMCs, DNS, KSM · [55](#step-55-the-clusterinstance-of-three-nodes) ClusterInstance · [56](#step-56-the-policies-storage-virtualization-trunk) Policies · [57](#step-57-a-virtual-machine-on-vlan-22) VM on VLAN 22 · [58](#step-58-live-migration) Live migration | Three nodes with ODF Ceph and OpenShift Virtualization, VMs on the trunk |
 | [20. Change the role of a cluster](#20-change-the-role-of-a-cluster-from-virtual-machines-to-openshift-ai) | [59](#step-59-a-profile-that-also-removes) A profile that removes · [60](#step-60-change-the-labels-in-git) Labels in Git · [61](#step-61-apply-it-a-clustergroupupgrade) ClusterGroupUpgrade · [62](#step-62-check) Check | hci01 from OpenShift Virtualization to OpenShift AI, without reinstalling |
 | [21. OpenShift AI workbenches in action](#21-openshift-ai-workbenches-in-action) | [63](#step-63-spoke03-back-without-workloads) spoke03 back · [64](#step-64-prepare-the-projects) Prepare · [65](#step-65-data-exploration-in-jupyterlab) JupyterLab · [66](#step-66-code-against-the-llm-in-code-server) code-server and the LLM · [67](#step-67-a-pipeline-from-a-notebook) Pipeline · [68](#step-68-record-it-yourself) Record | Three projects and workbenches, recorded in the dashboard |
-| [22. Workbenches as a Service](#22-workbenches-as-a-service) | [69](#step-69-users) Users · [70](#step-70-the-workspaces-in-git) Workspaces in Git · [71](#step-71-the-same-through-the-api) API · [72](#step-72-the-users-side) The user's side | A workspace per user, by Git or by the API, with quotas and isolation |
+| [22. Workspace as a Service](#22-workspace-as-a-service) | [69](#step-69-users) Users · [70](#step-70-the-workspaces-in-git) Workspaces in Git · [71](#step-71-the-same-through-the-api) API · [72](#step-72-the-users-side) The user's side | A workspace per user, by Git or by the API, with quotas and isolation |
 
 ---
 
@@ -70,7 +70,7 @@ The guide is also a log: each scenario was run on this lab, and each part keeps 
 | A hyperconverged cluster | 19 | Three nodes with ODF Ceph and OpenShift Virtualization, VMs on the trunk, live migration; memory and KSM |
 | Change the role of a cluster | 20 | A profile that removes (`mustnothave`): from virtual machines to OpenShift AI without reinstalling |
 | OpenShift AI workbenches in action | 21 | Projects, workbenches, connections (a custom connection type for an LLM), code in JupyterLab and code-server, a pipeline from a notebook; recorded as videos |
-| Workbenches as a Service | 22 | A workspace per user (project, quota, storage, bucket, workbench) from Git or from the API; users, isolation, lifecycle, timings |
+| Workspace as a Service | 22 | A workspace per user (project, quota, storage, bucket, workbench) from Git or from the API; users, isolation, lifecycle, timings |
 
 ## 1. What ZTP does
 
@@ -3496,13 +3496,14 @@ What the recorder does that a person does not need:
 
 ---
 
-## 22. Workbenches as a Service
+## 22. Workspace as a Service
 
 Part 21 created the workbenches by hand, in the dashboard. A platform team does not: each user gets a work
 environment that is ready when they log in, isolated from the others, limited by a quota, and created, stopped or
-removed by automation. This part shows that an OpenShift AI workbench fits that model (Workbenches as a Service),
-with the two ways a platform automates it: **Git** (a user is a file, Argo CD of the hub deploys) and **the API** (a
-portal, a ticketing workflow or a pipeline calls Kubernetes).
+removed by automation. This part shows that OpenShift AI fits that model, Workspace as a Service (WaaS): the workspace
+(project, rights, quota, storage, bucket) is the unit of the service, the workbench is what the user works in. Two
+ways to automate it: **Git** (a user is a file, Argo CD of the hub deploys) and **the API** (a portal, a ticketing
+workflow or a pipeline calls Kubernetes).
 
 ```mermaid
 graph LR
@@ -3657,7 +3658,7 @@ cpu`. A WaaS needs a policy for idle workbenches (stop them: the API call above,
 stops a workbench after a time without activity), and the sum of the quotas compared with the size of the cluster.
 Stopping the three workbenches of part 21 freed 6 CPU.
 
-### Troubleshooting Workbenches as a Service
+### Troubleshooting Workspace as a Service
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
