@@ -8,7 +8,9 @@ metadata:
     opendatahub.io/dashboard: "true"
   annotations:
     openshift.io/display-name: {{ .Values.workbench.name }}-storage
-    argocd.argoproj.io/sync-wave: "2"
+    # same wave as the workbench: the StorageClass binds the volume only when a pod uses it (WaitForFirstConsumer),
+    # and Argo CD waits for a wave to be healthy before the next one: in an earlier wave it would wait forever
+    argocd.argoproj.io/sync-wave: "3"
 spec:
   accessModes: [ReadWriteOnce]
   resources:
