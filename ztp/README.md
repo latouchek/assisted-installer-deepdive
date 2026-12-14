@@ -48,6 +48,7 @@ your own fork of this repository and give its URL to the bootstrap script (`GIT_
 | [19. A hyperconverged cluster](#19-a-hyperconverged-cluster) | [53](#step-53-make-room-remove-spoke03) Remove spoke03 · [54](#step-54-the-vms-their-bmcs-the-dns-ksm) VMs, BMCs, DNS, KSM · [55](#step-55-the-clusterinstance-of-three-nodes) ClusterInstance · [56](#step-56-the-policies-storage-virtualization-trunk) Policies · [57](#step-57-a-virtual-machine-on-vlan-22) VM on VLAN 22 · [58](#step-58-live-migration) Live migration | Three nodes with ODF Ceph and OpenShift Virtualization, VMs on the trunk |
 | [20. Change the role of a cluster](#20-change-the-role-of-a-cluster-from-virtual-machines-to-openshift-ai) | [59](#step-59-a-profile-that-also-removes) A profile that removes · [60](#step-60-change-the-labels-in-git) Labels in Git · [61](#step-61-apply-it-a-clustergroupupgrade) ClusterGroupUpgrade · [62](#step-62-check) Check | hci01 from OpenShift Virtualization to OpenShift AI, without reinstalling |
 | [21. OpenShift AI workbenches in action](#21-openshift-ai-workbenches-in-action) | [63](#step-63-spoke03-back-without-workloads) spoke03 back · [64](#step-64-prepare-the-projects) Prepare · [65](#step-65-data-exploration-in-jupyterlab) JupyterLab · [66](#step-66-code-against-the-llm-in-code-server) code-server and the LLM · [67](#step-67-a-pipeline-from-a-notebook) Pipeline · [68](#step-68-record-it-yourself) Record | Three projects and workbenches, recorded in the dashboard |
+| [22. Workbenches as a Service](#22-workbenches-as-a-service) | [69](#step-69-users) Users · [70](#step-70-the-workspaces-in-git) Workspaces in Git · [71](#step-71-the-same-through-the-api) API · [72](#step-72-the-users-side) The user's side | A workspace per user, by Git or by the API, with quotas and isolation |
 
 ---
 
@@ -69,6 +70,7 @@ The guide is also a log: each scenario was run on this lab, and each part keeps 
 | A hyperconverged cluster | 19 | Three nodes with ODF Ceph and OpenShift Virtualization, VMs on the trunk, live migration; memory and KSM |
 | Change the role of a cluster | 20 | A profile that removes (`mustnothave`): from virtual machines to OpenShift AI without reinstalling |
 | OpenShift AI workbenches in action | 21 | Projects, workbenches, connections (a custom connection type for an LLM), code in JupyterLab and code-server, a pipeline from a notebook; recorded as videos |
+| Workbenches as a Service | 22 | A workspace per user (project, quota, storage, bucket, workbench) from Git or from the API; users, isolation, lifecycle, timings |
 
 ## 1. What ZTP does
 
@@ -2402,7 +2404,7 @@ The reference run: spoke03 from 4.22.22 to 4.22.25, the hub from 5.0.1 to 5.0.4 
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| Spoke installed, but `ManagedCluster` stays `Unknown`; on the spoke the `klusterlet` pod is in `ImagePullBackOff`: `reading signatures: Get "https://access.redhat.com/webassets/docker/content/sigstore/...": i/o timeout` | CRI-O fetches the signatures of the Red Hat images from `access.redhat.com` (Akamai). On 2026-12-12 the router of the LAN lost the traffic to the Akamai edges in `23.x` that the usual resolvers return; `registry.redhat.io` itself answered | Find the route that loses it (`traceroute -n` to the address, compared with a working one). Workaround on each host: `/etc/dnsmasq.d/redhat-sigstore.conf` with `server=/access.redhat.com/1.1.1.1` (other, reachable edges), `systemctl restart dnsmasq`, then delete the klusterlet pod |
+| Spoke installed, but `ManagedCluster` stays `Unknown`; on the spoke the `klusterlet` pod is in `ImagePullBackOff`: `reading signatures: Get "https://access.redhat.com/webassets/docker/content/sigstore/...": i/o timeout` | CRI-O fetches the signatures of the Red Hat images from `access.redhat.com` (Akamai). On 2026-12-12 the router of the LAN lost the traffic to the Akamai edges in `23.x` that the usual resolvers return; `registry.redhat.io` itself answered | Find the route that loses it (`traceroute -n` to the address, compared with a working one). Workaround on each host: `/etc/dnsmasq.d/redhat-sigstore.conf` pinning `access.redhat.com` to edges that answer (`host-record=access.redhat.com,<ip>`, tested with `curl --resolve`; forwarding to another resolver was not enough, they all return blocked edges in turn), `systemctl restart dnsmasq`, then delete the klusterlet pod |
 | TALM pod in `CrashLoopBackOff`: `no matches for work.open-cluster-management.io/v1` | TALM needs the ManifestWork API, which the MultiClusterHub creates | Nothing: it starts once the MultiClusterHub is `Running`. `prepare-hub.sh` checks TALM after it |
 | `subscriptions.apps.open-cluster-management.io ... not found`, `applications.app.k8s.io ... not found` | Once ACM is installed, `subscription` and `application` are ambiguous short names | Use the full names: `subscriptions.operators.coreos.com`, `applications.argoproj.io` |
 | Argo CD: `resource :Secret is not permitted in project ztp-clusters` | A Secret in `siteconfig/`, or an old revision being synced | Keep secrets out of Git (Step 6); check the revision of the Application |
@@ -3491,3 +3493,178 @@ What the recorder does that a person does not need:
 | The script prints `None` instead of an answer | The model reasons before it answers (field `reasoning` of the reply): with `max_tokens` 300 the reasoning used the budget, `content` stayed empty | `max_tokens` 1000 |
 | The workbench cannot reach the pipeline API (`403`) | Its service account is not a user of the pipeline server | A RoleBinding to `ds-pipeline-user-access-dspa` (`prepare.sh`) |
 | JupyterLab opens without its launcher | It restores the tabs of the previous session | `/lab?reset`, or File > New |
+
+---
+
+## 22. Workbenches as a Service
+
+Part 21 created the workbenches by hand, in the dashboard. A platform team does not: each user gets a work
+environment that is ready when they log in, isolated from the others, limited by a quota, and created, stopped or
+removed by automation. This part shows that an OpenShift AI workbench fits that model (Workbenches as a Service),
+with the two ways a platform automates it: **Git** (a user is a file, Argo CD of the hub deploys) and **the API** (a
+portal, a ticketing workflow or a pipeline calls Kubernetes).
+
+```mermaid
+graph LR
+  subgraph GIT [Git: ztp/waas]
+    U1[users/alice.yaml]
+    U2[users/bob.yaml]
+    CH[chart: the workspace]
+  end
+  subgraph HUB [hub]
+    AS[ApplicationSet waas<br/>a user file x a cluster]
+  end
+  API[portal, pipeline...<br/>ztp/waas/waas.sh] -- REST calls --> SP
+  U1 & U2 & CH --> AS -- Argo CD --> SP
+  subgraph SP [spoke03: OpenShift AI]
+    W1[ws-alice<br/>workbench, quota, bucket]
+    W2[ws-bob]
+    W3[ws-carol]
+  end
+  A((alice)) -- login lab-users --> W1
+
+  classDef git fill:#f3e8ff,stroke:#7e22ce,color:#3b0764
+  classDef hub fill:#dbeafe,stroke:#1d4ed8,color:#0b2559
+  classDef ws fill:#dcfce7,stroke:#15803d,color:#0b3d1c
+  class U1,U2,CH git
+  class AS,API hub
+  class W1,W2,W3 ws
+```
+
+A workspace, the unit of the service ([waas/chart](waas/chart)), is the same whatever creates it:
+
+| Object | Role |
+| --- | --- |
+| Namespace `ws-<user>`, label `opendatahub.io/dashboard` | The data science project of the user |
+| RoleBinding `workspace-owner`, ClusterRole `admin` | The user manages their project, and nothing else |
+| ResourceQuota `workspace`, LimitRange | At most 3 CPU and 6 GiB requested, 60 GiB of storage, 2 workbenches |
+| PersistentVolumeClaim `workbench-storage` | The home of the workbench: kept when it stops |
+| ObjectBucketClaim `workbench-bucket` | A bucket of NooBaa, its credentials in the workbench (`AWS_*`, `BUCKET_*`) |
+| Notebook `workbench` | The workbench, written as the dashboard writes it (image, build, hardware profile) |
+
+### Step 69. Users
+
+A policy, [policies/waas.yaml](policies/waas.yaml) (label `ztp-waas=enabled` on spoke03), adds an HTPasswd
+identity provider `lab-users` to the OAuth server of the spoke. The passwords never go to Git, not even hashed:
+[scripts/spoke-users.sh](scripts/spoke-users.sh) generates them on the host and creates the Secret of the htpasswd
+file on the spoke.
+
+```bash
+scripts/spoke-users.sh spoke03 alice bob carol      # passwords in credentials/users-spoke03 (mode 600)
+```
+
+spoke03 was installed before the policy: a ClusterGroupUpgrade of `waas-identity-provider` applies it (part 13). A
+real platform plugs the identity provider of the company here (OpenID Connect, LDAP); nothing else changes.
+
+### Step 70. The workspaces in Git
+
+One file per user in [waas/users](waas/users), the values of the chart:
+
+```yaml
+# waas/users/bob.yaml
+user: bob
+displayName: Bob - LLM prototypes
+workbench:
+  imageStream: code-server-notebook
+  imageTag: "3.6"
+  imageDisplayName: "Code Server | Data Science | CPU | Python 3.12"
+  imageCommit: 473b65d
+```
+
+The ApplicationSet `waas` ([deployment/waas.yaml](deployment/waas.yaml)) crosses the clusters of the Placement
+`waas` with these files: one Application per user and cluster, the chart rendered with the file. Its project
+`ztp-waas` allows namespaces `ws-*` and the kinds of a workspace only; its Applications carry the finalizer that
+deletes the workspace when the file goes. `scripts/bootstrap-gitops.sh` applies it like the rest of `deployment/`.
+
+| Event (2026-12-14) | Measured |
+| --- | --- |
+| Onboarding: commit of `users/grace.yaml` pushed | Application created after 124 s, workbench ready 24 s later: **148 s** |
+| Offboarding: `users/frank.yaml` removed | Application and namespace `ws-frank` deleted after **122 s** |
+| alice and bob, first sync | 26 s after the Applications (images already on the node) |
+
+Most of the 148 s is the ApplicationSet reading Git (every 3 minutes by default). A webhook from the Git server to
+Argo CD removes that wait.
+
+### Step 71. The same through the API
+
+[waas/waas.sh](waas/waas.sh) makes the same workspace with REST calls to the API of the spoke, as a portal would.
+Server-side apply (`PATCH`, `application/apply-patch+yaml`) creates or updates in one call. With `AS=<user>`, the
+calls are made with the token of the user: self-service inside their workspace.
+
+```
+$ waas/waas.sh spoke03 create carol "Carol - forecasting"
+13:39:04 PATCH /api/v1/namespaces/ws-carol
+13:39:04 PATCH /apis/rbac.authorization.k8s.io/v1/namespaces/ws-carol/rolebindings/workspace-owner
+13:39:04 PATCH /api/v1/namespaces/ws-carol/resourcequotas/workspace
+13:39:04 PATCH /api/v1/namespaces/ws-carol/limitranges/workspace
+13:39:04 PATCH /api/v1/namespaces/ws-carol/persistentvolumeclaims/workbench-storage
+13:39:04 PATCH /apis/objectbucket.io/v1alpha1/namespaces/ws-carol/objectbucketclaims/workbench-bucket
+13:39:04 PATCH /apis/kubeflow.org/v1/namespaces/ws-carol/notebooks/workbench
+13:39:04 workspace ws-carol: 7 calls in 0.3 s
+13:39:18 workbench ws-carol/workbench ready after 14.4 s
+
+$ AS=carol waas/waas.sh spoke03 workbench carol experiments 1 2Gi      # carol, with her own token
+13:39:41 workbench ws-carol/experiments ready after 22.4 s
+
+$ AS=carol waas/waas.sh spoke03 workbench carol bigger 2 4Gi          # a third one
+HTTP 403 ... notebooks.kubeflow.org "bigger" is forbidden: exceeded quota: workspace, requested:
+count/notebooks.kubeflow.org=1, used: count/notebooks.kubeflow.org=2, limited: count/notebooks.kubeflow.org=2
+
+$ AS=carol waas/waas.sh spoke03 stop alice                            # the workspace of someone else
+HTTP 403 ... User "carol" cannot patch resource "notebooks" in API group "kubeflow.org" in the namespace "ws-alice"
+
+$ waas/waas.sh spoke03 status
+WORKSPACE      USER         WORKBENCH      STATE      QUOTA (cpu req, memory req, workbenches)
+ws-alice       alice        workbench      running    1100m/3 2112Mi/6Gi 1/2
+ws-bob         bob          workbench      running    1100m/3 2112Mi/6Gi 1/2
+ws-carol       carol        experiments    running    2200m/3 4224Mi/6Gi 2/2
+ws-carol       carol        workbench      running    2200m/3 4224Mi/6Gi 2/2
+```
+
+| Operation | API call | Measured |
+| --- | --- | --- |
+| Create a workspace | 7 `PATCH` | calls 0.3 s, workbench answering 14 to 18 s |
+| Create a workbench (by the user) | 2 `PATCH` | 22 s |
+| Stop a workbench | `PATCH` annotation `kubeflow-resource-stopped` (what the dashboard does) | pod gone after 2.1 s, storage kept |
+| Start it | `PATCH` annotation removed | 12.2 s |
+| Delete a workspace | `DELETE` of the namespace | 18.2 s |
+
+The figures count from the call to a workbench that answers, with the images already on the node; the first pull of
+an image adds a few minutes.
+
+### Step 72. The user's side
+
+alice logs in with the identity provider `lab-users`: the dashboard shows her project only, her workbench is
+running, she did not create anything. In it, her bucket and her volume.
+
+[![alice finds her workspace](../docs/images/openshift-ai/22-alice-journey.png)](../docs/videos/22-alice-journey.webm)
+
+*59 s, [22-alice-journey.webm](../docs/videos/22-alice-journey.webm)*
+
+bob, the same with code-server; the workbench runs as the service account of his workspace.
+
+[![bob finds his workspace](../docs/images/openshift-ai/22-bob-journey.png)](../docs/videos/22-bob-journey.webm)
+
+*57 s, [22-bob-journey.webm](../docs/videos/22-bob-journey.webm)*
+
+The videos: `node demos/openshift-ai/record.js journey-alice` (Step 68, with `USERS_FILE=credentials/users-spoke03`).
+
+### How it works: a quota per user is not the capacity of the cluster
+
+Each workspace stays inside its quota, but the cluster has its own limit: when erin and frank joined, the workbenches
+of part 21 and of the other users had requested the 28 CPU of spoke03, and frank's stayed `Pending`, `Insufficient
+cpu`. A WaaS needs a policy for idle workbenches (stop them: the API call above, or the culler of OpenShift AI that
+stops a workbench after a time without activity), and the sum of the quotas compared with the size of the cluster.
+Stopping the three workbenches of part 21 freed 6 CPU.
+
+### Troubleshooting Workbenches as a Service
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| Application `ws-<user>` stuck `Progressing`: `waiting for healthy state of /PersistentVolumeClaim/workbench-storage` | The StorageClass binds a volume only when a pod uses it (`WaitForFirstConsumer`); in a wave before the workbench, Argo CD waits for it forever | PVC in the wave of the Notebook (chart) |
+| ApplicationSet `waas` generates nothing; log `clusterDecisionResource ... has no status` | It ran before the Placement decided; it looks again every 3 minutes | Wait, or touch the ApplicationSet |
+| The dashboard shows the image of the workbench as **Deprecated**, hardware profile "No hardware profile" | The Notebook does not name the build of the image (`last-image-version-git-commit-selection`) nor the hardware profile, as the dashboard does | `imageCommit` (the `opendatahub.io/notebook-build-commit` of the ImageStream tag) and the hardware profile annotations |
+| A new workbench `ImagePullBackOff` on `odh-kube-rbac-proxy`: `reading signatures ... access.redhat.com ... DeadlineExceeded` | CRI-O checks the signature of the sidecar for each new pod; the router of the LAN loses some Akamai edges of `access.redhat.com` (part 14) | dnsmasq pins `access.redhat.com` to edges that answer; the real fix is the router |
+| A workbench `Pending`: `Insufficient cpu` | The quotas allow it, the cluster has no CPU left | Stop idle workbenches (How it works above) or add capacity |
+| An error dialog of JupyterLab at the first start: `more information under ... kale.log` | The Kale extension of the 3.6 Early Access image | Close it; nothing to fix for the workbench |
+| `waas.sh workbench` refused by the quota left a PVC | Created before the Notebook | Fixed: the script deletes it when the Notebook is refused |

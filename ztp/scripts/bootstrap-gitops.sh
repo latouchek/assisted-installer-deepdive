@@ -21,6 +21,7 @@ oc whoami >/dev/null
 oc kustomize deployment/ \
   | sed -e "s|repoURL: https://github.com/latouchek/assisted-installer-deepdive.git|repoURL: $REPO|" \
         -e "s|targetRevision: main|targetRevision: $REV|" \
+        -e "s|  revision: main|  revision: $REV|" \
         -e "s|path: ztp/siteconfig$|path: $SITECONFIG_PATH|" \
         -e "s|path: ztp/policies$|path: $POLICIES_PATH|" \
   | oc apply -f - >/dev/null

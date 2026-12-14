@@ -1,0 +1,24 @@
+# One user, one workspace (README part 22). A file of ztp/waas/users/ gives these values for each user; the
+# ApplicationSet waas renders this chart once per user, and ztp/waas/waas.sh (the API path) makes the same objects.
+user: ""                          # OpenShift user name (identity provider of the cluster), required
+displayName: ""                   # shown in the dashboard; default "<user>'s workspace"
+namespace: ""                     # default ws-<user>
+workbench:
+  name: workbench
+  imageStream: s2i-generic-data-science-notebook   # an ImageStream of redhat-ods-applications
+  imageTag: "3.6"
+  imageDisplayName: "Jupyter | Data Science | CPU | Python 3.12"
+  imageCommit: 473b65d              # opendatahub.io/notebook-build-commit of the ImageStream tag: the dashboard shows the
+                                    # image as Deprecated when the workbench names another build
+  cpu: {request: "1", limit: "2"}
+  memory: {request: 2Gi, limit: 4Gi}
+  storage: 20Gi
+  stopped: false                  # true: the workbench is stopped (annotation kubeflow-resource-stopped)
+bucket: true                      # an S3 bucket of NooBaa, its credentials in the workbench (AWS_*, BUCKET_*)
+quota:                            # what the whole workspace may use
+  requestsCpu: "3"
+  limitsCpu: "5"
+  requestsMemory: 6Gi
+  limitsMemory: 10Gi
+  storage: 60Gi
+  workbenches: 2

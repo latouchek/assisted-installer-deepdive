@@ -1,0 +1,30 @@
+# What the workspace may use, whoever creates the objects (the platform or the user). The LimitRange gives
+# defaults to containers that set none, so the quota on limits never blocks them.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: workspace
+  namespace: {{ include "ws.namespace" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  hard:
+    requests.cpu: {{ .Values.quota.requestsCpu | quote }}
+    limits.cpu: {{ .Values.quota.limitsCpu | quote }}
+    requests.memory: {{ .Values.quota.requestsMemory }}
+    limits.memory: {{ .Values.quota.limitsMemory }}
+    requests.storage: {{ .Values.quota.storage }}
+    count/notebooks.kubeflow.org: {{ .Values.quota.workbenches | quote }}
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: workspace
+  namespace: {{ include "ws.namespace" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  limits:
+    - type: Container
+      default: {cpu: 500m, memory: 512Mi}
+      defaultRequest: {cpu: 100m, memory: 128Mi}

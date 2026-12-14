@@ -1,0 +1,72 @@
+# The workbench, as the dashboard writes it: OpenShift AI adds the OpenShift login (kube-rbac-proxy), the CA bundle
+# and the variables of the pipelines when it admits the Notebook
+apiVersion: kubeflow.org/v1
+kind: Notebook
+metadata:
+  name: {{ .Values.workbench.name }}
+  namespace: {{ include "ws.namespace" . }}
+  labels:
+    app: {{ .Values.workbench.name }}
+    opendatahub.io/dashboard: "true"
+    opendatahub.io/odh-managed: "true"
+  annotations:
+    openshift.io/display-name: {{ .Values.workbench.name }}
+    openshift.io/description: "Provisioned for {{ .Values.user }} by the platform"
+    notebooks.opendatahub.io/inject-auth: "true"
+    notebooks.opendatahub.io/last-image-selection: {{ .Values.workbench.imageStream }}:{{ .Values.workbench.imageTag }}
+    opendatahub.io/image-display-name: {{ .Values.workbench.imageDisplayName | quote }}
+    notebooks.opendatahub.io/last-image-version-git-commit-selection: {{ .Values.workbench.imageCommit | quote }}
+    opendatahub.io/hardware-profile-name: default-profile
+    opendatahub.io/hardware-profile-namespace: redhat-ods-applications
+    opendatahub.io/username: {{ .Values.user }}
+    argocd.argoproj.io/sync-wave: "3"
+{{- if .Values.workbench.stopped }}
+    kubeflow-resource-stopped: "stopped by the platform"
+{{- end }}
+spec:
+  template:
+    spec:
+      containers:
+        - name: {{ .Values.workbench.name }}
+          image: {{ include "ws.image" . }}
+          imagePullPolicy: Always
+          workingDir: /opt/app-root/src
+          env:
+            - name: NOTEBOOK_ARGS
+              value: "--ServerApp.port=8888 --ServerApp.token='' --ServerApp.password='' --ServerApp.base_url={{ include "ws.base" . }} --ServerApp.quit_button=False"
+            - name: JUPYTER_IMAGE
+              value: {{ include "ws.image" . }}
+{{- if .Values.bucket }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.workbench.name }}-bucket
+            - configMapRef:
+                name: {{ .Values.workbench.name }}-bucket
+{{- end }}
+          ports:
+            - name: notebook-port
+              containerPort: 8888
+              protocol: TCP
+          resources:
+            requests: {cpu: {{ .Values.workbench.cpu.request | quote }}, memory: {{ .Values.workbench.memory.request }}}
+            limits: {cpu: {{ .Values.workbench.cpu.limit | quote }}, memory: {{ .Values.workbench.memory.limit }}}
+          readinessProbe:
+            httpGet: {path: {{ include "ws.base" . }}/api, port: notebook-port, scheme: HTTP}
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: {{ include "ws.base" . }}/api, port: notebook-port, scheme: HTTP}
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          volumeMounts:
+            - name: {{ .Values.workbench.name }}-storage
+              mountPath: /opt/app-root/src
+            - name: shm
+              mountPath: /dev/shm
+      volumes:
+        - name: {{ .Values.workbench.name }}-storage
+          persistentVolumeClaim:
+            claimName: {{ .Values.workbench.name }}-storage
+        - name: shm
+          emptyDir:
+            medium: Memory

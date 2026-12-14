@@ -1,0 +1,112 @@
+# Workbenches as a Service (README part 22): one workspace per user, declared in Git (ztp/waas/users/<user>.yaml) and
+# deployed by Argo CD of the hub on the clusters labelled ztp-waas=enabled. Adding a user is a pull request; removing
+# the file removes the workspace (finalizer of the Applications).
+apiVersion: cluster.open-cluster-management.io/v1beta1
+kind: Placement
+metadata:
+  name: waas
+  namespace: openshift-gitops
+spec:
+  predicates:
+    - requiredClusterSelector:
+        labelSelector:
+          matchLabels:
+            ztp-waas: enabled
+  tolerations:
+    - key: cluster.open-cluster-management.io/unreachable
+      operator: Exists
+    - key: cluster.open-cluster-management.io/unavailable
+      operator: Exists
+---
+apiVersion: apps.open-cluster-management.io/v1beta1
+kind: GitOpsCluster
+metadata:
+  name: waas
+  namespace: openshift-gitops
+spec:
+  argoServer:
+    argoNamespace: openshift-gitops
+  placementRef:
+    apiVersion: cluster.open-cluster-management.io/v1beta1
+    kind: Placement
+    name: waas
+  managedServiceAccountRef: argocd-application-manager
+  createPolicyTemplate: false
+---
+# What a workspace may contain, and where: namespaces ws-* only
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: ztp-waas
+  namespace: openshift-gitops
+spec:
+  sourceRepos:
+    - '*'
+  destinations:
+    - name: '*'
+      namespace: 'ws-*'
+  clusterResourceWhitelist:
+    - group: ''
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - {group: rbac.authorization.k8s.io, kind: RoleBinding}
+    - {group: '', kind: ResourceQuota}
+    - {group: '', kind: LimitRange}
+    - {group: '', kind: PersistentVolumeClaim}
+    - {group: objectbucket.io, kind: ObjectBucketClaim}
+    - {group: kubeflow.org, kind: Notebook}
+---
+# One Application per user file and per cluster of the Placement waas: the chart ztp/waas/chart with the values of
+# the file
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: waas
+  namespace: openshift-gitops
+spec:
+  generators:
+    - matrix:
+        generators:
+          - clusterDecisionResource:
+              configMapRef: acm-placement
+              labelSelector:
+                matchLabels:
+                  cluster.open-cluster-management.io/placement: waas
+              requeueAfterSeconds: 180
+          - git:
+              repoURL: https://github.com/latouchek/assisted-installer-deepdive.git
+              revision: main
+              files:
+                - path: ztp/waas/users/*.yaml
+  template:
+    metadata:
+      name: 'ws-{{user}}-{{name}}'
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io      # a user file removed: Argo CD deletes the workspace
+      annotations:
+        # OpenShift AI rewrites the Notebook on admission (sidecar, volumes, variables): compare through the webhooks
+        argocd.argoproj.io/compare-options: ServerSideDiff=true,IncludeMutationWebhook=true
+    spec:
+      project: ztp-waas
+      source:
+        repoURL: https://github.com/latouchek/assisted-installer-deepdive.git
+        targetRevision: main
+        path: ztp/waas/chart
+        helm:
+          valueFiles:
+            - '../users/{{path.filename}}'
+      destination:
+        name: '{{name}}'
+        namespace: 'ws-{{user}}'
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - ServerSideApply=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 10m

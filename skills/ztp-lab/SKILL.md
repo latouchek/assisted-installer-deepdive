@@ -1,7 +1,7 @@
 ---
 name: ztp-lab
 description: "Install, replace, watch, debug and remove OpenShift spoke clusters, their configuration and their workloads with GitOps Zero Touch Provisioning on the local KVM lab: a SNO hub (ACM, MCE, SiteConfig, TALM, OpenShift GitOps) installs spokes described in Git (ClusterInstance) on libvirt VMs whose BMC is emulated by sushy-tools, then applies their configuration with PolicyGenerator policies in TALM waves (LVM Storage, OpenShift AI or Open Data Hub, S3 object storage), connected or disconnected (mirror registry, Gitea, no Internet for the VMs), with OpenShift or with OKD only (stolostron, Open Data Hub, NooBaa), and a hyperconverged cluster of three nodes (ODF Ceph, OpenShift Virtualization, VMs on the VLANs of the trunk). Use when asked to prepare the ZTP hub, add/replace/remove a spoke, change a spoke's version or configuration, follow or debug a ZTP installation, check policies, or create OpenShift AI projects, connections and workbenches on a spoke through the API."
-version: 2.6.0
+version: 2.7.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -291,6 +291,18 @@ projects `data-exploration`, `llm-coding` (connection `remote-llm`, type `openai
 `demos/openshift-ai/record.js` which records each step as WebM (`docs/videos/21-*.webm`, posters in
 `docs/images/openshift-ai/`). The LLM is shared: a few requests only. Never print the key or the connection Secret.
 
+### 7d. Workbenches as a Service (README part 22)
+One workspace per user on clusters labelled `ztp-waas=enabled` (spoke03): namespace `ws-<user>`, user `admin`, quota
+(3 CPU / 6 GiB requested, 2 workbenches), PVC, bucket, workbench. Users: identity provider `lab-users` (policy
+`waas-identity-provider`), `scripts/spoke-users.sh spoke03 <user>...`, passwords in `credentials/users-spoke03`
+(never print them). Two paths, same objects:
+- Git: a file `ztp/waas/users/<user>.yaml` (values of `ztp/waas/chart`), ApplicationSet `waas` on the hub; onboarding
+  ~2.5 min (Git polling 3 min), removing the file deletes the workspace.
+- API: `ztp/waas/waas.sh spoke03 create|workbench|stop|start|delete|status`, `AS=<user>` to call as the user.
+Before adding users, compare the sum of the quotas with the CPU of the cluster (`oc describe node`): a workbench
+`Insufficient cpu` means the cluster is full, stop idle workbenches. Answer "how long does onboarding take" with the
+measured figures of README part 22, not estimates.
+
 ### 8. OpenShift AI on a spoke through the API
 `scripts/rhoai-project.sh <spoke> [project]` (README part 10, step 23; works on hci01 too, workbench on the default StorageClass; `WORKBENCH=no`, `PIPELINE_SERVER=no` to leave them to the dashboard): data science project, bucket (ObjectBucketClaim)
 and S3 connection, workbench (Notebook + PVC), pipeline server, with server-side apply calls to the
@@ -319,6 +331,6 @@ Kubernetes API of the spoke, then an S3 PUT/GET from the workbench. Connection a
   7 (first spoke), 8 (replace a spoke, S3 object storage), 9 (spoke with the network of the hub: bond, VLAN,
   secondary NIC), 10 (workloads from Git, external model, OpenShift AI through the API),
   11 (RAG application), 12 (monitor and debug), 13 (living with Git), 14 (troubleshooting), 15 (this skill),
-  16 (two hosts, ports between hub and spoke), 17 (disconnected lab; deepdive `docs/14-disconnected.md`), 18 (the same lab with OKD), 19 (hyperconverged cluster hci01), 20 (change the role of a cluster: hci01 to OpenShift AI), 21 (OpenShift AI workbenches in action, videos); the table "The scenarios of this lab" at the top lists them with what each teaches;
+  16 (two hosts, ports between hub and spoke), 17 (disconnected lab; deepdive `docs/14-disconnected.md`), 18 (the same lab with OKD), 19 (hyperconverged cluster hci01), 20 (change the role of a cluster: hci01 to OpenShift AI), 21 (OpenShift AI workbenches in action, videos), 22 (Workbenches as a Service: Git and API); the table "The scenarios of this lab" at the top lists them with what each teaches;
   workloads/ = the third layer (parts 10, 11)
 - `skills/ztp-lab/README.md` user guide of this skill

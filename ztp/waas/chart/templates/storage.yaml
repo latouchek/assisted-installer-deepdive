@@ -1,0 +1,33 @@
+# The home of the workbench (/opt/app-root/src): kept when the workbench is stopped or recreated
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Values.workbench.name }}-storage
+  namespace: {{ include "ws.namespace" . }}
+  labels:
+    opendatahub.io/dashboard: "true"
+  annotations:
+    openshift.io/display-name: {{ .Values.workbench.name }}-storage
+    # same wave as the workbench: the StorageClass binds the volume only when a pod uses it (WaitForFirstConsumer),
+    # and Argo CD waits for a wave to be healthy before the next one: in an earlier wave it would wait forever
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ .Values.workbench.storage }}
+{{- if .Values.bucket }}
+---
+# An S3 bucket of the Multicloud Object Gateway: NooBaa creates a Secret (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY)
+# and a ConfigMap (BUCKET_HOST, BUCKET_NAME, BUCKET_PORT) of the same name, given to the workbench as variables
+apiVersion: objectbucket.io/v1alpha1
+kind: ObjectBucketClaim
+metadata:
+  name: {{ .Values.workbench.name }}-bucket
+  namespace: {{ include "ws.namespace" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  generateBucketName: {{ .Values.user }}
+  storageClassName: openshift-storage.noobaa.io
+{{- end }}
