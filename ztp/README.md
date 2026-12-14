@@ -46,8 +46,27 @@ your own fork of this repository and give its URL to the bootstrap script (`GIT_
 | [17. A disconnected lab](#17-a-disconnected-lab) | [42](#step-42-prepare-the-hub-from-the-mirror) Hub from the mirror · [43](#step-43-secrets-of-the-spoke) Secrets · [44](#step-44-point-argo-cd-at-gitea) Argo CD on Gitea · [45](#step-45-watch-the-installation) Watch · [46](#step-46-start-again-from-nothing) Start again | The hub and spoke03 installed with no Internet |
 | [18. The same lab with OKD](#18-the-same-lab-with-okd) | [47](#step-47-the-okd-hub) OKD hub · [48](#step-48-the-catalog-of-the-lab) Catalog · [49](#step-49-prepare-the-okd-hub) Prepare the hub · [50](#step-50-spoke03-with-okd) spoke03 · [51](#step-51-s3-with-noobaa) S3 · [52](#step-52-the-disconnected-okd-lab) Disconnected | The lab with OKD only, connected and disconnected |
 | [19. A hyperconverged cluster](#19-a-hyperconverged-cluster) | [53](#step-53-make-room-remove-spoke03) Remove spoke03 · [54](#step-54-the-vms-their-bmcs-the-dns-ksm) VMs, BMCs, DNS, KSM · [55](#step-55-the-clusterinstance-of-three-nodes) ClusterInstance · [56](#step-56-the-policies-storage-virtualization-trunk) Policies · [57](#step-57-a-virtual-machine-on-vlan-22) VM on VLAN 22 · [58](#step-58-live-migration) Live migration | Three nodes with ODF Ceph and OpenShift Virtualization, VMs on the trunk |
+| [20. Change the role of a cluster](#20-change-the-role-of-a-cluster-from-virtual-machines-to-openshift-ai) | [59](#step-59-a-profile-that-also-removes) A profile that removes · [60](#step-60-change-the-labels-in-git) Labels in Git · [61](#step-61-apply-it-a-clustergroupupgrade) ClusterGroupUpgrade · [62](#step-62-check) Check | hci01 from OpenShift Virtualization to OpenShift AI, without reinstalling |
 
 ---
+
+## The scenarios of this lab
+
+The guide is also a log: each scenario was run on this lab, and each part keeps what went wrong and how it was fixed
+(its troubleshooting table). Read them in order, or jump to the one you need.
+
+| Scenario | Parts | What it teaches |
+| --- | --- | --- |
+| A hub, then a first SNO spoke from Git | 3 to 7 | The chain Git, Argo CD, SiteConfig, metal3, Assisted Installer, ACM; policies in TALM waves |
+| Replace a spoke, add S3 object storage | 8 | A cluster leaves Git, another comes; NooBaa (ODF MCG) without Ceph |
+| A spoke with the network of the hub | 9 | Several NICs, an active-backup bond on a VLAN trunk, VLANs added by policy |
+| Workloads and OpenShift AI from Git | 10, 11 | The third layer: ApplicationSet and Placement; a RAG application on OpenShift AI |
+| Watch, debug, live with Git | 12, 13, 14 | Find the first layer that is not done; apply a policy change with a ClusterGroupUpgrade |
+| The hub and the spokes on two hosts | 16 | Clusters on the LAN, DNS for the laptop, which ports between hub and spokes |
+| A disconnected lab | 17 | Mirror registry, image server, Git mirror, a boundary that keeps the VMs off the Internet |
+| The same lab with OKD only | 18 | The community builds (stolostron, argocd-operator, Open Data Hub, NooBaa) and their gaps |
+| A hyperconverged cluster | 19 | Three nodes with ODF Ceph and OpenShift Virtualization, VMs on the trunk, live migration; memory and KSM |
+| Change the role of a cluster | 20 | A profile that removes (`mustnothave`): from virtual machines to OpenShift AI without reinstalling |
 
 ## 1. What ZTP does
 
@@ -3166,3 +3185,142 @@ grep . /sys/kernel/mm/ksm/{run,pages_sharing,full_scans}     # pages_sharing x 4
 | No Data Foundation page in the console | ODF installs its console plugin `odf-console` but does not enable it (the Assisted Installer does, a Subscription does not) | `policies/source-crs/odf/console-plugin.yaml`, in `hci-ceph`; on a cluster already installed, a ClusterGroupUpgrade of `hci-ceph` (part 13) |
 | After a restart of the hub: `monitoring` degraded, `oc logs` fails with `remote error: tls: internal error`, a namespace stays `Terminating` (`metrics.k8s.io ... stale GroupVersion`) | The kubelet asked for a new serving certificate and its CSR waits for approval: metrics-server cannot reach the kubelet, the namespace controller needs `metrics.k8s.io` | `oc get csr` then `oc adm certificate approve` of the `kubernetes.io/kubelet-serving` ones |
 | VLAN 22 lost for ~30 s during a live migration | MAC learning of the Open vSwitch of the host (Step 58) | Expected in this lab; the VM can send a gratuitous ARP after the move to shorten it |
+
+---
+
+## 20. Change the role of a cluster: from virtual machines to OpenShift AI
+
+A cluster installed by ZTP is not frozen: its role is its labels, its labels are in Git. This part takes hci01 of part
+19 (Ceph and OpenShift Virtualization) and makes it a cluster for OpenShift AI, without reinstalling it: Ceph stays,
+OpenShift Virtualization and its virtual machine go, OpenShift AI comes. Everything through Git and the hub.
+
+```mermaid
+graph LR
+  subgraph BEFORE [hci01, profile hci]
+    A1[Local Storage + ODF Ceph] --- A2[OpenShift Virtualization] --- A3[VM fedora-vlan22]
+  end
+  subgraph AFTER [hci01, profile hci-ai]
+    B1[Local Storage + ODF Ceph] --- B2[registry on CephFS] --- B3[OpenShift AI 3.6]
+  end
+  A1 -- kept --> B1
+  A2 -. deleted, mustnothave .-> X((removed))
+  A3 -. deleted, mustnothave .-> X
+
+  classDef keep fill:#dcfce7,stroke:#15803d,color:#0b3d1c
+  classDef gone fill:#fee2e2,stroke:#b91c1c,color:#450a0a
+  classDef new fill:#dbeafe,stroke:#1d4ed8,color:#0b2559
+  class A1,B1 keep
+  class A2,A3,X gone
+  class B2,B3 new
+```
+
+### Step 59. A profile that also removes
+
+[policies/hci-ai.yaml](policies/hci-ai.yaml), label `ztp-profile=hci-ai`. Its waves 10 to 30 are the storage of
+profile `hci` (the same files): on hci01 they are compliant from the start. Its first waves do the opposite of the
+usual: `complianceType: mustnothave` makes a policy **delete** the objects it lists when TALM enforces it.
+
+| Wave | Policy | Effect on hci01 |
+| --- | --- | --- |
+| 4 | `hci-ai-no-vm-demo` | mustnothave Namespace `vm-demo`: the VM, its disk and its network go with it |
+| 5 | `hci-ai-no-virtualization` | mustnothave `HyperConverged`: its operator removes KubeVirt, CDI, the network add-ons |
+| 6 | `hci-ai-no-virtualization-operator` | mustnothave its Subscription and the namespace `openshift-cnv` |
+| 10-30 | `hci-ai-storage-operators`, `-local-disks`, `-ceph` | unchanged storage: already compliant |
+| 40 | `hci-ai-default-storage` | default StorageClass `ocs-storagecluster-ceph-rbd` |
+| 45 | `hci-ai-registry` | internal registry on CephFS, two replicas (RWX) |
+| 50, 60, 66 | `hci-ai-rhoai-*`, `hci-ai-genai-studio` | OpenShift AI 3.6: the files of profile `sno-rhoai` |
+
+Why not just take the virtualization policies out of Git? Because a policy that disappears deletes nothing: the
+policies of this lab are `inform`, the objects they created stay on the cluster. Removing something from a cluster
+is a policy of its own.
+
+### Step 60. Change the labels in Git
+
+In [siteconfig/hci01/clusterinstance.yaml](siteconfig/hci01/clusterinstance.yaml):
+
+```yaml
+  extraLabels:
+    ManagedCluster:
+      ztp-profile: hci-ai          # was hci
+      ztp-network: hci-trunk       # unchanged
+                                   # ztp-workloads: vm-demo removed
+```
+
+After the push, within a minute: SiteConfig updates the labels of the ManagedCluster, the Placement of `hci` no longer
+selects hci01 (its policies leave the cluster, their objects stay), the Placement of `hci-ai` selects it (10 policies,
+7 of them NonCompliant), the Placement `vm-demo` empties.
+
+### Step 61. Apply it: a ClusterGroupUpgrade
+
+TALM enforces the policies of a cluster once, at its installation (the CGU `ztp-install` of Step 7). Afterwards, a
+change is applied by a ClusterGroupUpgrade, as in part 13; TALM goes through the policies wave by wave:
+
+```yaml
+apiVersion: ran.openshift.io/v1alpha1
+kind: ClusterGroupUpgrade
+metadata:
+  name: hci01-ai
+  namespace: ztp-install
+spec:
+  clusters: [hci01]
+  managedPolicies: [hci-ai-no-vm-demo, hci-ai-no-virtualization, hci-ai-no-virtualization-operator,
+                    hci-ai-storage-operators, hci-ai-local-disks, hci-ai-ceph, hci-ai-default-storage,
+                    hci-ai-registry, hci-ai-rhoai-operator, hci-ai-rhoai-config, hci-ai-genai-studio]
+  enable: true
+  remediationStrategy:
+    maxConcurrency: 1
+    timeout: 120
+```
+
+Measured on 2026-12-14: started 05:52; VM and HyperConverged gone 05:53, OpenShift Virtualization uninstalled 05:54,
+registry and operator of OpenShift AI 05:55, `Completed` 05:58: six minutes.
+
+### Step 62. Check
+
+```bash
+export KUBECONFIG=/opt/assisted-installer-deepdive/kube/config-hci01
+oc get datasciencecluster                      # Ready, OpenShift AI Self-Managed 3.6.0-ea.2
+oc get ns openshift-cnv vm-demo                # NotFound: both gone
+oc get crd | grep -c kubevirt                  # 8: the CRDs of OpenShift Virtualization stay, as documented by Red Hat
+oc -n openshift-image-registry get deploy image-registry   # 2/2 on CephFS
+scripts/rhoai-project.sh hci01 demo-ai         # project, S3 connection on NooBaa, workbench, pipeline server
+```
+
+The dashboard: `https://rh-ai.apps.hci01.lab.test` (docs/15). Memory after the change: 60 to 86 % of each node
+requested, against 89 to 93 % with OpenShift Virtualization.
+
+### How it works: CPU requests
+
+Memory was the limit of part 19; with OpenShift AI it was the CPU. The scheduler places a pod only where the CPU its
+containers request is still free, and requests are reservations, not use. On three nodes of 12 vCPU (11.5
+allocatable): ODF requests 18 cores in its `lean` profile, OpenShift AI, the API servers, etcd and the ingress the
+rest: 96 to 99 % of each node requested, and the first workbench (1 core) stayed `Pending`, `Insufficient cpu`.
+The nodes went to 16 vCPU (`lab/terraform/spoke/hci01-node*.tfvars`, an in-place change of the VM, active at its
+next boot), one node at a time. That makes 48 vCPU on the 32 threads of the host: a lab can do it because the nodes
+are mostly idle. The order matters: the VMs are declared `running = false` (the hub powers them through their BMC),
+so `terraform apply` on a running node **powers it off at once**, like a power failure. On 2026-12-14 Ceph survived
+it on each node, but the clean order is:
+
+```bash
+oc adm cordon hci01-node0
+virsh -c qemu:///system shutdown hci01-node0             # clean shutdown of the node, wait for shut off
+terraform -chdir=lab/terraform/spoke workspace select hci01-node0
+terraform -chdir=lab/terraform/spoke apply -var-file=hci01-node0.tfvars
+virsh -c qemu:///system start hci01-node0
+oc adm uncordon hci01-node0                               # then wait for Ceph HEALTH_OK before the next node
+```
+
+```bash
+oc describe node hci01-node0 | grep -A6 'Allocated resources'     # requests of the node against its allocatable
+```
+
+### Troubleshooting the change of profile
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| The VM still runs after `ztp-workloads` was removed; its Application is gone | An ApplicationSet deletes the Application of a cluster that leaves its Placement, but Argo CD deletes what the Application created only if it carries the finalizer `resources-finalizer.argocd.argoproj.io` | The finalizer in the template of the ApplicationSet `vm-demo` (`deployment/workloads-appset.yaml`), and the wave-4 policy that deletes the namespace whatever Argo CD does |
+| `HyperConverged` not deleted, its operator refuses | OpenShift Virtualization refuses to go while virtual machines or DataVolumes exist | Delete them first: the wave order 4, 5, 6 |
+| Workbench `Pending`: `pod has unbound immediate PersistentVolumeClaims` | `scripts/rhoai-project.sh` named the StorageClass of the SNOs, `lvms-vg1`, absent on hci01 | The script now uses the default StorageClass of the spoke; delete the Pending PVC and run it again |
+| Workbench `Pending`: `0/3 nodes are available: 3 Insufficient cpu` | The CPU requested on each node (ODF lean, OpenShift AI, control plane) reached its allocatable CPU | More vCPU per node (How it works: CPU requests); `oc describe node` shows the requests |
+| A node `NotReady` right after `terraform apply` of its VM; `virsh shutdown` answers `domain is not running` | `running = false` in the VM definition: terraform powers the domain off to match it | Shut the node down cleanly before `terraform apply`, start it after (How it works: CPU requests) |
+| `openshift-apiserver` pod `Pending` for a few minutes after the registry policy | The new registry configuration rolls the API servers out one node at a time | Nothing: it ends by itself |

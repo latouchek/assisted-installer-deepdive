@@ -6,7 +6,8 @@
 #   2. data science project       = a Namespace labelled opendatahub.io/dashboard=true
 #   3. bucket                     = an ObjectBucketClaim on the Multicloud Object Gateway (NooBaa)
 #   4. S3 connection              = a Secret in the format of the dashboard (connection type "s3")
-#   5. workbench storage          = a PersistentVolumeClaim on lvms-vg1
+#   5. workbench storage          = a PersistentVolumeClaim on the default StorageClass (lvms-vg1 on a SNO,
+#                                   ocs-storagecluster-ceph-rbd on hci01)
 #   6. workbench                  = a Notebook (Jupyter, Data Science image) with the connection mounted
 #   7. pipeline server            = a DataSciencePipelinesApplication that stores its artifacts in the bucket
 #   8. check: workbench Running, pipeline server Ready, an S3 PUT/GET/DELETE from inside the workbench
@@ -141,7 +142,7 @@ spec:
   resources:
     requests:
       storage: 20Gi
-  storageClassName: lvms-vg1
+  # no storageClassName: the default StorageClass of the spoke (lvms-vg1 on the SNOs, Ceph RBD on hci01)
 EOF
 
 #### 6. Workbench ####

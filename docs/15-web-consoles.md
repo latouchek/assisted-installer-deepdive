@@ -48,7 +48,8 @@ cat /opt/assisted-installer-deepdive/credentials/pwd-hub-cluster
 | Open Data Hub (OKD lab) | `https://odh-dashboard-opendatahub.apps.<spoke>.lab.test` | OpenShift login of the spoke |
 | S3 endpoint (MCG or NooBaa) | `https://s3-openshift-storage.apps.<spoke>.lab.test` | keys of an ObjectBucketClaim (API, no web page) |
 | **Hyperconverged cluster** hci01 console | `https://console-openshift-console.apps.hci01.lab.test` (API VIP `192.168.8.30`, Ingress VIP `192.168.8.34`) | `kubeadmin` of hci01, `credentials/pwd-hci01` |
-| Virtual machines (OpenShift Virtualization) | the hci01 console, **Virtualization > VirtualMachines** | same |
+| OpenShift AI on hci01 (since part 20) | `https://rh-ai.apps.hci01.lab.test` | OpenShift login of hci01 |
+| Virtual machines (OpenShift Virtualization, part 19 only) | the hci01 console, **Virtualization > VirtualMachines** | same |
 | Ceph (OpenShift Data Foundation) | the hci01 console, **Storage > Data Foundation** (`/odf/overview`) | same |
 | Workloads of the OpenShift lab | `https://rag-chat-rag-demo.apps.spoke03.lab.test`, `https://mnist-rhoai-demo.apps.spoke03.lab.test` | none ([ztp/README.md parts 10, 11](../ztp/README.md)) |
 | **Mirror registry** Quay (disconnected lab) | `https://registry.lab.test:8443` | `admin` |
@@ -193,7 +194,8 @@ The copy of this repository that Argo CD reads in the disconnected lab, refreshe
 ## The hyperconverged cluster
 
 hci01 ([ztp/README.md part 19](../ztp/README.md#19-a-hyperconverged-cluster)): three nodes, Ceph and OpenShift
-Virtualization, installed by the hub. Screenshots of 2026-12-14.
+Virtualization, installed by the hub. Screenshots of 2026-12-14, before part 20 replaced OpenShift Virtualization
+with OpenShift AI (end of this section).
 
 In Fleet management, hci01 is a cluster of three nodes, all control plane and workers.
 
@@ -232,6 +234,18 @@ NetworkAttachmentDefinition of topology localnet), with the MAC addresses that c
 `ens3` (the machine network) and `br-trunk` on `ens4` (the trunk of the virtual machines).
 
 ![Node network configuration](images/web-consoles/hci-node-network.png)
+
+### hci01 with OpenShift AI (part 20)
+
+The same cluster after its change of profile: OpenShift Virtualization and its VM gone, OpenShift AI 3.6 on Ceph.
+`https://rh-ai.apps.hci01.lab.test`, **Log in with OpenShift**, then the `kubeadmin` of hci01.
+
+![OpenShift AI on hci01](images/web-consoles/hci-rhoai-dashboard.png)
+
+The project `demo-ai` that `ztp/scripts/rhoai-project.sh hci01` creates: a workbench (its storage on Ceph RBD), an S3
+connection on the Multicloud Object Gateway of ODF, a pipeline server.
+
+![Project demo-ai on hci01](images/web-consoles/hci-rhoai-demo-ai.png)
 
 ## The OKD lab
 
