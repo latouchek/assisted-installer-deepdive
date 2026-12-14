@@ -1,0 +1,7 @@
+# Workspace of erin (README part 22, onboarding through Git): a bigger workbench, no bucket
+user: erin
+displayName: Erin - computer vision
+workbench:
+  cpu: {request: "2", limit: "2"}
+  memory: {request: 4Gi, limit: 4Gi}
+bucket: false
