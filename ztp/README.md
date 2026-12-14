@@ -45,6 +45,7 @@ your own fork of this repository and give its URL to the bootstrap script (`GIT_
 | [16. The hub and the spokes on two hosts](#16-the-hub-and-the-spokes-on-two-hosts) | [36](#step-36-put-both-hosts-on-a-bridge-of-the-lan) Bridge of the LAN · [37](#step-37-deploy-the-hub-on-the-hub-host) Hub on the hub host · [38](#step-38-dns-for-the-two-hosts-and-the-laptop) DNS · [39](#step-39-prepare-the-spokes-host) Spokes host · [40](#step-40-prepare-the-hub-point-argo-cd-at-git) Hub and Argo CD · [41](#step-41-watch-spoke03-and-its-workloads) Watch | The hub on a second machine, every VM on the LAN, the consoles from a laptop |
 | [17. A disconnected lab](#17-a-disconnected-lab) | [42](#step-42-prepare-the-hub-from-the-mirror) Hub from the mirror · [43](#step-43-secrets-of-the-spoke) Secrets · [44](#step-44-point-argo-cd-at-gitea) Argo CD on Gitea · [45](#step-45-watch-the-installation) Watch · [46](#step-46-start-again-from-nothing) Start again | The hub and spoke03 installed with no Internet |
 | [18. The same lab with OKD](#18-the-same-lab-with-okd) | [47](#step-47-the-okd-hub) OKD hub · [48](#step-48-the-catalog-of-the-lab) Catalog · [49](#step-49-prepare-the-okd-hub) Prepare the hub · [50](#step-50-spoke03-with-okd) spoke03 · [51](#step-51-s3-with-noobaa) S3 · [52](#step-52-the-disconnected-okd-lab) Disconnected | The lab with OKD only, connected and disconnected |
+| [19. A hyperconverged cluster](#19-a-hyperconverged-cluster) | [53](#step-53-make-room-remove-spoke03) Remove spoke03 · [54](#step-54-the-vms-their-bmcs-the-dns-ksm) VMs, BMCs, DNS, KSM · [55](#step-55-the-clusterinstance-of-three-nodes) ClusterInstance · [56](#step-56-the-policies-storage-virtualization-trunk) Policies · [57](#step-57-a-virtual-machine-on-vlan-22) VM on VLAN 22 · [58](#step-58-live-migration) Live migration | Three nodes with ODF Ceph and OpenShift Virtualization, VMs on the trunk |
 
 ---
 
@@ -2981,3 +2982,187 @@ each one in the registry (a covered prefix is not enough); `airgap/imageset-okd.
 | Login done, then `invalid session: failed to verify the token`; server: `x509: certificate signed by unknown authority` | The Argo CD server checks the tokens against Dex at its route and does not trust the CA of the ingress | ConfigMap `okd-lab-ingress-ca` (copy of `default-ingress-cert`, `prepare-hub.sh`) mounted in `/etc/ssl/certs` of the server |
 | oc-mirror: `unauthorized` on `quay.io/stolostron/flightctl-*` | Related images of stolostron 0.8.2 that quay.io no longer serves | `blockedImages` of `airgap/imageset-okd.yaml` (components unused by the lab) |
 | Argo CD `policies`: `file ... is not in or below ...` | kustomize loads no file outside the folder (a folder is allowed) | `policies-okd/namespaces.yaml`, own copy |
+
+---
+
+## 19. A hyperconverged cluster
+
+A cluster of three nodes that are at the same time control plane, workers, storage and hosts of virtual machines:
+OpenShift Data Foundation (Ceph) on a local disk of each node, OpenShift Virtualization on top, and the virtual
+machines on the VLANs of the Open vSwitch trunk of the host. Installed by the hub like the spokes, from Git:
+ClusterInstance with three nodes, policies for storage, virtualization and the network, a workload for the first VM.
+
+```mermaid
+graph TB
+  subgraph HUBHOST [hub host 192.168.8.80]
+    HUB[hub-cluster<br/>ACM, SiteConfig, TALM, Argo CD]
+  end
+  subgraph SPOKEHOST [spokes host 192.168.8.83]
+    BMC[sushy-tools<br/>3 Redfish BMCs]
+    OVS[Open vSwitch ovsbr0<br/>VLANs 20-25, vlan22 = 10.22.0.1]
+    subgraph HCI [hci01: three VMs of 12 vCPU / 40 GiB]
+      N0[hci01-node0<br/>192.168.8.31]
+      N1[hci01-node1<br/>192.168.8.32]
+      N2[hci01-node2<br/>192.168.8.33]
+      CEPH[(Ceph: one OSD per node<br/>on vdb, 3 replicas)]
+      VM[VM fedora-vlan22<br/>disk on Ceph RBD<br/>NIC on VLAN 22: 10.22.0.50]
+    end
+  end
+  HUB -- Redfish --> BMC
+  HUB -- policies, workloads --> HCI
+  N0 & N1 & N2 --- CEPH
+  VM -- ens4: br-trunk, localnet trunk, VLAN 22 --> OVS
+
+  classDef hub fill:#dbeafe,stroke:#1d4ed8,color:#0b2559
+  classDef node fill:#fef3c7,stroke:#b45309,color:#4a2a04
+  classDef data fill:#dcfce7,stroke:#15803d,color:#0b3d1c
+  classDef net fill:#f3e8ff,stroke:#7e22ce,color:#3b0764
+  class HUB hub
+  class N0,N1,N2 node
+  class CEPH,VM data
+  class OVS,BMC net
+```
+
+| | spoke03 (parts 9-11) | hci01 |
+| --- | --- | --- |
+| Nodes | 1 (SNO) | 3, `clusterType: HighlyAvailable`, all control plane and workers |
+| API and apps | the node | virtual IPs: API `192.168.8.30`, Ingress `192.168.8.34` |
+| NICs per node | 4: LAN, bond2 of two trunk legs, `rhoso-ctlplane` | 3: `ens3` LAN, `ens4` trunk, `ens5` `rhoso-ctlplane` |
+| Storage | LVM Storage on `vdb` | ODF Ceph: Local Storage turns `vdb` into PVs, one OSD per node, 3 replicas |
+| Profile | `ztp-profile=sno-rhoai`, `ztp-network=bond2-trunk` | `ztp-profile=hci`, `ztp-network=hci-trunk`, `ztp-workloads=vm-demo` |
+| Workload | OpenShift AI projects, RAG | a Fedora VM, disk on Ceph, a NIC on VLAN 22 |
+
+### Step 53. Make room: remove spoke03
+
+Three nodes of 40 GiB take the memory of the spokes host. Same as Step 15: comment the line out in
+`siteconfig/kustomization.yaml`, Argo CD deletes the cluster from the hub, then the VM goes:
+
+```bash
+terraform -chdir=lab/terraform/spoke workspace select spoke03
+terraform -chdir=lab/terraform/spoke destroy -var-file=spoke03.tfvars
+rm /etc/dnsmasq.d/ztp-spoke03.conf
+```
+
+### Step 54. The VMs, their BMCs, the DNS, KSM
+
+One terraform workspace per node, with the three files `lab/terraform/spoke/hci01-node{0,1,2}.tfvars`:
+
+```bash
+for n in 0 1 2; do
+  terraform -chdir=lab/terraform/spoke workspace select -or-create hci01-node$n
+  terraform -chdir=lab/terraform/spoke apply -var-file=hci01-node$n.tfvars
+done
+SUSHY_LISTEN_IP=192.168.8.83 lab/setup-sushy.sh hci01-node0 hci01-node1 hci01-node2   # the three in one call
+cp lab/dnsmasq-hci01.conf /etc/dnsmasq.d/ztp-hci01.conf && systemctl restart dnsmasq
+cp lab/ksm-lab.conf /etc/tmpfiles.d/ksm-lab.conf && systemd-tmpfiles --create /etc/tmpfiles.d/ksm-lab.conf
+```
+
+`lab/setup-sushy.sh` writes the list of the VMs it serves: give it all of them at once, a second call replaces the
+list (Troubleshooting below). Expected: `virsh domiflist hci01-node0` lists `lab-net`, `osp-trunk-network` (port
+group `vlan-all`) and `rhoso-ctlplane`, in that order; `dig +short api.hci01.lab.test` answers `192.168.8.30`.
+
+### Step 55. The ClusterInstance of three nodes
+
+[siteconfig/hci01/clusterinstance.yaml](siteconfig/hci01/clusterinstance.yaml) differs from a SNO in three places:
+
+```yaml
+  clusterType: HighlyAvailable               # three control plane nodes
+  apiVIPs: [192.168.8.30]                    # keepalived holds them on one node, moves them if it fails
+  ingressVIPs: [192.168.8.34]
+  nodes:                                     # three entries, each with its BMC, boot MAC and root disk
+```
+
+[siteconfig/hci01/network.yaml](siteconfig/hci01/network.yaml) has one patch per node (`/spec/nodes/0`, `1`, `2`):
+`ens3` with its LAN address and the default route, `ens5` on `192.168.122.0/24`, `ens4` up without address. Then
+the secrets and the line in `siteconfig/kustomization.yaml`:
+
+```bash
+scripts/create-spoke-secrets.sh hci01        # one BMC secret for the three nodes: same sushy-tools
+git commit -am "hci01" && git push
+```
+
+Measured on 2026-12-14: ClusterInstance applied 01:31, three nodes inspected 01:44, installation 01:46 to 02:10,
+imported 02:11.
+
+### Step 56. The policies: storage, virtualization, trunk
+
+[policies/hci.yaml](policies/hci.yaml), label `ztp-profile=hci`:
+
+| Wave | Policy | What it does |
+| --- | --- | --- |
+| 10 | `hci-storage-operators` | Local Storage and ODF operators |
+| 20 | `hci-local-disks` | label the storage nodes; `LocalVolume`: `/dev/vdb` of each node becomes a Block PV of StorageClass `localblock` |
+| 30 | `hci-ceph` | `StorageCluster` profile `lean`, one OSD per node on `localblock`, 3 replicas; the Data Foundation page of the console (plugin `odf-console`) |
+| 40 | `hci-virtualization-operator` | OpenShift Virtualization operator |
+| 50 | `hci-virtualization` | `HyperConverged`: KubeVirt, the Containerized Data Importer, live migration |
+| 60 | `hci-default-storage` | default StorageClasses: `ocs-storagecluster-ceph-rbd`, and `...-ceph-rbd-virtualization` for the VM disks |
+
+[policies/hci-trunk.yaml](policies/hci-trunk.yaml), label `ztp-network=hci-trunk`: NMState (70, 80), then (90) the
+`NodeNetworkConfigurationPolicy` `br-trunk`: an Open vSwitch bridge on `ens4` of every node, declared to OVN-Kubernetes
+as the physical network `trunk`.
+
+Measured: ClusterGroupUpgrade 9/9 compliant 14 minutes after the import (Ceph `HEALTH_OK` after 8 minutes).
+
+### Step 57. A virtual machine on VLAN 22
+
+[workloads/vm-demo](workloads/vm-demo), deployed by the ApplicationSet `vm-demo` on the clusters labelled
+`ztp-workloads=vm-demo` (`deployment/workloads-appset.yaml`; run `scripts/bootstrap-gitops.sh` once to create it):
+
+- `vlan22.yaml`: a `NetworkAttachmentDefinition` of topology `localnet`, `physicalNetworkName: trunk`, `vlanID: 22`.
+  OVN tags the frames of the VM with VLAN 22 and sends them out of `br-trunk`, so through `ens4` to the trunk;
+- `fedora.yaml`: a `VirtualMachine` whose disk is a DataVolume imported from `quay.io/containerdisks/fedora:45`
+  onto Ceph, with two NICs: the pod network and VLAN 22, address `10.22.0.50/24` set by cloud-init.
+
+```bash
+export KUBECONFIG=/opt/assisted-installer-deepdive/kube/config-hci01     # scripts/spoke-credentials.sh hci01
+oc -n vm-demo get vm,vmi,dv
+ping -I vlan22 10.22.0.50          # from the spokes host: its Open vSwitch port vlan22 is 10.22.0.1
+```
+
+### Step 58. Live migration
+
+The disk is Ceph RBD in Block mode with access mode RWX: the VM can move to another node while it runs.
+
+```bash
+cat <<'YAML' | oc apply -f -
+apiVersion: kubevirt.io/v1
+kind: VirtualMachineInstanceMigration
+metadata:
+  name: fedora-vlan22-migration
+  namespace: vm-demo
+spec:
+  vmiName: fedora-vlan22
+YAML
+oc -n vm-demo get vmim,vmi
+```
+
+Measured: `hci01-node1` to `hci01-node2` in about 30 seconds, `Succeeded`. VLAN 22 lost about 30 seconds of pings
+during the move: the Open vSwitch of the host keeps sending the frames of the VM to the trunk port of the old node
+until the VM sends a frame from the new one (here, when its ARP entry for 10.22.0.1 expired). The pod network is
+not affected the same way: OVN-Kubernetes moves the port itself.
+
+### How it works: memory and KSM
+
+`docs/08-compact-odf-ai.md` measured the minimum of ODF on a cluster without workers: 12 vCPU and 40 GiB per node.
+Three of them take 120 GiB of a 128 GiB host. On 2026-12-14 the guests used their memory for real (Ceph, OpenShift
+Virtualization, caches): during the live migration the OOM killer of the host stopped one of the VMs. Ceph kept its
+quorum (two mons of three) and went back to `HEALTH_OK` 30 seconds after the node came back.
+
+Kernel Samepage Merging fixes it: the three nodes run the same RHCOS and the same images, the kernel keeps one copy of
+identical pages. `lab/ksm-lab.conf` turns it on at boot. Measured: 17 GiB saved on two nodes after two scans
+(~8.5 GiB per node), the host went from 37 to 55 GiB available.
+
+```bash
+grep . /sys/kernel/mm/ksm/{run,pages_sharing,full_scans}     # pages_sharing x 4 KiB = memory saved
+```
+
+### Troubleshooting the hyperconverged cluster
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| BareMetalHost `registration error`: `Failed to get power state ... returned code 500 ... 'function' object has no attribute 'NotFound'` | `lab/setup-sushy.sh` was called once per VM: each call replaces the list of VMs that sushy-tools serves, and sushy-tools fails on an unknown name instead of answering 404 | `lab/setup-sushy.sh hci01-node0 hci01-node1 hci01-node2`, all in one call |
+| A node `NotReady`, its VM `shut off`; Ceph `HEALTH_WARN`, 1 mon and 1 OSD down; host journal `Out of memory: Killed process ... (qemu-system-x86)` | 3 x 40 GiB of VMs and the host do not fit in 128 GiB | KSM (`lab/ksm-lab.conf`), then `virsh start` of the VM: the node and Ceph come back by themselves |
+| Application `vm-demo-hci01` `OutOfSync` / `Missing`: `could not find kubevirt.io/VirtualMachine` | Argo CD synced the workload at the import, before the policies installed OpenShift Virtualization | Nothing: it retries; or a hard refresh of the Application once `hci-virtualization` is compliant |
+| No Data Foundation page in the console | ODF installs its console plugin `odf-console` but does not enable it (the Assisted Installer does, a Subscription does not) | `policies/source-crs/odf/console-plugin.yaml`, in `hci-ceph`; on a cluster already installed, a ClusterGroupUpgrade of `hci-ceph` (part 13) |
+| After a restart of the hub: `monitoring` degraded, `oc logs` fails with `remote error: tls: internal error`, a namespace stays `Terminating` (`metrics.k8s.io ... stale GroupVersion`) | The kubelet asked for a new serving certificate and its CSR waits for approval: metrics-server cannot reach the kubelet, the namespace controller needs `metrics.k8s.io` | `oc get csr` then `oc adm certificate approve` of the `kubernetes.io/kubelet-serving` ones |
+| VLAN 22 lost for ~30 s during a live migration | MAC learning of the Open vSwitch of the host (Step 58) | Expected in this lab; the VM can send a gratuitous ARP after the move to shorten it |

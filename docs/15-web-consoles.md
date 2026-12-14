@@ -47,6 +47,9 @@ cat /opt/assisted-installer-deepdive/credentials/pwd-hub-cluster
 | OpenShift AI (OpenShift lab) | `https://rh-ai.apps.<spoke>.lab.test` | OpenShift login of the spoke |
 | Open Data Hub (OKD lab) | `https://odh-dashboard-opendatahub.apps.<spoke>.lab.test` | OpenShift login of the spoke |
 | S3 endpoint (MCG or NooBaa) | `https://s3-openshift-storage.apps.<spoke>.lab.test` | keys of an ObjectBucketClaim (API, no web page) |
+| **Hyperconverged cluster** hci01 console | `https://console-openshift-console.apps.hci01.lab.test` (API VIP `192.168.8.30`, Ingress VIP `192.168.8.34`) | `kubeadmin` of hci01, `credentials/pwd-hci01` |
+| Virtual machines (OpenShift Virtualization) | the hci01 console, **Virtualization > VirtualMachines** | same |
+| Ceph (OpenShift Data Foundation) | the hci01 console, **Storage > Data Foundation** (`/odf/overview`) | same |
 | Workloads of the OpenShift lab | `https://rag-chat-rag-demo.apps.spoke03.lab.test`, `https://mnist-rhoai-demo.apps.spoke03.lab.test` | none ([ztp/README.md parts 10, 11](../ztp/README.md)) |
 | **Mirror registry** Quay (disconnected lab) | `https://registry.lab.test:8443` | `admin` |
 | Git mirror Gitea (disconnected lab) | `http://git.lab.test:3000/lab/assisted-installer-deepdive` | none to browse |
@@ -186,6 +189,49 @@ The copy of this repository that Argo CD reads in the disconnected lab, refreshe
 (*synced 6 minutes ago*, under the name).
 
 ![Gitea](images/web-consoles/gitea-repository.png)
+
+## The hyperconverged cluster
+
+hci01 ([ztp/README.md part 19](../ztp/README.md#19-a-hyperconverged-cluster)): three nodes, Ceph and OpenShift
+Virtualization, installed by the hub. Screenshots of 2026-12-14.
+
+In Fleet management, hci01 is a cluster of three nodes, all control plane and workers.
+
+![Nodes of hci01 in Fleet management](images/web-consoles/hci-fleet-nodes.png)
+
+Its policies, one line per wave: storage operators, local disks, Ceph, OpenShift Virtualization, default storage,
+NMState and the trunk bridge.
+
+![Policies of hci01](images/web-consoles/hci-fleet-governance.png)
+
+The workload `vm-demo` in Argo CD: the namespace, the network of VLAN 22, the virtual machine, and what KubeVirt
+created from it (DataVolume, PVC, VirtualMachineInstance).
+
+![Application vm-demo](images/web-consoles/hci-argocd-vm-demo.png)
+
+The console of hci01: in its status, Storage (ODF) and OpenShift Virtualization next to the cluster; in its menu,
+the entries they add (Virtualization, Migration, Storage > Data Foundation).
+
+![Overview of hci01](images/web-consoles/hci-console-overview.png)
+
+**Virtualization > VirtualMachines**: the VM `fedora-vlan22`, its state, its node, its operating system read by the
+guest agent, its VNC console.
+
+![Virtual machine fedora-vlan22](images/web-consoles/hci-vm-overview.png)
+
+**Configuration > Network**: its two interfaces, `default` (pod network, masquerade) and `vlan22` (bridge on the
+NetworkAttachmentDefinition of topology localnet), with the MAC addresses that cloud-init matches.
+
+![Network of the VM](images/web-consoles/hci-vm-network.png)
+
+**Storage > Data Foundation > Storage cluster**: Ceph in internal mode, raw capacity of the three OSDs (3 x 100 GiB).
+
+![Storage cluster](images/web-consoles/hci-odf-storage-cluster.png)
+
+**Networking > Node network configuration**: the network of each node as NMState sees it. On each one, `br-ex` on
+`ens3` (the machine network) and `br-trunk` on `ens4` (the trunk of the virtual machines).
+
+![Node network configuration](images/web-consoles/hci-node-network.png)
 
 ## The OKD lab
 
