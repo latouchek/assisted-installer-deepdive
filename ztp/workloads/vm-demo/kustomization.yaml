@@ -1,0 +1,12 @@
+# Workload vm-demo: a virtual machine of OpenShift Virtualization on the hyperconverged cluster hci01 (README part 19),
+# deployed by Argo CD of the hub on every spoke labelled ztp-workloads=vm-demo (deployment/workloads-appset.yaml).
+# Its disk is a Ceph block volume (ODF), its second NIC is on VLAN 22 of the Open vSwitch trunk of the host, where
+# the host has 10.22.0.1: ping 10.22.0.50 from the host checks the whole path.
+#   0 namespace  1 network of VLAN 22  2 virtual machine
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: vm-demo
+resources:
+  - namespace.yaml
+  - vlan22.yaml
+  - fedora.yaml

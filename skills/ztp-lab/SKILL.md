@@ -1,14 +1,14 @@
 ---
 name: ztp-lab
-description: "Install, replace, watch, debug and remove OpenShift spoke clusters, their configuration and their workloads with GitOps Zero Touch Provisioning on the local KVM lab: a SNO hub (ACM, MCE, SiteConfig, TALM, OpenShift GitOps) installs spokes described in Git (ClusterInstance) on libvirt VMs whose BMC is emulated by sushy-tools, then applies their configuration with PolicyGenerator policies in TALM waves (LVM Storage, OpenShift AI or Open Data Hub, S3 object storage), connected or disconnected (mirror registry, Gitea, no Internet for the VMs), with OpenShift or with OKD only (stolostron, Open Data Hub, NooBaa). Use when asked to prepare the ZTP hub, add/replace/remove a spoke, change a spoke's version or configuration, follow or debug a ZTP installation, check policies, or create OpenShift AI projects, connections and workbenches on a spoke through the API."
-version: 2.3.1
+description: "Install, replace, watch, debug and remove OpenShift spoke clusters, their configuration and their workloads with GitOps Zero Touch Provisioning on the local KVM lab: a SNO hub (ACM, MCE, SiteConfig, TALM, OpenShift GitOps) installs spokes described in Git (ClusterInstance) on libvirt VMs whose BMC is emulated by sushy-tools, then applies their configuration with PolicyGenerator policies in TALM waves (LVM Storage, OpenShift AI or Open Data Hub, S3 object storage), connected or disconnected (mirror registry, Gitea, no Internet for the VMs), with OpenShift or with OKD only (stolostron, Open Data Hub, NooBaa), and a hyperconverged cluster of three nodes (ODF Ceph, OpenShift Virtualization, VMs on the VLANs of the trunk). Use when asked to prepare the ZTP hub, add/replace/remove a spoke, change a spoke's version or configuration, follow or debug a ZTP installation, check policies, or create OpenShift AI projects, connections and workbenches on a spoke through the API."
+version: 2.4.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
   commands: [oc, terraform, virsh, curl, jq, git, dig, htpasswd, podman]
 metadata:
   hermes:
-    tags: [OpenShift, ZTP, GitOps, ACM, MCE, SiteConfig, ClusterInstance, TALM, PolicyGenerator, ArgoCD, metal3, Redfish, sushy-tools, KVM, OpenShiftAI, RHOAI, ODF, NooBaa, S3, OKD, stolostron, OpenDataHub]
+    tags: [OpenShift, ZTP, GitOps, ACM, MCE, SiteConfig, ClusterInstance, TALM, PolicyGenerator, ArgoCD, metal3, Redfish, sushy-tools, KVM, OpenShiftAI, RHOAI, ODF, NooBaa, S3, OKD, stolostron, OpenDataHub, HCI, ODF, Ceph, OpenShiftVirtualization, KubeVirt]
     category: devops
     related_skills: [assisted-installer-lab]
 ---
@@ -36,12 +36,13 @@ Run everything from `$ZTP_DIR`, as root (the paths below, `scripts/`, `siteconfi
 | Hosts | two, on the LAN `192.168.8.0/24` (router `192.168.8.1`), `lab-net` bridged on `br0` on both (README part 16): **hub host** `192.168.8.80` (VM `sno-hub`, its Assisted Installer, `/opt/assisted-installer-deepdive` with `config/local.env`, reached with `ssh root@192.168.8.80`); **spokes host** `192.168.8.83` (spoke VMs, sushy-tools, this repo, the credentials). Run this skill on the spokes host |
 | Hub | SNO `hub-cluster.lab.test`, VM `sno-hub` on the hub host, `192.168.8.41`, OpenShift 5.0.1, 16 vCPU / 48 GiB, ACM 5.0 (`release-5.0`), GitOps `gitops-1.22`, TALM `stable` |
 | Spokes | one at a time. `spoke01` = `10.17.3.30`, OpenShift 5.0.1, profile `sno-odh` (removed, folder kept, line commented); `spoke02` = `10.17.3.31`, OpenShift 4.22.22, `sno-rhoai` (removed, folder kept); `spoke03` = the network of the hub: `ens3` `192.168.8.42` (lab-net bridged on the LAN, MAC `ba:bb:cc:11:92:20`, gateway the router, DNS and NTP `192.168.8.83`), `bond2` = `ens4`+`ens5` active-backup on the trunk `osp-trunk-network`/`vlan-all` with VLAN 21 `10.21.0.42` (added by policy), `ens6` `192.168.122.32` (rhoso-ctlplane); labels `ztp-profile=sno-rhoai` + `ztp-network=bond2-trunk`, OpenShift 4.22.22, OpenShift AI 3.6 Early Access (channel `beta`), workloads `rhoai-demo` and `rag-demo`. VMs `<spoke>-node0` on the spokes host, 16 vCPU / 48 GiB (spoke03: 28 vCPU / 96 GiB), disks vda 120 GiB + vdb 100 GiB (LVM) |
+| Hyperconverged cluster | `hci01` (README part 19, replaces spoke03 since 2026-12-14): OpenShift 4.22.22, 3 nodes `hci01-node{0,1,2}` of 12 vCPU / 40 GiB on the spokes host, `192.168.8.31-33`, API VIP `.30`, Ingress VIP `.34`; NICs `ens3` LAN, `ens4` trunk `vlan-all` (bridge `br-trunk`, OVN localnet `trunk`), `ens5` `192.168.122.31-33`; `vdb` 100 GiB = Ceph OSD. Labels `ztp-profile=hci`, `ztp-network=hci-trunk`, `ztp-workloads=vm-demo` (VM `fedora-vlan22`, `10.22.0.50` on VLAN 22, host `10.22.0.1`). Credentials `kube/config-hci01`, `credentials/pwd-hci01`. Needs KSM on the spokes host (`lab/ksm-lab.conf`) |
 | BMC | sushy-tools on the spokes host (service `sushy-tools`, Quadlet), `http://192.168.8.83:8100` (`SUSHY_LISTEN_IP=192.168.8.83 lab/setup-sushy.sh <vm>`), user `admin`, password `/etc/sushy/bmc-password` (never print it). Address in Git: `redfish-virtualmedia+http://192.168.8.83:8100/redfish/v1/Systems/<vm-name>` |
 | DNS | dnsmasq on each host (`lab/two-hosts/`): the hub host answers for `hub-cluster.lab.test`, the spokes host for the spokes (`/etc/dnsmasq.d/ztp-<spoke>.conf`) and forwards `hub-cluster` to the hub host. Laptop: `lab/two-hosts/dnsmasq-laptop.conf` |
 | Git | Argo CD Applications `clusters` (`siteconfig/`) and `policies` (`policies/`), repo and branch shown by `oc -n openshift-gitops get applications.argoproj.io -o custom-columns=APP:.metadata.name,REV:.spec.source.targetRevision` |
 | Credentials | hub: `/opt/assisted-installer-deepdive/kube/config-hub-cluster`, `.../credentials/pwd-hub-cluster`; spokes, same place and names: `kube/config-<spoke>`, `credentials/pwd-<spoke>`, written by `scripts/spoke-credentials.sh <spoke>` from the Secrets `<spoke>-admin-kubeconfig` / `<spoke>-admin-password` of the hub (run it after each install, `--remove` after a removal). Never print the passwords |
 | Disconnected lab | README part 17 and deepdive `docs/14-disconnected.md`. Mode of the lab: `oc -n openshift-gitops get applications.argoproj.io clusters -o jsonpath='{.spec.source.repoURL} {.spec.source.path}'` = `http://git.lab.test:3000/... ztp/siteconfig-disconnected` means disconnected. Then: images from Quay `registry.lab.test:8443/mirror`, ISOs `http://images.lab.test`, Git = Gitea mirror of GitHub (refreshed every 10 min, `mirror-sync` to force), the VMs reach the LAN only (boundary `airgap-boundary.sh` on both hosts), spoke pull secret `/opt/airgap/auth.json`, folders `siteconfig-disconnected/` and `policies-disconnected/`, workloads not deployed (label removed). The disconnected settings (`MIRROR_*`, `ZTP_MIRROR_RESOURCES_DIRS`) are in `config/local.env` of the **hub host** only |
-| Memory | the spokes host (128 GiB) runs the spokes only: **one spoke at a time** at 28 vCPU / 96 GiB; stop Ollama (`systemctl stop ollama`) before installing a spoke, after asking. The hub host (93 GiB) runs the hub |
+| Memory | the spokes host (128 GiB) runs the spokes only: **one spoke at a time** at 28 vCPU / 96 GiB; stop Ollama (`systemctl stop ollama`) before installing a spoke, after asking. The hub host (93 GiB) runs the hub | The 3 hci01 nodes take 120 GiB: they only fit with KSM on (`grep . /sys/kernel/mm/ksm/{run,pages_sharing}`, ~8.5 GiB saved per node); no other spoke at the same time; a host OOM kills a node VM (`journalctl -k | grep -i 'out of memory'`): `virsh start` it, Ceph recovers by itself |
 
 ## Long steps: detached, polled
 
@@ -109,6 +110,22 @@ started from `configmap-okd.yml`, or `configmap-okd-disconnected.yml`), spoke03 
    host (`MIRROR_RESOURCES_DIR=/opt/airgap/cluster-resources/okd`, `MIRROR_AUTH_FILE=/opt/airgap/okd-auth.json`).
 Checks: DSC `Ready` (Open Data Hub 2.35.0), `noobaa` `Ready`, an ObjectBucketClaim on `openshift-storage.noobaa.io`
 bound. Known issues and fixes: README part 18 troubleshooting table (read it before debugging an OKD spoke).
+
+### 1d. Hyperconverged cluster hci01 (README part 19)
+Three nodes, ODF Ceph on local disks, OpenShift Virtualization, VMs on the trunk. In order:
+1. VMs: one terraform workspace per node (`lab/terraform/spoke/hci01-node{0,1,2}.tfvars`); BMCs:
+   `SUSHY_LISTEN_IP=192.168.8.83 lab/setup-sushy.sh hci01-node0 hci01-node1 hci01-node2` **in one call** (a second
+   call replaces the list: BMH `registration error ... 'NotFound'`); DNS `lab/dnsmasq-hci01.conf`; KSM `lab/ksm-lab.conf`.
+2. `scripts/create-spoke-secrets.sh hci01`, line `- hci01` in `siteconfig/kustomization.yaml`, push; once:
+   `scripts/bootstrap-gitops.sh <branch>` (creates the ApplicationSet `vm-demo`).
+3. Watch: three BMHs, three agents, then 9 policies `hci-*` (waves 10-90). ~35 min install + ~15 min policies.
+Checks on hci01: `oc -n openshift-storage get storagecluster` `Ready`; Ceph
+`oc -n openshift-storage exec deploy/rook-ceph-operator -- ceph -s --conf=/var/lib/rook/openshift-storage/openshift-storage.config`
+`HEALTH_OK`, 3 OSDs; `oc -n openshift-cnv get hyperconverged` Available; `oc get nncp br-trunk` Available;
+`oc -n vm-demo get vm,vmi,dv`; from the spokes host `ping -I vlan22 10.22.0.50`. Live migration: a
+`VirtualMachineInstanceMigration` (README Step 58), ~30 s of loss on VLAN 22 is expected.
+If `vm-demo-hci01` is `Missing` (`kubevirt.io/VirtualMachine` not found): it synced before the virtualization policy;
+hard refresh the Application. Known issues: README part 19 troubleshooting.
 
 ### 2. Add a spoke (README parts 4, 5, 8)
 1. VM: `terraform -chdir=lab/terraform/spoke workspace select -or-create <spoke>` then
@@ -279,6 +296,6 @@ Kubernetes API of the spoke, then an S3 PUT/GET from the workbench. Connection a
   7 (first spoke), 8 (replace a spoke, S3 object storage), 9 (spoke with the network of the hub: bond, VLAN,
   secondary NIC), 10 (workloads from Git, external model, OpenShift AI through the API),
   11 (RAG application), 12 (monitor and debug), 13 (living with Git), 14 (troubleshooting), 15 (this skill),
-  16 (two hosts, ports between hub and spoke), 17 (disconnected lab; deepdive `docs/14-disconnected.md`), 18 (the same lab with OKD);
+  16 (two hosts, ports between hub and spoke), 17 (disconnected lab; deepdive `docs/14-disconnected.md`), 18 (the same lab with OKD), 19 (hyperconverged cluster hci01);
   workloads/ = the third layer (parts 10, 11)
 - `skills/ztp-lab/README.md` user guide of this skill

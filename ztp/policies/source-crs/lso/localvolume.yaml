@@ -1,0 +1,22 @@
+# /dev/vdb of each storage node (label of odf-mcg/node-label.yaml) becomes a PersistentVolume in Block mode of the
+# StorageClass localblock: one 100 GiB disk per node, the Ceph OSD of that node (odf/storagecluster.yaml).
+apiVersion: local.storage.openshift.io/v1
+kind: LocalVolume
+metadata:
+  name: localblock
+  namespace: openshift-local-storage
+spec:
+  nodeSelector:
+    nodeSelectorTerms:
+      - matchExpressions:
+          - key: cluster.ocs.openshift.io/openshift-storage
+            operator: Exists
+  storageClassDevices:
+    - storageClassName: localblock
+      volumeMode: Block
+      devicePaths:
+        - /dev/vdb
+status:
+  conditions:
+    - type: Available
+      status: "True"

@@ -1,0 +1,61 @@
+# Policies for the clusters labelled ztp-profile=hci (hci01, README part 19): three nodes that are control plane,
+# workers, Ceph storage and hosts of virtual machines. Same rules as sno-rhoai.yaml: "inform" policies, applied in
+# enforce mode by TALM wave after wave, with "status" fields as checks.
+#   10  operators of Local Storage and ODF
+#   20  storage nodes and their disk vdb as local PersistentVolumes (StorageClass localblock)
+#   30  Ceph: the StorageCluster of ODF on those PersistentVolumes
+#   40  operator of OpenShift Virtualization
+#   50  HyperConverged: OpenShift Virtualization running
+#   60  default StorageClasses, for the cluster and for the disks of the virtual machines
+apiVersion: policy.open-cluster-management.io/v1
+kind: PolicyGenerator
+metadata:
+  name: hci
+placementBindingDefaults:
+  name: hci-placement-binding
+policyDefaults:
+  namespace: ztp-policies
+  placement:
+    name: hci-placement
+    labelSelector:
+      ztp-profile: hci
+  remediationAction: inform
+  severity: medium
+  complianceType: musthave
+  evaluationInterval:
+    compliant: 10m
+    noncompliant: 10s
+policies:
+  - name: hci-storage-operators
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "10"
+    manifests:
+      - path: source-crs/lso/operator.yaml
+      - path: source-crs/odf-mcg/operator.yaml
+  - name: hci-local-disks
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "20"
+    manifests:
+      - path: source-crs/odf-mcg/node-label.yaml
+      - path: source-crs/lso/localvolume.yaml
+  - name: hci-ceph
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "30"
+    manifests:
+      - path: source-crs/odf/storagecluster.yaml
+      - path: source-crs/odf/console-plugin.yaml
+  - name: hci-virtualization-operator
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "40"
+    manifests:
+      - path: source-crs/cnv/operator.yaml
+  - name: hci-virtualization
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "50"
+    manifests:
+      - path: source-crs/cnv/hyperconverged.yaml
+  - name: hci-default-storage
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "60"
+    manifests:
+      - path: source-crs/cnv/storage-classes.yaml

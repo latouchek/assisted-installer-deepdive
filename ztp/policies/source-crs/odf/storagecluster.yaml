@@ -1,0 +1,31 @@
+# OpenShift Data Foundation in internal mode: Ceph on the three nodes, one OSD per node on the PersistentVolumes
+# of localblock, three replicas. Profile lean: the smallest CPU and memory requests of ODF (12 vCPU / 40 GiB nodes,
+# docs/08-compact-odf-ai.md#sizing). Result: the StorageClasses ocs-storagecluster-ceph-rbd (block, RWO and RWX
+# in Block mode: live migration of the virtual machines), -cephfs (files, RWX), openshift-storage.noobaa.io (S3).
+apiVersion: ocs.openshift.io/v1
+kind: StorageCluster
+metadata:
+  name: ocs-storagecluster
+  namespace: openshift-storage
+  annotations:
+    uninstall.ocs.openshift.io/cleanup-policy: delete
+    uninstall.ocs.openshift.io/mode: graceful
+spec:
+  resourceProfile: lean
+  monDataDirHostPath: /var/lib/rook
+  storageDeviceSets:
+    - name: ocs-deviceset-localblock
+      count: 1                     # one OSD per node...
+      replica: 3                   # ...on three nodes
+      portable: false              # a local disk cannot follow its OSD to another node
+      dataPVCTemplate:
+        spec:
+          accessModes:
+            - ReadWriteOnce
+          resources:
+            requests:
+              storage: "1"         # any size: the PVC binds a whole local disk
+          storageClassName: localblock
+          volumeMode: Block
+status:
+  phase: Ready                     # check: compliant once Ceph, its pools and the StorageClasses are ready

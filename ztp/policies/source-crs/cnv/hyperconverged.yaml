@@ -1,0 +1,12 @@
+# The single instance that deploys OpenShift Virtualization. Defaults: live migration between the nodes, boot
+# sources of the templates imported on the default StorageClass for virtual machines (storage-classes.yaml).
+apiVersion: hco.kubevirt.io/v1beta1
+kind: HyperConverged
+metadata:
+  name: kubevirt-hyperconverged
+  namespace: openshift-cnv
+spec: {}
+status:
+  conditions:
+    - type: Available
+      status: "True"

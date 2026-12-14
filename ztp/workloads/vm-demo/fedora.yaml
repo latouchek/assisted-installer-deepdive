@@ -1,0 +1,78 @@
+# A Fedora 45 virtual machine. Its disk: a DataVolume that the Containerized Data Importer fills from the container
+# disk image of Fedora, on the default StorageClass for virtual machines (ocs-storagecluster-ceph-rbd-virtualization,
+# Ceph RBD in Block mode, RWX: the VM can live-migrate between the three nodes).
+# Two NICs: the pod network (masquerade: outbound access, SSH through a Service if wanted) and VLAN 22, address
+# 10.22.0.50/24 set by cloud-init. Login: user fedora with the SSH key of the lab (no password).
+apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+  name: fedora-vlan22
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  runStrategy: Always
+  dataVolumeTemplates:
+    - metadata:
+        name: fedora-vlan22-disk
+      spec:
+        source:
+          registry:
+            url: docker://quay.io/containerdisks/fedora:45
+        storage:
+          resources:
+            requests:
+              storage: 10Gi
+  template:
+    metadata:
+      labels:
+        app: fedora-vlan22
+    spec:
+      domain:
+        cpu:
+          cores: 1
+        memory:
+          guest: 1536Mi
+        devices:
+          disks:
+            - name: root
+              disk:
+                bus: virtio
+            - name: cloudinit
+              disk:
+                bus: virtio
+          interfaces:
+            - name: default
+              masquerade: {}
+              macAddress: "02:00:00:00:00:01"
+            - name: vlan22
+              bridge: {}
+              macAddress: "02:00:00:22:00:50"
+      networks:
+        - name: default
+          pod: {}
+        - name: vlan22
+          multus:
+            networkName: vlan22
+      volumes:
+        - name: root
+          dataVolume:
+            name: fedora-vlan22-disk
+        - name: cloudinit
+          cloudInitNoCloud:
+            userData: |-
+              #cloud-config
+              user: fedora
+              ssh_authorized_keys:
+                - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEJFM7Q2m/hir2zgnmkkCYZZE0o2LCv43cmIhUO9bU9i
+            networkData: |-
+              version: 2
+              ethernets:
+                pod:
+                  match:
+                    macaddress: "02:00:00:00:00:01"
+                  dhcp4: true
+                vlan22:
+                  match:
+                    macaddress: "02:00:00:22:00:50"
+                  addresses:
+                    - 10.22.0.50/24
