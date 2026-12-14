@@ -1,0 +1,10 @@
+# The page Storage > Data Foundation of the console is a dynamic plugin that the ODF operator installs (ConsolePlugin
+# odf-console) but does not enable: the Assisted Installer enables it when it installs ODF, a Subscription does not.
+# musthave adds odf-console to spec.plugins of the console and keeps the plugins already there.
+apiVersion: operator.openshift.io/v1
+kind: Console
+metadata:
+  name: cluster
+spec:
+  plugins:
+    - odf-console

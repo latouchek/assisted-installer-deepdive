@@ -43,6 +43,7 @@ policies:
       ran.openshift.io/ztp-deploy-wave: "30"
     manifests:
       - path: source-crs/odf/storagecluster.yaml
+      - path: source-crs/odf/console-plugin.yaml
   - name: hci-virtualization-operator
     policyAnnotations:
       ran.openshift.io/ztp-deploy-wave: "40"
