@@ -5,6 +5,10 @@
 #   install -d -m 700 /etc/ztp-lab && (umask 077; read -rs -p "API key: " K && printf '%s' "$K" > /etc/ztp-lab/llm-api-key)
 #
 # Usage: scripts/llm-key-secret.sh [spoke] [project]       defaults: spoke03 rhoai-demo
+# CONNECTION=yes: also a connection of the OpenShift AI dashboard, Secret remote-llm of connection type
+# openai-compatible (ztp/demos/openshift-ai/connection-type.yaml): OPENAI_BASE_URL (LLM_BASE_URL, default the
+# Service remote-llm of the project), OPENAI_MODEL (LLM_MODEL, default corpes-local) and the key. A workbench that
+# attaches it in the dashboard gets the three as environment variables (README part 21).
 # Variables: KEY_FILE (default /etc/ztp-lab/llm-api-key), CREDS_DIR (default /opt/assisted-installer-deepdive).
 set -euo pipefail
 SPOKE=${1:-spoke03}
@@ -24,3 +28,15 @@ oc --kubeconfig "$KUBE" -n "$NS" create secret generic remote-llm-key \
   | oc label --local -f - ogx.io/watch=true -o yaml \
   | oc --kubeconfig "$KUBE" apply --server-side --force-conflicts --field-manager=llm-key-secret -f - >/dev/null
 echo "Secret remote-llm-key in $NS on $SPOKE"
+if [ "${CONNECTION:-no}" = yes ]; then
+  oc --kubeconfig "$KUBE" -n "$NS" create secret generic remote-llm \
+    --from-file=OPENAI_API_KEY="$KEY_FILE" \
+    --from-literal=OPENAI_BASE_URL="${LLM_BASE_URL:-http://remote-llm.$NS.svc:8090/v1}" \
+    --from-literal=OPENAI_MODEL="${LLM_MODEL:-corpes-local}" --dry-run=client -o yaml \
+    | oc label --local -f - opendatahub.io/dashboard=true -o yaml \
+    | oc annotate --local -f - opendatahub.io/connection-type-ref=openai-compatible \
+        openshift.io/display-name="Remote LLM" \
+        openshift.io/description="OpenAI-compatible LLM server of the lab, outside the cluster" -o yaml \
+    | oc --kubeconfig "$KUBE" apply --server-side --force-conflicts --field-manager=llm-key-secret -f - >/dev/null
+  echo "Connection remote-llm (type openai-compatible) in $NS on $SPOKE"
+fi
