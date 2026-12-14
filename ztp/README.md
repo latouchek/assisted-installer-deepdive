@@ -47,6 +47,7 @@ your own fork of this repository and give its URL to the bootstrap script (`GIT_
 | [18. The same lab with OKD](#18-the-same-lab-with-okd) | [47](#step-47-the-okd-hub) OKD hub · [48](#step-48-the-catalog-of-the-lab) Catalog · [49](#step-49-prepare-the-okd-hub) Prepare the hub · [50](#step-50-spoke03-with-okd) spoke03 · [51](#step-51-s3-with-noobaa) S3 · [52](#step-52-the-disconnected-okd-lab) Disconnected | The lab with OKD only, connected and disconnected |
 | [19. A hyperconverged cluster](#19-a-hyperconverged-cluster) | [53](#step-53-make-room-remove-spoke03) Remove spoke03 · [54](#step-54-the-vms-their-bmcs-the-dns-ksm) VMs, BMCs, DNS, KSM · [55](#step-55-the-clusterinstance-of-three-nodes) ClusterInstance · [56](#step-56-the-policies-storage-virtualization-trunk) Policies · [57](#step-57-a-virtual-machine-on-vlan-22) VM on VLAN 22 · [58](#step-58-live-migration) Live migration | Three nodes with ODF Ceph and OpenShift Virtualization, VMs on the trunk |
 | [20. Change the role of a cluster](#20-change-the-role-of-a-cluster-from-virtual-machines-to-openshift-ai) | [59](#step-59-a-profile-that-also-removes) A profile that removes · [60](#step-60-change-the-labels-in-git) Labels in Git · [61](#step-61-apply-it-a-clustergroupupgrade) ClusterGroupUpgrade · [62](#step-62-check) Check | hci01 from OpenShift Virtualization to OpenShift AI, without reinstalling |
+| [21. OpenShift AI workbenches in action](#21-openshift-ai-workbenches-in-action) | [63](#step-63-spoke03-back-without-workloads) spoke03 back · [64](#step-64-prepare-the-projects) Prepare · [65](#step-65-data-exploration-in-jupyterlab) JupyterLab · [66](#step-66-code-against-the-llm-in-code-server) code-server and the LLM · [67](#step-67-a-pipeline-from-a-notebook) Pipeline · [68](#step-68-record-it-yourself) Record | Three projects and workbenches, recorded in the dashboard |
 
 ---
 
@@ -67,6 +68,7 @@ The guide is also a log: each scenario was run on this lab, and each part keeps 
 | The same lab with OKD only | 18 | The community builds (stolostron, argocd-operator, Open Data Hub, NooBaa) and their gaps |
 | A hyperconverged cluster | 19 | Three nodes with ODF Ceph and OpenShift Virtualization, VMs on the trunk, live migration; memory and KSM |
 | Change the role of a cluster | 20 | A profile that removes (`mustnothave`): from virtual machines to OpenShift AI without reinstalling |
+| OpenShift AI workbenches in action | 21 | Projects, workbenches, connections (a custom connection type for an LLM), code in JupyterLab and code-server, a pipeline from a notebook; recorded as videos |
 
 ## 1. What ZTP does
 
@@ -3324,3 +3326,168 @@ oc describe node hci01-node0 | grep -A6 'Allocated resources'     # requests of 
 | Workbench `Pending`: `0/3 nodes are available: 3 Insufficient cpu` | The CPU requested on each node (ODF lean, OpenShift AI, control plane) reached its allocatable CPU | More vCPU per node (How it works: CPU requests); `oc describe node` shows the requests |
 | A node `NotReady` right after `terraform apply` of its VM; `virsh shutdown` answers `domain is not running` | `running = false` in the VM definition: terraform powers the domain off to match it | Shut the node down cleanly before `terraform apply`, start it after (How it works: CPU requests) |
 | `openshift-apiserver` pod `Pending` for a few minutes after the registry policy | The new registry configuration rolls the API servers out one node at a time | Nothing: it ends by itself |
+
+---
+
+## 21. OpenShift AI workbenches in action
+
+What a data scientist does with OpenShift AI, recorded in the dashboard: three projects, a workbench in each, code
+typed and run in it. The spoke is spoke03 again, installed by ZTP with OpenShift AI (profile `sno-rhoai`) and no
+workload: the projects are made for the demo.
+
+| Project | Workbench | Image | Connection | What the code does |
+| --- | --- | --- | --- | --- |
+| `data-exploration` | `penguins` | Jupyter, Data Science | `s3-data-exploration` (S3, NooBaa) | pandas on a public dataset, a plot, the result written to S3 |
+| `llm-coding` | `llm-dev` | Code Server, Data Science | `Remote LLM` (type OpenAI-compatible API) | a Python script that asks the LLM of the lab |
+| `pipelines-demo` | `pipeline-lab` | Jupyter, Data Science | none (the pipeline server has its own) | a Kubeflow pipeline written in a notebook, run on the pipeline server |
+
+```mermaid
+graph LR
+  subgraph SPOKE [spoke03: OpenShift AI 3.6]
+    WB1[penguins<br/>JupyterLab] -- AWS_* --> S3[(NooBaa S3<br/>bucket per project)]
+    WB2[llm-dev<br/>code-server] -- OPENAI_* --> SVC[Service remote-llm<br/>ExternalName]
+    WB3[pipeline-lab<br/>JupyterLab] -- kfp, token of its<br/>service account --> DSP[pipeline server]
+    DSP --> S3
+  end
+  SVC --> LLM[vLLM of the lab<br/>outside the cluster]
+
+  classDef wb fill:#dbeafe,stroke:#1d4ed8,color:#0b2559
+  classDef svc fill:#dcfce7,stroke:#15803d,color:#0b3d1c
+  classDef ext fill:#fef3c7,stroke:#b45309,color:#4a2a04
+  class WB1,WB2,WB3 wb
+  class S3,SVC,DSP svc
+  class LLM ext
+```
+
+The recordings are WebM files in [docs/videos](../docs/videos); GitHub does not play them in the page: click an
+image to open its video.
+
+### Step 63. spoke03 back, without workloads
+
+In Git: `hci01` commented out in `siteconfig/kustomization.yaml` (its three VMs destroyed afterwards), `spoke03`
+uncommented, and its label `ztp-workloads` commented out in its ClusterInstance, so Argo CD deploys none of
+`workloads/`. Then the VM, its BMC, DNS and secrets as in Step 39. Measured on 2026-12-14: ClusterInstance applied
+07:31, installed 08:28, policies `Completed` 08:38 (OpenShift AI 3.6.0-ea.2).
+
+### Step 64. Prepare the projects
+
+[demos/openshift-ai/prepare.sh](demos/openshift-ai/prepare.sh) makes through the API what holds a secret, so that no
+recording shows one: the buckets and their S3 connections (`scripts/rhoai-project.sh` with `WORKBENCH=no`), the
+pipeline server of `pipelines-demo`, and the connection to the LLM.
+
+```bash
+export KUBECONFIG=/opt/assisted-installer-deepdive/kube/config-hub-cluster
+demos/openshift-ai/prepare.sh spoke03
+```
+
+The connection to the LLM uses a **connection type** of its own,
+[demos/openshift-ai/connection-type.yaml](demos/openshift-ai/connection-type.yaml): a ConfigMap in the namespace
+of the dashboard that describes the fields of a connection and the environment variable of each.
+
+```yaml
+  fields: |-
+    [
+      {"type": "short-text", "name": "Base URL", "envVar": "OPENAI_BASE_URL", "required": true, "properties": {}},
+      {"type": "short-text", "name": "Model", "envVar": "OPENAI_MODEL", "required": true, "properties": {}},
+      {"type": "hidden", "name": "API key", "envVar": "OPENAI_API_KEY", "required": true, "properties": {}}
+    ]
+```
+
+From then on the form "Create connection" of any project offers "OpenAI-compatible API", and `CONNECTION=yes
+scripts/llm-key-secret.sh spoke03 llm-coding` creates the connection `remote-llm` from the key file of the host
+(the key never goes through Git nor the screen). A workbench that attaches a connection gets its fields as
+environment variables: `AWS_*` for S3, `OPENAI_*` here.
+
+### Step 65. Data exploration in JupyterLab
+
+Create the workbench: name, image "Jupyter | Data Science | CPU | Python 3.12", the connection of the project.
+Storage: the form adds a 20 GiB volume mounted on `/opt/app-root/src`.
+
+[![Create the workbench penguins](../docs/images/openshift-ai/21-penguins-1-create-workbench.png)](../docs/videos/21-penguins-1-create-workbench.webm)
+
+*37 s, [21-penguins-1-create-workbench.webm](../docs/videos/21-penguins-1-create-workbench.webm)*
+
+Then the code of [demos/openshift-ai/01-data-exploration.py](demos/openshift-ai/01-data-exploration.py), cell by
+cell: the dataset, the means per species, a plot, and the summary written to the bucket with boto3. The endpoint, the
+bucket and the keys come from the connection: no credential in the notebook.
+
+[![Code in JupyterLab](../docs/images/openshift-ai/21-penguins-2-code.png)](../docs/videos/21-penguins-2-code.webm)
+
+*57 s, [21-penguins-2-code.webm](../docs/videos/21-penguins-2-code.webm)*
+
+### Step 66. Code against the LLM in code-server
+
+Same form, image "Code Server | Data Science | CPU | Python 3.12" and the connection "Remote LLM": its type shows
+in the list of the form.
+
+[![Create the workbench llm-dev](../docs/images/openshift-ai/21-llm-1-create-workbench.png)](../docs/videos/21-llm-1-create-workbench.webm)
+
+*38 s, [21-llm-1-create-workbench.webm](../docs/videos/21-llm-1-create-workbench.webm)*
+
+In VS Code, a file `chat.py` ([demos/openshift-ai/02-llm-chat.py](demos/openshift-ai/02-llm-chat.py)): one call
+to `/chat/completions` of the OpenAI API of vLLM, with the three variables of the connection. Run in a terminal of
+the workbench: the answer of the model.
+
+[![Code in code-server](../docs/images/openshift-ai/21-llm-2-code.png)](../docs/videos/21-llm-2-code.webm)
+
+*82 s, [21-llm-2-code.webm](../docs/videos/21-llm-2-code.webm)*
+
+### Step 67. A pipeline from a notebook
+
+The workbench `pipeline-lab` needs no connection: the pipeline server of the project has its own bucket.
+
+[![Create the workbench pipeline-lab](../docs/images/openshift-ai/21-pipeline-1-create-workbench.png)](../docs/videos/21-pipeline-1-create-workbench.webm)
+
+*32 s, [21-pipeline-1-create-workbench.webm](../docs/videos/21-pipeline-1-create-workbench.webm)*
+
+[demos/openshift-ai/03-pipeline.py](demos/openshift-ai/03-pipeline.py): two components and a pipeline written with
+the kfp SDK, compiled, then sent to the pipeline server of the project. The workbench authenticates with the token of
+its service account (named after the workbench); `prepare.sh` gave it the role `ds-pipeline-user-access-dspa`, the
+role the pipeline server gives its users. The pink `FutureWarning` is harmless.
+
+[![Pipeline from a notebook](../docs/images/openshift-ai/21-pipeline-2-code.png)](../docs/videos/21-pipeline-2-code.webm)
+
+*50 s, [21-pipeline-2-code.webm](../docs/videos/21-pipeline-2-code.webm)*
+
+The run in the dashboard, **Develop & train > Pipelines > Runs**: the graph `squares` then `total`, the inputs of a
+step, its logs. Each component starts from `ubi9/python-312` and installs the kfp library first: about two minutes.
+
+[![The run in the dashboard](../docs/images/openshift-ai/21-pipeline-3-run.png)](../docs/videos/21-pipeline-3-run.webm)
+
+*34 s, [21-pipeline-3-run.webm](../docs/videos/21-pipeline-3-run.webm)*
+
+### Step 68. Record it yourself
+
+[demos/openshift-ai/record.js](demos/openshift-ai/record.js) drives a headless Chromium with Playwright and records
+each step as a WebM video: it clicks and types like a person, the waits (images pulled, workbench starting) stay
+out of the videos.
+
+```bash
+cd demos/openshift-ai
+export PLAYWRIGHT_CORE=<path of the playwright-core module> CHROME=<chromium or chrome-headless-shell binary> \
+       PASSWORD_FILE=/opt/assisted-installer-deepdive/credentials/pwd-spoke03 OUT=../../../docs/videos
+node record.js login                       # once: the session of kubeadmin, kept in .session.json (not in Git)
+node record.js create-penguins             # then code-penguins, create-llm, code-llm, create-pipeline, code-pipeline, runs-pipelines
+for v in ../../../docs/videos/21-*.webm; do   # Playwright writes VP8: VP9 halves the size at the same sharpness
+  ffmpeg -i "$v" -c:v libvpx-vp9 -crf 38 -b:v 0 -row-mt 1 -an "/tmp/$(basename "$v")" && mv "/tmp/$(basename "$v")" "$v"
+done
+```
+
+What the recorder does that a person does not need:
+
+- JupyterLab opens with `?reset`: otherwise it restores the tabs of the last session and the launcher is hidden;
+- the notebooks have no indented block: typed line by line, JupyterLab would keep the indentation of a `for` on the
+  next lines;
+- code-server gets a `settings.json` first (no automatic indentation, no closing brackets, no AI chat panel), for
+  the same reason.
+
+### Troubleshooting the workbenches
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| ClusterInstance `ClusterInstanceValidated=False`: `Secret "pull-secret" not found` | Argo CD created the ClusterInstance before `create-spoke-secrets.sh`; SiteConfig does not look again when the Secret arrives | Any change of the ClusterInstance makes it validate again: `oc annotate clusterinstance <name> lab/revalidate=$(date +%s)` |
+| DataScienceCluster `Not Ready` right after the policies, controllers of OpenShift AI in `CrashLoopBackOff` | The last policies restarted the API server of the spoke for 30 s; the controllers lost it | Nothing: they come back within minutes. `rhoai-project.sh` waits for the DataScienceCluster |
+| `Connection` not found in the form, "Attach existing connections" lists another name | The form shows the display names of the connections (`Remote LLM`), not their names (`remote-llm`) | Choose by display name (`openshift.io/display-name` of the Secret) |
+| The script prints `None` instead of an answer | The model reasons before it answers (field `reasoning` of the reply): with `max_tokens` 300 the reasoning used the budget, `content` stayed empty | `max_tokens` 1000 |
+| The workbench cannot reach the pipeline API (`403`) | Its service account is not a user of the pipeline server | A RoleBinding to `ds-pipeline-user-access-dspa` (`prepare.sh`) |
+| JupyterLab opens without its launcher | It restores the tabs of the previous session | `/lab?reset`, or File > New |

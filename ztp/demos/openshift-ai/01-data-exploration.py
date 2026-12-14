@@ -1,5 +1,6 @@
 # Cells of the notebook of the project data-exploration (README part 21): a public dataset, pandas, a plot, and the
 # result written to the S3 bucket of the project through its connection (variables AWS_* of the workbench).
+# No indented block: record.js types the cells line by line, and JupyterLab indents after a colon by itself.
 # %%
 import pandas as pd
 df = pd.read_csv("https://raw.githubusercontent.com/mwaskom/seaborn-data/master/penguins.csv")
@@ -9,8 +10,7 @@ df.groupby("species")[["bill_length_mm", "flipper_length_mm", "body_mass_g"]].me
 # %%
 import matplotlib.pyplot as plt
 fig, ax = plt.subplots(figsize=(7, 4))
-for species, group in df.groupby("species"):
-    ax.scatter(group.flipper_length_mm, group.body_mass_g, label=species, alpha=0.7)
+for species, group in df.groupby("species"): ax.scatter(group.flipper_length_mm, group.body_mass_g, label=species, alpha=0.7)
 ax.set_xlabel("flipper length (mm)")
 ax.set_ylabel("body mass (g)")
 ax.legend()

@@ -7,7 +7,7 @@ question = "In three short sentences: what does GitOps Zero Touch Provisioning d
 reply = requests.post(
     f"{os.environ['OPENAI_BASE_URL']}/chat/completions",
     headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"},
-    json={"model": os.environ["OPENAI_MODEL"], "max_tokens": 300,
+    json={"model": os.environ["OPENAI_MODEL"], "max_tokens": 1000,   # the model reasons first: room for both
           "messages": [{"role": "user", "content": question}]},
     timeout=120,
 )

@@ -26,3 +26,7 @@ crash.log
 
 # Files written by scripts/ai-pod.sh render
 assisted-installer/rendered/
+
+# Browser session of the recorder of the OpenShift AI demo (cookies of the dashboard)
+ztp/demos/openshift-ai/.session.json
+ztp/demos/openshift-ai/videos/

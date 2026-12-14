@@ -163,6 +163,11 @@ connection, a pipeline server.
 
 ![Project demo-ai](images/web-consoles/rhoai-project-demo-ai.png)
 
+### Workbenches in action
+
+Videos of the dashboard, JupyterLab and code-server at work (create a workbench, write and run code, a pipeline
+from a notebook): [ztp/README.md part 21](../ztp/README.md#21-openshift-ai-workbenches-in-action).
+
 ### The RAG application
 
 `https://rag-chat-rag-demo.apps.spoke03.lab.test`, no login: questions on the guides of this lab, answered by the
