@@ -1,0 +1,14 @@
+{{- if not .Values.user }}{{ fail "values: user is required" }}{{ end }}
+# The data science project of the user: a namespace with the label of the dashboard
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "ws.namespace" . }}
+  labels:
+    opendatahub.io/dashboard: "true"
+    waas.lab.test/user: {{ .Values.user }}
+  annotations:
+    openshift.io/display-name: {{ .Values.displayName | default (printf "%s's workspace" .Values.user) | quote }}
+    openshift.io/description: "Workspace of {{ .Values.user }}, provisioned by the platform (README part 22)"
+    openshift.io/requester: {{ .Values.user }}
+    argocd.argoproj.io/sync-wave: "0"

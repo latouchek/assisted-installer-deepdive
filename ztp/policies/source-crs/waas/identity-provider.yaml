@@ -1,0 +1,17 @@
+# The users of the workspaces (README part 22): an HTPasswd identity provider "lab-users" in the OAuth server of the
+# cluster. The htpasswd file is the Secret htpass-secret of openshift-config, created on the spoke by
+# scripts/spoke-users.sh (passwords generated on the host, never in Git, hashes included). musthave adds this provider
+# to the list and keeps the others. A demo choice: a real platform plugs the identity provider of the company here
+# (OpenID Connect, LDAP), the rest of the workspaces does not change.
+apiVersion: config.openshift.io/v1
+kind: OAuth
+metadata:
+  name: cluster
+spec:
+  identityProviders:
+    - name: lab-users
+      mappingMethod: claim
+      type: HTPasswd
+      htpasswd:
+        fileData:
+          name: htpass-secret

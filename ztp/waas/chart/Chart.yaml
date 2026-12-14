@@ -1,0 +1,4 @@
+apiVersion: v2
+name: workspace
+description: The work environment of one user of OpenShift AI (README part 22) - project, rights, quota, storage, bucket and workbench
+version: 1.0.0

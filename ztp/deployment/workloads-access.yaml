@@ -85,7 +85,7 @@ spec:
 ---
 # For each spoke of the Placement: the service account of Argo CD and its rights. The template runs on the
 # hub ({{ }} is evaluated where the policy is enforced: the hub, local-cluster) and loops over the
-# PlacementDecisions of the Placements rhoai-demo and vm-demo.
+# PlacementDecisions of the Placements rhoai-demo, vm-demo and waas.
 #
 # Rights on the spoke: read everything (Argo CD watches every kind of resource of a cluster it manages),
 # write only the kinds that workloads/ deploys. Creating a Role needs the rights the Role grants, hence
@@ -96,7 +96,7 @@ metadata:
   name: argocd-access-rhoai-demo
   namespace: openshift-gitops
   annotations:
-    policy.open-cluster-management.io/description: Service account and RBAC of Argo CD on the spokes of the Placements rhoai-demo and vm-demo
+    policy.open-cluster-management.io/description: Service account and RBAC of Argo CD on the spokes of the Placements rhoai-demo, vm-demo and waas
 spec:
   remediationAction: enforce
   disabled: false
@@ -111,7 +111,7 @@ spec:
           severity: medium
           pruneObjectBehavior: DeleteIfCreated
           object-templates-raw: |
-            {{- range $pd := (lookup "cluster.open-cluster-management.io/v1beta1" "PlacementDecision" "openshift-gitops" "" "cluster.open-cluster-management.io/placement in (rhoai-demo,vm-demo)").items }}
+            {{- range $pd := (lookup "cluster.open-cluster-management.io/v1beta1" "PlacementDecision" "openshift-gitops" "" "cluster.open-cluster-management.io/placement in (rhoai-demo,vm-demo,waas)").items }}
             {{- range $d := $pd.status.decisions }}
             - complianceType: musthave
               objectDefinition:
@@ -182,6 +182,15 @@ spec:
                       - apiGroups: ["k8s.cni.cncf.io"]
                         resources: ["network-attachment-definitions"]
                         verbs: ["create", "update", "patch", "delete"]
+                      # waas: the quota of a workspace, and the RoleBinding that makes its user admin: binding a
+                      # ClusterRole needs the verb bind on it (or all its rights)
+                      - apiGroups: [""]
+                        resources: ["resourcequotas", "limitranges"]
+                        verbs: ["create", "update", "patch", "delete"]
+                      - apiGroups: ["rbac.authorization.k8s.io"]
+                        resources: ["clusterroles"]
+                        resourceNames: ["admin"]
+                        verbs: ["bind"]
                   clusterRoleBinding:
                     subject:
                       kind: ServiceAccount

@@ -1,0 +1,7 @@
+# Workspace of bob (README part 22): a smaller workbench, and the code-server image
+user: bob
+displayName: Bob - LLM prototypes
+workbench:
+  imageStream: code-server-notebook
+  imageTag: "3.6"
+  imageDisplayName: "Code Server | Data Science | CPU | Python 3.12"

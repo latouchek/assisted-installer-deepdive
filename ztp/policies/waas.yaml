@@ -1,0 +1,27 @@
+# Workbenches as a Service (README part 22): the clusters labelled ztp-waas=enabled get the identity provider of the
+# users of the workspaces. The workspaces themselves are workloads (ztp/waas: Argo CD and its ApplicationSet waas, or
+# the API with ztp/waas/waas.sh). After the policies of OpenShift AI.
+apiVersion: policy.open-cluster-management.io/v1
+kind: PolicyGenerator
+metadata:
+  name: waas
+placementBindingDefaults:
+  name: waas-placement-binding
+policyDefaults:
+  namespace: ztp-policies
+  placement:
+    name: waas-placement
+    labelSelector:
+      ztp-waas: enabled
+  remediationAction: inform
+  severity: medium
+  complianceType: musthave
+  evaluationInterval:
+    compliant: 10m
+    noncompliant: 10s
+policies:
+  - name: waas-identity-provider
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "100"
+    manifests:
+      - path: source-crs/waas/identity-provider.yaml
