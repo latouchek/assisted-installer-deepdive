@@ -16,11 +16,16 @@
 # same call creates or updates, so the script can be run again.
 #
 # Usage: scripts/rhoai-project.sh [spoke] [project]       defaults: spoke03 demo-ai
+# Variables: WORKBENCH=no (no workbench nor its storage: create it in the dashboard), PIPELINE_SERVER=no (no
+# pipeline server); WB, IMAGE_STREAM, IMAGE_TAG choose the workbench. README part 21 uses both to prepare the
+# projects whose workbenches are then created in the dashboard.
 # Needs oc logged in to the hub (KUBECONFIG), the spoke with the profile sno-rhoai compliant.
 set -euo pipefail
 SPOKE=${1:-spoke03}
 P=${2:-demo-ai}
 WB=${WB:-workbench}                         # name of the workbench
+WORKBENCH=${WORKBENCH:-yes}
+PIPELINE_SERVER=${PIPELINE_SERVER:-yes}
 IMAGE_STREAM=${IMAGE_STREAM:-s2i-generic-data-science-notebook}
 IMAGE_TAG=${IMAGE_TAG:-3.5}
 FM=rhoai-project                            # field manager of the server-side apply calls
@@ -126,6 +131,7 @@ stringData:
 EOF
 unset AK SK
 
+if [ "$WORKBENCH" = yes ]; then
 #### 5. Workbench storage ####
 apply /api/v1/namespaces/"$P"/persistentvolumeclaims/"$WB"-storage <<EOF
 apiVersion: v1
@@ -216,6 +222,9 @@ spec:
             medium: Memory
 EOF
 
+fi
+
+if [ "$PIPELINE_SERVER" = yes ]; then
 #### 7. Pipeline server ####
 apply /apis/datasciencepipelinesapplications.opendatahub.io/v1/namespaces/"$P"/datasciencepipelinesapplications/dspa <<EOF
 apiVersion: datasciencepipelinesapplications.opendatahub.io/v1
@@ -240,13 +249,18 @@ spec:
         secretKey: AWS_SECRET_ACCESS_KEY
 EOF
 
+fi
+
 #### 8. Checks ####
-wait_for 900 "workbench $WB ready" /apis/kubeflow.org/v1/namespaces/"$P"/notebooks/"$WB" \
+[ "$WORKBENCH" = yes ] && wait_for 900 "workbench $WB ready" /apis/kubeflow.org/v1/namespaces/"$P"/notebooks/"$WB" \
   '(.status.readyReplicas // 0) >= 1'
+if [ "$PIPELINE_SERVER" = yes ]; then
 wait_for 900 "pipeline server Ready" \
   /apis/datasciencepipelinesapplications.opendatahub.io/v1/namespaces/"$P"/datasciencepipelinesapplications/dspa \
   '[.status.conditions[]? | select(.type == "Ready")][0].status == "True"'
+fi
 
+if [ "$WORKBENCH" = yes ]; then
 # S3 from inside the workbench, with the variables of the connection (boto3 is in the Data Science image)
 POD=$(api GET "/api/v1/namespaces/$P/pods?labelSelector=notebook-name%3D$WB" | jq -r '.items[0].metadata.name')
 oc --kubeconfig "$WORK/user.kubeconfig" --insecure-skip-tls-verify=true -n "$P" exec "$POD" -c "$WB" -- python3 -c '
@@ -258,10 +272,12 @@ print("S3 GET:", s3.get_object(Bucket=b, Key="hello.txt")["Body"].read().decode(
 s3.delete_object(Bucket=b, Key="hello.txt")
 print("objects left:", [o["Key"] for o in s3.list_objects_v2(Bucket=b).get("Contents", []) if o["Key"] == "hello.txt"])
 '
+fi
 
 # OpenShift AI 3.x serves the dashboard and the workbenches behind one gateway (Gateway API). Its route
 # data-science-gateway redirects to the public name of the dashboard: follow the redirect to print it.
 GW=$(api GET /apis/route.openshift.io/v1/namespaces/redhat-ods-applications/routes/data-science-gateway | jq -r .spec.host)
 URL=$(curl -sk -o /dev/null -w '%{redirect_url}' "https://$GW/"); URL=${URL%/}; URL=${URL:-https://$GW}
 log "Done. Dashboard: $URL (user kubeadmin), project $P"
-log "Workbench: $URL$BASE/"
+[ "$WORKBENCH" = yes ] && log "Workbench: $URL$BASE/"
+true

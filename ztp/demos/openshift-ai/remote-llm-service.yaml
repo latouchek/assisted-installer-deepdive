@@ -1,0 +1,9 @@
+# The external LLM server of the lab inside a project: a DNS alias (ExternalName) of llm-tunnel.lab.test, port 8090
+# (same as workloads/rhoai-demo/remote-llm.yaml). The connection remote-llm points at http://remote-llm.<project>.svc:8090/v1.
+apiVersion: v1
+kind: Service
+metadata:
+  name: remote-llm
+spec:
+  type: ExternalName
+  externalName: llm-tunnel.lab.test

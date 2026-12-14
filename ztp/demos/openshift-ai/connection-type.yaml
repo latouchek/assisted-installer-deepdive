@@ -1,0 +1,23 @@
+# A connection type of the OpenShift AI dashboard (README part 21): the form "Create connection" offers it, and a
+# workbench that attaches a connection of this type gets its fields as environment variables. Here the three variables
+# of the OpenAI clients, to call an OpenAI-compatible LLM server (vLLM) from code. The API key is a hidden field.
+# Created once per cluster, in the namespace of the dashboard.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openai-compatible
+  namespace: redhat-ods-applications
+  labels:
+    opendatahub.io/connection-type: "true"
+    opendatahub.io/dashboard: "true"
+  annotations:
+    openshift.io/display-name: OpenAI-compatible API
+    openshift.io/description: An LLM server with the OpenAI API (vLLM, ...), called from the code of a workbench
+data:
+  category: '["Large language model"]'
+  fields: |-
+    [
+      {"type": "short-text", "name": "Base URL", "envVar": "OPENAI_BASE_URL", "required": true, "properties": {}},
+      {"type": "short-text", "name": "Model", "envVar": "OPENAI_MODEL", "required": true, "properties": {}},
+      {"type": "hidden", "name": "API key", "envVar": "OPENAI_API_KEY", "required": true, "properties": {}}
+    ]

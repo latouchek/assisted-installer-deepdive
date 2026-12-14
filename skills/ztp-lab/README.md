@@ -33,6 +33,7 @@ which deploys the SNO used as the hub (`scripts/deploy-sno-hub.sh`).
 | The same lab with OKD only: catalog of the lab, OKD hub (stolostron, argocd-operator with OpenShift login, Fleet management console), spoke with Open Data Hub and NooBaa, connected or disconnected | `scripts/build-okd-catalog.sh`, `scripts/prepare-hub.sh`, `siteconfig-okd*/`, `policies-okd/`, `airgap/mirror-okd.sh` | part 18 | hub ~35 min, spoke ~40 min + policies |
 | A hyperconverged cluster: three nodes with ODF Ceph and OpenShift Virtualization, a VM on a VLAN of the trunk, live migration | `lab/terraform/spoke/hci01-node*.tfvars`, `siteconfig/hci01`, `policies/hci*.yaml`, `workloads/vm-demo` | part 19 | ~35 min install + ~15 min policies |
 | Change the role of an installed cluster through Git: a profile with `mustnothave` policies, new labels, a ClusterGroupUpgrade (hci01 from OpenShift Virtualization to OpenShift AI) | `policies/hci-ai.yaml`, `siteconfig/hci01`, a ClusterGroupUpgrade | part 20 | ~6 min |
+| OpenShift AI workbenches demo: three projects (data exploration, LLM from code-server, pipeline from a notebook), recorded as videos | `demos/openshift-ai/prepare.sh`, `demos/openshift-ai/record.js` | part 21 | ~15 min after the spoke |
 
 ## Installation
 
@@ -69,6 +70,7 @@ The agent runs commands as root on the lab host, with `KUBECONFIG` pointing at t
 - "The hub runs OKD: check that the Fleet management pages are styled and that Argo CD offers the OpenShift login."
 - "Check hci01: Ceph health, OpenShift AI, the registry on CephFS, and create a data science project with a workbench."
 - "Explain how hci01 went from OpenShift Virtualization to OpenShift AI without reinstalling, and what would bring the virtualization back."
+- "Prepare the OpenShift AI demo projects on spoke03 and tell me what each workbench will be able to reach."
 
 ## What the agent will not do without asking
 
