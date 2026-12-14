@@ -34,6 +34,7 @@ which deploys the SNO used as the hub (`scripts/deploy-sno-hub.sh`).
 | A hyperconverged cluster: three nodes with ODF Ceph and OpenShift Virtualization, a VM on a VLAN of the trunk, live migration | `lab/terraform/spoke/hci01-node*.tfvars`, `siteconfig/hci01`, `policies/hci*.yaml`, `workloads/vm-demo` | part 19 | ~35 min install + ~15 min policies |
 | Change the role of an installed cluster through Git: a profile with `mustnothave` policies, new labels, a ClusterGroupUpgrade (hci01 from OpenShift Virtualization to OpenShift AI) | `policies/hci-ai.yaml`, `siteconfig/hci01`, a ClusterGroupUpgrade | part 20 | ~6 min |
 | OpenShift AI workbenches demo: three projects (data exploration, LLM from code-server, pipeline from a notebook), recorded as videos | `demos/openshift-ai/prepare.sh`, `demos/openshift-ai/record.js` | part 21 | ~15 min after the spoke |
+| Workbenches as a Service: a workspace per user (project, quota, storage, bucket, workbench) from Git or the API, users of an identity provider | `ztp/waas/users/*.yaml` + ApplicationSet `waas`, `ztp/waas/waas.sh`, `scripts/spoke-users.sh` | part 22 | ~2.5 min by Git, ~15 s by the API |
 
 ## Installation
 
@@ -71,6 +72,7 @@ The agent runs commands as root on the lab host, with `KUBECONFIG` pointing at t
 - "Check hci01: Ceph health, OpenShift AI, the registry on CephFS, and create a data science project with a workbench."
 - "Explain how hci01 went from OpenShift Virtualization to OpenShift AI without reinstalling, and what would bring the virtualization back."
 - "Prepare the OpenShift AI demo projects on spoke03 and tell me what each workbench will be able to reach."
+- "Give dave a workspace through Git, then stop the idle workbenches of the cluster through the API and show the status."
 
 ## What the agent will not do without asking
 
