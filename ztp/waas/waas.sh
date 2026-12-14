@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Workbenches as a Service through the Kubernetes API (README part 22): the calls a self-service portal, a ticketing
+# Workspace as a Service through the Kubernetes API (README part 22): the calls a self-service portal, a ticketing
 # workflow or a pipeline would make. Each operation is a plain REST call (curl) to the API of the spoke; the objects
 # are those of the chart ztp/waas/chart (the GitOps path).
 #

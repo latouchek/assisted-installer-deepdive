@@ -1,4 +1,4 @@
-# Workbenches as a Service (README part 22): one workspace per user, declared in Git (ztp/waas/users/<user>.yaml) and
+# Workspace as a Service (README part 22): one workspace per user, declared in Git (ztp/waas/users/<user>.yaml) and
 # deployed by Argo CD of the hub on the clusters labelled ztp-waas=enabled. Adding a user is a pull request; removing
 # the file removes the workspace (finalizer of the Applications).
 apiVersion: cluster.open-cluster-management.io/v1beta1

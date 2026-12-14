@@ -78,7 +78,7 @@ async function login(b) {
   console.log('session saved');
 }
 
-// README part 22, Workbenches as a Service: the journey of a user whose workspace the platform provisioned. Recorded
+// README part 22, Workspace as a Service: the journey of a user whose workspace the platform provisioned. Recorded
 // from the login page (identity provider lab-users; the password field shows only dots) to the running workbench,
 // in a fresh session. Passwords: USERS_FILE (credentials/users-<spoke>, "user password" per line).
 async function journey(b, user) {
