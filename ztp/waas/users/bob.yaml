@@ -5,3 +5,4 @@ workbench:
   imageStream: code-server-notebook
   imageTag: "3.6"
   imageDisplayName: "Code Server | Data Science | CPU | Python 3.12"
+  imageCommit: 473b65d

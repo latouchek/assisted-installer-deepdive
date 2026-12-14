@@ -8,6 +8,8 @@ workbench:
   imageStream: s2i-generic-data-science-notebook   # an ImageStream of redhat-ods-applications
   imageTag: "3.6"
   imageDisplayName: "Jupyter | Data Science | CPU | Python 3.12"
+  imageCommit: 473b65d              # opendatahub.io/notebook-build-commit of the ImageStream tag: the dashboard shows the
+                                    # image as Deprecated when the workbench names another build
   cpu: {request: "1", limit: "2"}
   memory: {request: 2Gi, limit: 4Gi}
   storage: 20Gi

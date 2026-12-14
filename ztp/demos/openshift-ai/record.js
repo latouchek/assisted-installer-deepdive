@@ -1,7 +1,8 @@
 // Records the OpenShift AI demo of README part 21 as WebM videos: a headless Chromium driven by Playwright creates the
 // workbenches in the dashboard and types the code of the scenarios in JupyterLab and code-server, as a person would.
 //
-// Usage: node record.js <step>      steps: login, create-<scenario>, code-<scenario>, runs-pipelines
+// Usage: node record.js <step>      steps: login, create-<scenario>, code-<scenario>, runs-pipelines,
+//                                   journey-<user> (README part 22, USERS_FILE)
 //        scenarios: penguins (project data-exploration), llm (llm-coding), pipeline (pipelines-demo)
 // Environment: PLAYWRIGHT_CORE (path of the playwright-core module), CHROME (a Chromium or chrome-headless-shell
 // binary), DASHBOARD (default https://rh-ai.apps.spoke03.lab.test), PASSWORD_FILE (kubeadmin password of the spoke),
@@ -30,6 +31,11 @@ const SCENARIOS = {
 };
 
 const pause = (page, ms) => page.waitForTimeout(ms);
+// JupyterLab of the 3.6 images may open an error dialog of its Kale extension ("more information under kale.log")
+async function closeDialogs(page) {
+  const close = page.locator('.jp-Dialog button:has-text("Close"), .jp-Dialog button:has-text("Dismiss")');
+  if (await close.count()) { await close.first().click().catch(() => {}); await pause(page, 800); }
+}
 
 async function browser() {
   return chromium.launch({ executablePath: process.env.CHROME, args: ['--ignore-certificate-errors'] });
@@ -70,6 +76,54 @@ async function login(b) {
   fs.chmodSync(STATE, 0o600);
   await ctx.close();
   console.log('session saved');
+}
+
+// README part 22, Workbenches as a Service: the journey of a user whose workspace the platform provisioned. Recorded
+// from the login page (identity provider lab-users; the password field shows only dots) to the running workbench,
+// in a fresh session. Passwords: USERS_FILE (credentials/users-<spoke>, "user password" per line).
+async function journey(b, user) {
+  const pass = fs.readFileSync(process.env.USERS_FILE, 'utf8').split('\n')
+    .map(l => l.split(' ')).find(f => f[0] === user)[1];
+  const dir = fs.mkdtempSync(path.join(OUT, '.rec-'));
+  const ctx = await b.newContext({ ignoreHTTPSErrors: true, viewport: SIZE, recordVideo: { dir, size: SIZE } });
+  const p = await ctx.newPage();
+  await p.goto(DASHBOARD, { waitUntil: 'load' }); await pause(p, 3000);
+  if (await p.locator('text=Log in with OpenShift').count()) { await p.click('text=Log in with OpenShift'); await pause(p, 2500); }
+  await p.locator('a:has-text("lab-users")').click(); await p.waitForSelector('#inputUsername'); await pause(p, 1200);
+  await p.click('#inputUsername'); await p.keyboard.type(user, { delay: 110 });
+  await p.click('#inputPassword'); await p.keyboard.type(pass, { delay: 60 }); await pause(p, 800);
+  await Promise.all([p.waitForNavigation().catch(() => {}), p.click('button[type=submit]')]); await pause(p, 3000);
+  const allow = p.locator('input[value="Allow selected permissions"]');
+  if (await allow.count()) { await pause(p, 1500); await allow.click(); }
+  await pause(p, 8000);                                     // the home page: only the project of the user
+  await p.goto(`${DASHBOARD}/projects`, { waitUntil: 'load' }); await pause(p, 6000);
+  await p.goto(`${DASHBOARD}/projects/ws-${user}?section=workbenches`, { waitUntil: 'load' }); await pause(p, 8000);
+  if (user === 'bob') {
+    await p.goto(`${DASHBOARD}/notebook/ws-${user}/workbench/`, { waitUntil: 'load' });
+    await p.waitForSelector('.monaco-workbench', { timeout: 180000 }); await pause(p, 8000);
+    await p.keyboard.press('F1'); await pause(p, 800);
+    await p.keyboard.type('Terminal: Create New Terminal', { delay: 25 }); await pause(p, 600);
+    await p.keyboard.press('Enter'); await pause(p, 4000);
+    await p.keyboard.type('echo "user: $(oc whoami 2>/dev/null || echo $USER)  bucket: $BUCKET_NAME"; df -h /opt/app-root/src | tail -1', { delay: 25 });
+    await p.keyboard.press('Enter'); await pause(p, 6000);
+  } else {
+    await p.goto(`${DASHBOARD}/notebook/ws-${user}/workbench/lab?reset`, { waitUntil: 'load' });
+    await p.waitForSelector('.jp-Launcher', { state: 'attached', timeout: 300000 }); await pause(p, 4000);
+    await closeDialogs(p);
+    await p.locator('.jp-LauncherCard[data-category="Notebook"]').first().click();
+    await p.waitForSelector('.jp-Notebook .jp-Cell', { timeout: 60000 }); await pause(p, 4000);
+    await closeDialogs(p);
+    await p.keyboard.press('Escape'); await p.keyboard.press('Enter'); await pause(p, 400);
+    for (const line of ['import os', 'print("bucket of my workspace:", os.environ["BUCKET_NAME"], "on", os.environ["BUCKET_HOST"])',
+                        '!df -h /opt/app-root/src | tail -1']) {
+      await p.keyboard.type(line, { delay: 22 }); await p.keyboard.press('Enter');
+    }
+    await p.keyboard.press('Backspace'); await p.keyboard.press('Shift+Enter'); await pause(p, 7000);
+  }
+  const video = p.video(); await ctx.close();
+  fs.renameSync(await video.path(), path.join(OUT, `22-${user}-journey.webm`));
+  fs.rmSync(dir, { recursive: true, force: true });
+  console.log(`video 22-${user}-journey.webm`);
 }
 
 // Create a workbench in the dashboard: project page, Create workbench, name, image, connection, Create
@@ -201,6 +255,7 @@ async function runsPipelines(b) {
     else if (step === 'code-pipeline') await codeJupyter(b, 'pipeline', [300000, 300000]);
     else if (step === 'code-llm') await codeServer(b, 'llm');
     else if (step === 'runs-pipelines') await runsPipelines(b);
+    else if (step.startsWith('journey-')) await journey(b, step.slice(8));
     else throw new Error(`unknown step ${step}`);
   } finally { await b.close(); }
 })().catch(e => { console.error('ERROR', String(e).slice(0, 400)); process.exit(1); });

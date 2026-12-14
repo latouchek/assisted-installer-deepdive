@@ -60,6 +60,8 @@ wait_ready() {    # wait_ready NS NAME START: until the workbench answers its re
 notebook() {      # notebook NS NAME CPU MEMORY BUCKET(yes|no): the Notebook of the chart
   local ns=$1 nb=$2 cpu=$3 mem=$4 bucket=$5 base="/notebook/$1/$2"
   local image="image-registry.openshift-image-registry.svc:5000/redhat-ods-applications/$IMAGE_STREAM:$IMAGE_TAG"
+  local commit; commit=$(api GET "/apis/image.openshift.io/v1/namespaces/redhat-ods-applications/imagestreams/$IMAGE_STREAM" 2>/dev/null \
+    | jq -r --arg t "$IMAGE_TAG" '.spec.tags[] | select(.name == $t) | .annotations["opendatahub.io/notebook-build-commit"] // empty')
   cat <<EOF
 apiVersion: kubeflow.org/v1
 kind: Notebook
@@ -72,7 +74,10 @@ metadata:
     notebooks.opendatahub.io/inject-auth: "true"
     notebooks.opendatahub.io/last-image-selection: $IMAGE_STREAM:$IMAGE_TAG
     opendatahub.io/username: ${ns#ws-}
-spec:
+    opendatahub.io/hardware-profile-name: default-profile
+    opendatahub.io/hardware-profile-namespace: redhat-ods-applications
+${commit:+    notebooks.opendatahub.io/last-image-version-git-commit-selection: "$commit"
+}spec:
   template:
     spec:
       containers:
@@ -152,8 +157,10 @@ EOF
 workbench)
   U=${1:?user}; NB=${2:?name}; CPU=${3:?cpu}; MEM=${4:?memory}; NS=ws-$U; T0=$(now)
   pvc "$NS" "$NB" 10Gi | apply "/api/v1/namespaces/$NS/persistentvolumeclaims/$NB-storage"
-  notebook "$NS" "$NB" "$CPU" "$MEM" no | apply "/apis/kubeflow.org/v1/namespaces/$NS/notebooks/$NB" \
-    || die "the workbench $NB was refused (quota of the workspace: ztp/waas/waas.sh $SPOKE status)"
+  if ! notebook "$NS" "$NB" "$CPU" "$MEM" no | apply "/apis/kubeflow.org/v1/namespaces/$NS/notebooks/$NB"; then
+    api DELETE "/api/v1/namespaces/$NS/persistentvolumeclaims/$NB-storage" >/dev/null   # no orphan volume
+    die "the workbench $NB was refused (quota of the workspace: ztp/waas/waas.sh $SPOKE status)"
+  fi
   wait_ready "$NS" "$NB" "$T0"
   ;;
 stop|start)

@@ -15,6 +15,9 @@ metadata:
     notebooks.opendatahub.io/inject-auth: "true"
     notebooks.opendatahub.io/last-image-selection: {{ .Values.workbench.imageStream }}:{{ .Values.workbench.imageTag }}
     opendatahub.io/image-display-name: {{ .Values.workbench.imageDisplayName | quote }}
+    notebooks.opendatahub.io/last-image-version-git-commit-selection: {{ .Values.workbench.imageCommit | quote }}
+    opendatahub.io/hardware-profile-name: default-profile
+    opendatahub.io/hardware-profile-namespace: redhat-ods-applications
     opendatahub.io/username: {{ .Values.user }}
     argocd.argoproj.io/sync-wave: "3"
 {{- if .Values.workbench.stopped }}
