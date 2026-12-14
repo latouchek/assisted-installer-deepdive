@@ -1,0 +1,9 @@
+# OpenShift Virtualization taken away from a cluster (profile hci-ai, README part 20): with complianceType mustnothave
+# (hci-ai.yaml), the policy deletes these objects when TALM enforces it. First the HyperConverged: its operator then
+# removes KubeVirt, the Containerized Data Importer and the network add-ons (it refuses while virtual machines or
+# DataVolumes exist: the workload vm-demo goes first). The CustomResourceDefinitions of OpenShift Virtualization stay.
+apiVersion: hco.kubevirt.io/v1beta1
+kind: HyperConverged
+metadata:
+  name: kubevirt-hyperconverged
+  namespace: openshift-cnv

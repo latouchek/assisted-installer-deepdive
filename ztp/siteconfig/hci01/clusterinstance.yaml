@@ -1,6 +1,6 @@
-# Hyperconverged cluster "hci01": three nodes that are control plane, workers, Ceph storage (OpenShift Data
-# Foundation) and hosts of virtual machines (OpenShift Virtualization), each with three NICs, one of them on the
-# Open vSwitch trunk for the networks of the virtual machines (README part 19).
+# Hyperconverged cluster "hci01": three nodes that are control plane, workers and Ceph storage (OpenShift Data
+# Foundation), each with three NICs, one of them on the Open vSwitch trunk (README part 19). OpenShift
+# Virtualization in part 19, OpenShift AI instead since part 20.
 apiVersion: siteconfig.open-cluster-management.io/v1alpha1
 kind: ClusterInstance
 metadata:
@@ -34,9 +34,10 @@ spec:
   extraLabels:
     ManagedCluster:
       sites: lab
-      ztp-profile: hci                       # policies/hci.yaml: Local Storage, ODF Ceph, OpenShift Virtualization
+      # Profile hci-ai since part 20: storage and OpenShift AI, no OpenShift Virtualization (was ztp-profile: hci,
+      # policies/hci.yaml, with ztp-workloads: vm-demo for the virtual machine of part 19)
+      ztp-profile: hci-ai                    # policies/hci-ai.yaml: Local Storage, ODF Ceph, registry, OpenShift AI
       ztp-network: hci-trunk                 # policies/hci-trunk.yaml: NMState, Open vSwitch bridge on the trunk
-      ztp-workloads: vm-demo                 # deployment/workloads-vm-demo.yaml: Argo CD deploys workloads/vm-demo
   templateRefs:
     - name: ai-cluster-templates-v1
       namespace: open-cluster-management
