@@ -2470,6 +2470,12 @@ uses the scripts and the parts of this README, asks before committing, pushing o
 never commits secrets. It works with the skill of the hub,
 [assisted-installer-lab](../skills/assisted-installer-lab).
 
+Both skills start with the same short list of hard rules (Git through branches and pull requests only, no secret
+printed, ask before destroying, no unverified claim). The same rules are in [`AGENTS.md`](../AGENTS.md) at the root
+of the repository, which agents such as Hermes load by themselves from their working directory: they apply even
+before a skill is read, and survive when a long session compresses its history. Tests of the agent on this lab
+showed why: a rule written only at the end of a skill was forgotten in a procedure that did not repeat it.
+
 ```bash
 ln -sfn "$PWD/skills/ztp-lab" ~/.hermes/skills/devops/ztp-lab
 hermes skills list | grep ztp-lab
@@ -3586,6 +3592,10 @@ deletes the workspace when the file goes. `scripts/bootstrap-gitops.sh` applies 
 Most of the 148 s is the ApplicationSet reading Git (every 3 minutes by default). A webhook from the Git server to
 Argo CD removes that wait.
 
+The file creates the workspace, not the login: a user added in Git also needs `scripts/spoke-users.sh spoke03
+<user>` (Step 69), or they find a workspace they cannot log in to. Adding a user is a pull request like any other
+change of this repository: a branch with the file, the platform team merges; nothing is committed on `main`.
+
 ### Step 71. The same through the API
 
 [waas/waas.sh](waas/waas.sh) makes the same workspace with REST calls to the API of the spoke, as a portal would.
@@ -3669,3 +3679,5 @@ Stopping the three workbenches of part 21 freed 6 CPU.
 | A workbench `Pending`: `Insufficient cpu` | The quotas allow it, the cluster has no CPU left | Stop idle workbenches (How it works above) or add capacity |
 | An error dialog of JupyterLab at the first start: `more information under ... kale.log` | The Kale extension of the 3.6 Early Access image | Close it; nothing to fix for the workbench |
 | `waas.sh workbench` refused by the quota left a PVC | Created before the Notebook | Fixed: the script deletes it when the Notebook is refused |
+| Logins fail for about a minute right after `spoke-users.sh`; ClusterOperator `authentication` `Available=False`, `oauth service endpoints are not ready` | A new htpasswd Secret rolls out the OAuth server; on a single node the new pod waits for the old one | Wait: it comes back by itself (~1 min measured) |
+| A user of `waas/users/` cannot log in: `Invalid login or password` | The workspace was added in Git, the login never created | `scripts/spoke-users.sh spoke03 <user>` |
