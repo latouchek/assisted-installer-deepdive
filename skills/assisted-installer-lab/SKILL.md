@@ -1,7 +1,7 @@
 ---
 name: assisted-installer-lab
 description: "Deploy, check and destroy OpenShift clusters on a local KVM lab with a podman Assisted Installer and its REST API: Single Node OpenShift or a compact 3-node cluster, operators at install time or day 2, OpenShift AI with S3 object storage (ODF MCG on SNO, full ODF on the compact cluster), disconnected (air-gapped) installations from a mirror registry. Use when asked to deploy/redeploy/destroy an SNO or compact cluster, install an operator, set up OpenShift AI or S3, show or run the Assisted Installer API calls by hand, or debug an installation."
-version: 2.7.1
+version: 2.8.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -17,6 +17,20 @@ metadata:
 
 Drives the `assisted-installer-deepdive` repository: a podman Assisted Installer, VMs created by
 Terraform on libvirt, and scripts that call the Assisted Installer API v2.
+
+## Hard rules (read first; they apply to every procedure below)
+1. **Git: never commit on `main`, never push `main`, never merge.** Every change of the repository goes on a branch
+   and a pull request that the user merges:
+   `git switch -c <topic> origin/main`, edit, `git add <files>`, `git commit`, then, with the user's agreement,
+   `git push -u origin <topic>` and `gh pr create --base main`. Without agreement, leave the work committed on the
+   branch and say so. Never leave files uncommitted on `main`, and never tell the user to push to `main`.
+2. **Secrets: never print or commit them** (passwords, keys, tokens, kubeconfigs: `credentials/`, `kube/`,
+   `/etc/ztp-lab/llm-api-key`, `/etc/sushy/bmc-password`). Say where they are.
+3. **Ask before destroying** (VM, cluster, namespace, workspace, user) or changing a file of the host.
+4. **Never claim a check you did not run.** If a tool is missing (`helm` is not installed on the hosts), say what
+   was not verified. Report with numbers; separate what you checked (cite the command) from what you assume.
+5. **Never edit the `status` of a resource**, never patch a policy to make it compliant: fix the cause or report.
+6. **The remote LLM is shared**: a few requests, one after the other, no load test; never connect to its machine.
 
 **Source of truth = the repo** (scripts, `config/*.env`, `docs/`). This skill orchestrates them; do
 not rewrite them unless you have to. `REPO_DIR` = the directory two levels above this file after

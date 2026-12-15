@@ -1,0 +1,16 @@
+# Instructions for AI agents
+
+This repository drives a live OpenShift lab: its scripts create and destroy VMs and clusters. Before acting, read the
+skill of the task: [`skills/assisted-installer-lab`](skills/assisted-installer-lab/SKILL.md) (the hub, Assisted
+Installer) or [`skills/ztp-lab`](skills/ztp-lab/SKILL.md) (GitOps ZTP, spokes, OpenShift AI, Workspace as a Service).
+They use the scripts and the guides of the repository; do not rewrite those to get past an error.
+
+Rules that always apply:
+
+1. **Git: never commit on `main`, never push `main`, never merge.** A change goes on a branch and a pull request
+   that the user merges (`git switch -c <topic> origin/main` ... `gh pr create --base main`), pushed only with the
+   user's agreement. Never leave files uncommitted on `main`, never tell the user to push to `main`.
+2. **Never print or commit a secret** (`credentials/`, `kube/`, keys and passwords of the host): say where it is.
+3. **Ask before destroying** a VM, cluster, namespace, workspace or user, or changing a file of the host.
+4. **Never claim a check you did not run**: say what you could not verify, separate checked facts from assumptions.
+5. **Never edit the `status` of a resource** or patch a policy to make it compliant.

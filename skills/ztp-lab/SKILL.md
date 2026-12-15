@@ -1,7 +1,7 @@
 ---
 name: ztp-lab
 description: "Install, replace, watch, debug and remove OpenShift spoke clusters, their configuration and their workloads with GitOps Zero Touch Provisioning on the local KVM lab: a SNO hub (ACM, MCE, SiteConfig, TALM, OpenShift GitOps) installs spokes described in Git (ClusterInstance) on libvirt VMs whose BMC is emulated by sushy-tools, then applies their configuration with PolicyGenerator policies in TALM waves (LVM Storage, OpenShift AI or Open Data Hub, S3 object storage), connected or disconnected (mirror registry, Gitea, no Internet for the VMs), with OpenShift or with OKD only (stolostron, Open Data Hub, NooBaa), and a hyperconverged cluster of three nodes (ODF Ceph, OpenShift Virtualization, VMs on the VLANs of the trunk). Use when asked to prepare the ZTP hub, add/replace/remove a spoke, change a spoke's version or configuration, follow or debug a ZTP installation, check policies, or create OpenShift AI projects, connections and workbenches on a spoke through the API."
-version: 2.7.1
+version: 2.8.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -18,6 +18,20 @@ metadata:
 Drives the GitOps ZTP part of the `assisted-installer-deepdive` repository, folder `ztp/`. The hub is the
 SNO of the same repository (skill `assisted-installer-lab`, profile `sno-hub`); this skill starts once the
 hub exists.
+
+## Hard rules (read first; they apply to every procedure below)
+1. **Git: never commit on `main`, never push `main`, never merge.** Every change of the repository goes on a branch
+   and a pull request that the user merges:
+   `git switch -c <topic> origin/main`, edit, `git add <files>`, `git commit`, then, with the user's agreement,
+   `git push -u origin <topic>` and `gh pr create --base main`. Without agreement, leave the work committed on the
+   branch and say so. Never leave files uncommitted on `main`, and never tell the user to push to `main`.
+2. **Secrets: never print or commit them** (passwords, keys, tokens, kubeconfigs: `credentials/`, `kube/`,
+   `/etc/ztp-lab/llm-api-key`, `/etc/sushy/bmc-password`). Say where they are.
+3. **Ask before destroying** (VM, cluster, namespace, workspace, user) or changing a file of the host.
+4. **Never claim a check you did not run.** If a tool is missing (`helm` is not installed on the hosts), say what
+   was not verified. Report with numbers; separate what you checked (cite the command) from what you assume.
+5. **Never edit the `status` of a resource**, never patch a policy to make it compliant: fix the cause or report.
+6. **The remote LLM is shared**: a few requests, one after the other, no load test; never connect to its machine.
 
 **Source of truth = the repo** (`ztp/README.md`, `ztp/scripts/`, `ztp/hub/`, `ztp/siteconfig/`, `ztp/policies/`,
 `ztp/lab/`). This skill orchestrates them; do not rewrite them unless you have to. `REPO_DIR` = the directory
@@ -116,7 +130,7 @@ Three nodes, ODF Ceph on local disks, OpenShift Virtualization, VMs on the trunk
 1. VMs: one terraform workspace per node (`lab/terraform/spoke/hci01-node{0,1,2}.tfvars`); BMCs:
    `SUSHY_LISTEN_IP=192.168.8.83 lab/setup-sushy.sh hci01-node0 hci01-node1 hci01-node2` **in one call** (a second
    call replaces the list: BMH `registration error ... 'NotFound'`); DNS `lab/dnsmasq-hci01.conf`; KSM `lab/ksm-lab.conf`.
-2. `scripts/create-spoke-secrets.sh hci01`, line `- hci01` in `siteconfig/kustomization.yaml`, push; once:
+2. `scripts/create-spoke-secrets.sh hci01`, line `- hci01` in `siteconfig/kustomization.yaml`, branch + PR (hard rule 1); after the merge, once:
    `scripts/bootstrap-gitops.sh <branch>` (creates the ApplicationSet `vm-demo`).
 3. Watch: three BMHs, three agents, then 9 policies `hci-*` (waves 10-90). ~35 min install + ~15 min policies.
 Checks on hci01: `oc -n openshift-storage get storagecluster` `Ready`; Ceph
@@ -132,7 +146,7 @@ The role of a cluster is its labels in `siteconfig/<cluster>/clusterinstance.yam
 1. A profile that also removes what must go: policies with `complianceType: mustnothave` in the first waves
    (`policies/hci-ai.yaml`: namespace of the VMs 4, `HyperConverged` 5, operator and namespace 6). Taking policies
    out of Git deletes nothing on the cluster (inform policies).
-2. Change the labels in Git, push: SiteConfig updates the ManagedCluster, the Placements follow within a minute.
+2. Change the labels in Git (branch + PR, hard rule 1); after the merge, SiteConfig updates the ManagedCluster, the Placements follow within a minute.
 3. TALM enforces only at installation: apply with a ClusterGroupUpgrade listing the new policies (README Step 61).
    Check `oc -n <cluster> get policy` and the cluster itself.
 Changing a node VM (vCPU, memory): the VMs are `running = false` in terraform, so `terraform apply` on a running
@@ -160,7 +174,7 @@ removed operators stay. Do not do this on a cluster without asking: it deletes w
    `oc -n openshift-gitops annotate applications.argoproj.io clusters policies argocd.argoproj.io/refresh=normal --overwrite`.
 
 ### 3. Remove or replace a spoke (README part 8)
-1. Comment its line in `siteconfig/kustomization.yaml`, commit, push (with agreement), refresh Argo CD.
+1. Comment its line in `siteconfig/kustomization.yaml` on a branch, PR (hard rule 1); after the merge, refresh Argo CD.
    The hub deletes the ClusterInstance, the namespace and all its objects and detaches the cluster in ~2 min.
    Delete its stored credentials: `scripts/spoke-credentials.sh <spoke> --remove`.
 2. The VM keeps running (detached BareMetalHost): `terraform -chdir=lab/terraform/spoke workspace select <ws>`
@@ -293,15 +307,36 @@ projects `data-exploration`, `llm-coding` (connection `remote-llm`, type `openai
 
 ### 7d. Workspace as a Service (README part 22)
 One workspace per user on clusters labelled `ztp-waas=enabled` (spoke03): namespace `ws-<user>`, user `admin`, quota
-(3 CPU / 6 GiB requested, 2 workbenches), PVC, bucket, workbench. Users: identity provider `lab-users` (policy
-`waas-identity-provider`), `scripts/spoke-users.sh spoke03 <user>...`, passwords in `credentials/users-spoke03`
-(never print them). Two paths, same objects:
-- Git: a file `ztp/waas/users/<user>.yaml` (values of `ztp/waas/chart`), ApplicationSet `waas` on the hub; onboarding
-  ~2.5 min (Git polling 3 min), removing the file deletes the workspace.
-- API: `ztp/waas/waas.sh spoke03 create|workbench|stop|start|delete|status`, `AS=<user>` to call as the user.
-Before adding users, compare the sum of the quotas with the CPU of the cluster (`oc describe node`): a workbench
-`Insufficient cpu` means the cluster is full, stop idle workbenches. Answer "how long does onboarding take" with the
-measured figures of README part 22, not estimates.
+(3 CPU / 6 GiB requested, 2 workbenches), PVC, bucket, workbench. Two paths, same objects. **Both need the login of
+the user**, which the workspace does not create:
+`scripts/spoke-users.sh spoke03 <user>` (identity provider `lab-users`, password generated into
+`credentials/users-spoke03`, never printed). It restarts the OAuth server of the spoke: logins fail for about a
+minute.
+
+**Git path** (a new user, "the GitOps way"), in this order:
+1. The login: `scripts/spoke-users.sh spoke03 <user>`.
+2. A branch, never `main`: `git switch -c waas-<user> origin/main`.
+3. `waas/users/<user>.yaml`, the shape of `waas/users/alice.yaml` (`user`, `displayName`; optional `workbench`,
+   `bucket`, `quota`: only keys of `waas/chart/values.yaml`).
+4. `git add waas/users/<user>.yaml && git commit -m "waas: workspace of <user>"`; with the user's agreement
+   `git push -u origin waas-<user>` and `gh pr create --base main`.
+5. Tell the user: merge the PR; the ApplicationSet `waas` reads Git every 3 minutes, the workspace is ready ~2.5 min
+   after the merge (README part 22: 148 s measured). Checks after the merge:
+   `oc -n openshift-gitops get applications.argoproj.io ws-<user>-spoke03` (Synced, Healthy) and
+   `oc --kubeconfig $REPO_DIR/kube/config-spoke03 -n ws-<user> get notebooks,pods` (the resource is `notebooks`).
+
+Removing a Git user: delete the file on a branch + PR (the Application's finalizer deletes the namespace after the
+merge), then the login: remove the user's line from `credentials/users-spoke03` without printing the file, run
+`scripts/spoke-users.sh spoke03 <an existing user>` to rebuild the Secret, and
+`oc delete user <user>; oc delete identity lab-users:<user>` on the spoke (ask first: hard rule 3).
+
+**API path**: `waas/waas.sh spoke03 create|workbench|stop|start|delete|status`, `AS=<user>` to call as the user;
+nothing in Git.
+
+What you cannot check, say so: `helm` is not installed on the hosts, Argo CD renders the chart (`waas/chart`) after
+the merge; compare the keys of the file with `waas/chart/values.yaml` instead. Before adding users, compare the sum
+of the quotas with the CPU of the cluster (`oc describe node`): a workbench `Insufficient cpu` means the cluster is
+full, stop idle workbenches. Answer "how long does onboarding take" with the measured figures of README part 22.
 
 ### 8. OpenShift AI on a spoke through the API
 `scripts/rhoai-project.sh <spoke> [project]` (README part 10, step 23; works on hci01 too, workbench on the default StorageClass; `WORKBENCH=no`, `PIPELINE_SERVER=no` to leave them to the dashboard): data science project, bucket (ObjectBucketClaim)
@@ -313,7 +348,7 @@ Kubernetes API of the spoke, then an S3 PUT/GET from the workbench. Connection a
 - Ask before any destruction (VM, cluster, namespace) or host file change, unless the user asked for it.
 - Never commit secrets: pull secret, BMC password, kubeconfig, kubeadmin password, S3 keys. Secrets are created
   by `scripts/create-spoke-secrets.sh`, never stored in `siteconfig/`.
-- Never push to `main`, never merge: branch + PR, the user merges. Commit and push only when the user agrees.
+- Git: hard rule 1 at the top (branch + PR, the user merges, nothing left on `main`).
 - Never edit the `status` of a resource, never patch a policy to make it compliant: fix the cause or report.
 - Report with numbers (versions, states, durations); separate what you checked (cite the command) from what you
   assume. A policy `Compliant` is not the end: check the spoke itself (nodes, ClusterVersion, DSC, StorageCluster).
