@@ -2476,6 +2476,12 @@ of the repository, which agents such as Hermes load by themselves from their wor
 before a skill is read, and survive when a long session compresses its history. Tests of the agent on this lab
 showed why: a rule written only at the end of a skill was forgotten in a procedure that did not repeat it.
 
+The skill is short on purpose: its `SKILL.md` (~3,900 tokens) holds the rules, the constants, the state of the lab
+and an index; each procedure is a file of `references/` that the agent opens for its task. Models served on your own
+GPUs often have a context of 64K tokens: a skill read whole (it was ~11,900 tokens before) and this guide (~68,000)
+would fill it, and the agent would start compressing its history, where rules get lost. The agent reads this guide
+part by part.
+
 ```bash
 ln -sfn "$PWD/skills/ztp-lab" ~/.hermes/skills/devops/ztp-lab
 hermes skills list | grep ztp-lab
