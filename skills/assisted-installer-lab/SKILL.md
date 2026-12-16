@@ -1,7 +1,7 @@
 ---
 name: assisted-installer-lab
 description: "Deploy, check and destroy OpenShift clusters on a local KVM lab with a podman Assisted Installer and its REST API: Single Node OpenShift or a compact 3-node cluster, operators at install time or day 2, OpenShift AI with S3 object storage (ODF MCG on SNO, full ODF on the compact cluster), disconnected (air-gapped) installations from a mirror registry. Use when asked to deploy/redeploy/destroy an SNO or compact cluster, install an operator, set up OpenShift AI or S3, show or run the Assisted Installer API calls by hand, or debug an installation."
-version: 2.8.0
+version: 2.9.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -31,6 +31,8 @@ Terraform on libvirt, and scripts that call the Assisted Installer API v2.
    was not verified. Report with numbers; separate what you checked (cite the command) from what you assume.
 5. **Never edit the `status` of a resource**, never patch a policy to make it compliant: fix the cause or report.
 6. **The remote LLM is shared**: a few requests, one after the other, no load test; never connect to its machine.
+7. **Read the guides by part, never whole** (`docs/` and `ztp/README.md`, ~68,000 tokens): find the part with
+   `grep -n '^#'`, then read its lines with `sed -n '<from>,<to>p'`.
 
 **Source of truth = the repo** (scripts, `config/*.env`, `docs/`). This skill orchestrates them; do
 not rewrite them unless you have to. `REPO_DIR` = the directory two levels above this file after

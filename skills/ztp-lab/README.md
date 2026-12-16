@@ -6,6 +6,26 @@ through Git, follow and debug a ZTP installation, and use OpenShift AI on a spok
 
 `SKILL.md` is written for the agent. This file is written for **you**.
 
+## How the skill is built
+
+| File | Content | Size (Gemma tokens) |
+| --- | --- | --- |
+| `SKILL.md` | Hard rules, lab constants, state of the lab, index of the procedures | ~3,900, loaded in every session |
+| `references/hub-variants.md` | Prepare the hub, disconnected lab, OKD (procedures 1, 1b, 1c) | ~2,100 |
+| `references/spokes.md` | Add, remove, replace a spoke; hci01; change the role of a cluster (2, 3, 1d, 1e) | ~2,100 |
+| `references/configuration.md` | Policies, TALM, versions; network of a spoke (4) | ~1,000 |
+| `references/debug.md` | First layer that is not done (5) | ~400 |
+| `references/workloads.md` | Workloads from Git (6) | ~700 |
+| `references/openshift-ai.md` | RAG, legal knowledge base, workbenches demo, projects through the API (7, 7b, 7c, 8) | ~2,300 |
+| `references/waas.md` | Workspace as a Service (7d) | ~800 |
+
+The agent loads `SKILL.md`, then opens the procedure of its task only. Until version 2.8.0 the skill was a single
+`SKILL.md` of ~11,900 tokens: with a model of 64K tokens of context (a model served on your own GPUs, for example),
+a session started at ~24,000 tokens before doing anything, and the agent compressed its history early, where rules
+get lost. That single-file version is kept in the history of the repository:
+[`skills/ztp-lab/SKILL.md` at commit 315490b](https://github.com/latouchek/assisted-installer-deepdive/blob/315490b/skills/ztp-lab/SKILL.md).
+Same procedures, word for word: version 3.0.0 only moves them.
+
 The skill does nothing the repository cannot do without it: every task has a script and a section of the
 [README](../../README.md). Use the agent when you want it to run, watch and report; use the README when you
 want to do or learn it yourself.
