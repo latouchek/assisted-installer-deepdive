@@ -1,6 +1,6 @@
 # The chat app of README part 23 (Step 77) on the hub cluster: outside the spoke, on the platform that manages it. The
 # code is app.py in a ConfigMap (a new one, and a rollout, when it changes) run by the Python image of UBI: no image
-# to build. The CA of the Routes of the spoke (ConfigMap model-chat-spoke-ca) is copied by run.sh from the spoke.
+# to build. The CA of the Routes of the spoke is spoke-ingress-ca.crt (public certificates, in Git).
 #   demos/model-serving/chat-app/run.sh spoke03        (oc apply -k on the hub, then the URL)
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -11,3 +11,7 @@ configMapGenerator:
   - name: model-chat-code
     files:
       - app.py
+  # The CA of the Routes of the spoke, from Git: the same app on the hub or on the spoke (Step 78, placed by ACM)
+  - name: model-chat-spoke-ca
+    files:
+      - ca-bundle.crt=spoke-ingress-ca.crt

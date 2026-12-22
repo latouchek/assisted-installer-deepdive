@@ -98,4 +98,6 @@ router (`/etc/dnsmasq.d/quay-cdn.conf`). spoke03 fits one version at a time (~1.
 of the Argo CD repo-server of the hub.
 App that uses a model (README Step 77): `demos/model-serving/chat-app/run.sh spoke03` deploys a one-file Python chat on
 the hub (namespace `model-chat`, Route `model-chat-model-chat.apps.hub-cluster.lab.test`), calling the Routes of the
-spoke with its ingress CA (`--stop` deletes the namespace, after asking).
+spoke with its ingress CA (`--stop` deletes the namespace, after asking). Placed by ACM (README Step 78):
+`deployment/model-chat.yaml` (Placement on the label `model-chat=active`, candidates `model-chat` any value, GitOpsCluster,
+policy `argocd-access-model-chat`), `chat-app/move.sh <cluster>` moves it (~14 s to answer, ~4 s without an answer).

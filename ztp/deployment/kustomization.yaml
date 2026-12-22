@@ -13,3 +13,4 @@ resources:
   - workloads-appset.yaml
   - waas.yaml
   - model-serving.yaml
+  - model-chat.yaml   # the chat app of part 23, placed by ACM on the cluster labelled model-chat=active

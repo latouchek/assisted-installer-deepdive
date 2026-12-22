@@ -11,6 +11,8 @@
 //   playground   Gen AI studio: the deployments as AI asset endpoints, a question in the Playground
 //   registry     AI hub > Models > Registry: the version the pipeline registered, Deploy (needs Step 76)
 //   chat-app     the chat app of Step 77 on the hub (CHAT_URL), one deployment then the three
+//   login-hub    once: the session of the console of the hub (HUB_PASSWORD_FILE, HUB_STATE, not in Git)
+//   acm-move     Step 78: ACM moves the chat app (move.sh MOVE_TO, default spoke03), topology in the console of the hub
 //   pipeline     Develop & train > Pipelines > Runs: the graph of the last run of serve-any-model, its reports
 // Needs the project model-serving (run.sh step 1) and, for s3 and oci, the copy and the image made by the pipeline
 // (run.sh step 2: models/smollm2-360m-instruct/<revision> in the bucket, modelcar:<name>-<revision> in the registry).
@@ -23,6 +25,8 @@ const path = require('path');
 const DASHBOARD = process.env.DASHBOARD || 'https://rh-ai.apps.spoke03.lab.test';
 const OUT = process.env.OUT || path.join(__dirname, 'videos');
 const STATE = process.env.STATE || path.join(__dirname, '.session.json');
+const HUB_CONSOLE = process.env.HUB_CONSOLE || 'https://console-openshift-console.apps.hub-cluster.lab.test';
+const HUB_STATE = process.env.HUB_STATE || path.join(__dirname, '.session-hub.json');
 const SIZE = { width: 1440, height: 900 };
 const PROJECT = 'model-serving';
 const MODEL = 'HuggingFaceTB/SmolLM2-360M-Instruct';
@@ -290,6 +294,41 @@ async function chatApp(b) {
   await r.done();
 }
 
+// README Step 78: the chat app moved by ACM, seen in the console of the hub (Fleet management > Applications >
+// model-chat, Topology: Placement, decision, cluster, resources). Starts chat-app/move.sh to the target (MOVE_TO, default
+// spoke03) and refreshes the topology until the app runs there. Session of the hub: node record-wui.js login-hub
+async function acmMove(b) {
+  const target = process.env.MOVE_TO || 'spoke03';
+  const page = `${HUB_CONSOLE}/multicloud/applications/details/openshift-gitops/model-chat/topology?apiVersion=applicationset.argoproj.io`;
+  fs.mkdirSync(OUT, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(OUT, '.rec-'));
+  const ctx = await b.newContext({ ignoreHTTPSErrors: true, viewport: SIZE, storageState: HUB_STATE, recordVideo: { dir, size: SIZE } });
+  const p = await ctx.newPage();
+  await p.goto(page, { waitUntil: 'load' }); await pause(p, 12000);                 // the app on its cluster
+  const move = require('child_process').spawn(path.join(__dirname, 'chat-app', 'move.sh'), [target], { stdio: ['ignore', 'pipe', 'inherit'] });
+  move.stdout.on('data', d => process.stdout.write(d));
+  let done = false; move.on('exit', () => { done = true; });
+  for (let i = 0; i < 40 && !done; i++) { await pause(p, 8000); await p.reload({ waitUntil: 'load' }); await pause(p, 4000); }
+  await p.reload({ waitUntil: 'load' }); await pause(p, 12000);                        // the app on the new cluster
+  const video = p.video(); await p.screenshot({ path: path.join(OUT, '23-acm-move.png') }); await ctx.close();
+  fs.renameSync(await video.path(), path.join(OUT, '23-acm-move.webm')); fs.rmSync(dir, { recursive: true, force: true });
+  console.log('video 23-acm-move.webm');
+}
+
+// Log in to the console of the hub once (not recorded), for acm-move
+async function loginHub(b) {
+  const pw = fs.readFileSync(process.env.HUB_PASSWORD_FILE, 'utf8').trim();
+  const ctx = await b.newContext({ ignoreHTTPSErrors: true, viewport: SIZE });
+  const p = await ctx.newPage();
+  await p.goto(HUB_CONSOLE, { waitUntil: 'load' }); await pause(p, 3000);
+  if (await p.locator('a:has-text("kube:admin")').count()) await p.click('a:has-text("kube:admin")');
+  await p.waitForSelector('#inputUsername');
+  await p.fill('#inputUsername', 'kubeadmin'); await p.fill('#inputPassword', pw);
+  await Promise.all([p.waitForNavigation().catch(() => {}), p.click('button[type=submit]')]); await pause(p, 8000);
+  await ctx.storageState({ path: HUB_STATE }); fs.chmodSync(HUB_STATE, 0o600); await ctx.close();
+  console.log('hub session saved');
+}
+
 // The pipeline version, seen from the dashboard: the graph of the last run and the reports of its steps (Markdown
 // artifacts: the model card of inspect-model, the copy, the image, the comparison of the three sources)
 async function pipeline(b) {
@@ -336,6 +375,8 @@ async function pipeline(b) {
     else if (step === 'playground') await playground(b);
     else if (step === 'registry') await registry(b);
     else if (step === 'chat-app') await chatApp(b);
+    else if (step === 'login-hub') await loginHub(b);
+    else if (step === 'acm-move') await acmMove(b);
     else if (step === 'pipeline') await pipeline(b);
     else throw new Error(`unknown step ${step}`);
   } finally { await b.close(); }

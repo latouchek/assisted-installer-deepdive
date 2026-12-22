@@ -1,0 +1,199 @@
+# The chat app of README part 23 (Step 77), placed by ACM (Step 78): Argo CD of the hub deploys
+# ztp/demos/model-serving/chat-app on the one cluster whose ManagedCluster has the label model-chat=active. Moving the
+# label moves the app: ACM changes the decision of the Placement, the ApplicationSet deletes the Application of the old
+# cluster (its finalizer deletes the app there) and creates the one of the new cluster.
+#
+#   oc label managedcluster local-cluster model-chat=active          # the app on the hub
+#   oc label managedcluster local-cluster model-chat=standby --overwrite
+#   oc label managedcluster spoke03 model-chat=active                 # the app moves to spoke03
+#
+# Two Placements, so that a move does not race with the registration of the clusters:
+#   model-chat-candidates   every cluster with the label model-chat (active or standby): registered in Argo CD
+#                           (GitOpsCluster) with its rights (policy below), during and after a move
+#   model-chat              the cluster with model-chat=active, one at most: where the ApplicationSet deploys
+---
+apiVersion: cluster.open-cluster-management.io/v1beta1
+kind: Placement
+metadata:
+  name: model-chat-candidates
+  namespace: openshift-gitops
+spec:
+  predicates:
+    - requiredClusterSelector:
+        labelSelector:
+          matchExpressions:
+            - {key: model-chat, operator: Exists}
+  tolerations:
+    - {key: cluster.open-cluster-management.io/unreachable, operator: Exists}
+    - {key: cluster.open-cluster-management.io/unavailable, operator: Exists}
+---
+apiVersion: cluster.open-cluster-management.io/v1beta1
+kind: Placement
+metadata:
+  name: model-chat
+  namespace: openshift-gitops
+spec:
+  numberOfClusters: 1
+  predicates:
+    - requiredClusterSelector:
+        labelSelector:
+          matchLabels:
+            model-chat: active
+  tolerations:
+    - {key: cluster.open-cluster-management.io/unreachable, operator: Exists}
+    - {key: cluster.open-cluster-management.io/unavailable, operator: Exists}
+---
+# The candidates in Argo CD: a cluster Secret per cluster (the hub too, as local-cluster), reached through the
+# cluster-proxy add-on with the token of the ManagedServiceAccount argocd-application-manager
+apiVersion: apps.open-cluster-management.io/v1beta1
+kind: GitOpsCluster
+metadata:
+  name: model-chat
+  namespace: openshift-gitops
+spec:
+  argoServer:
+    argoNamespace: openshift-gitops
+  placementRef:
+    apiVersion: cluster.open-cluster-management.io/v1beta1
+    kind: Placement
+    name: model-chat-candidates
+  managedServiceAccountRef: argocd-application-manager
+  createPolicyTemplate: false
+---
+# The rights of Argo CD on the candidates: read everything (its cache lists every kind of resource of a cluster: with
+# less it stops at the first kind it may not list), write only the kinds of the app. Narrower in writing than
+# argocd-access-rhoai-demo (workloads-access.yaml: Secrets, RoleBindings...): the hub is a candidate, and it holds the
+# credentials of every cluster. Reading the hub, Secrets included, is the price of managing it from Argo CD through
+# ACM. Enforced on the hub (Placement argocd-access-hub), one loop per candidate.
+apiVersion: policy.open-cluster-management.io/v1
+kind: Policy
+metadata:
+  name: argocd-access-model-chat
+  namespace: openshift-gitops
+  annotations:
+    policy.open-cluster-management.io/description: Service account and narrow RBAC of Argo CD on the candidates of the chat app
+spec:
+  remediationAction: enforce
+  disabled: false
+  policy-templates:
+    - objectDefinition:
+        apiVersion: policy.open-cluster-management.io/v1
+        kind: ConfigurationPolicy
+        metadata:
+          name: argocd-access-model-chat
+        spec:
+          remediationAction: enforce
+          severity: medium
+          pruneObjectBehavior: DeleteIfCreated
+          object-templates-raw: |
+            {{- range $pd := (lookup "cluster.open-cluster-management.io/v1beta1" "PlacementDecision" "openshift-gitops" "" "cluster.open-cluster-management.io/placement=model-chat-candidates").items }}
+            {{- range $d := $pd.status.decisions }}
+            - complianceType: musthave
+              objectDefinition:
+                apiVersion: authentication.open-cluster-management.io/v1beta1
+                kind: ManagedServiceAccount
+                metadata:
+                  name: argocd-application-manager
+                  namespace: {{ $d.clusterName }}
+                spec:
+                  rotation: {}
+            - complianceType: musthave
+              objectDefinition:
+                apiVersion: rbac.open-cluster-management.io/v1alpha1
+                kind: ClusterPermission
+                metadata:
+                  name: argocd-model-chat
+                  namespace: {{ $d.clusterName }}
+                spec:
+                  clusterRole:
+                    rules:
+                      - apiGroups: ["*"]
+                        resources: ["*"]
+                        verbs: ["get", "list", "watch"]
+                      - apiGroups: [""]
+                        resources: ["namespaces", "configmaps", "services"]
+                        verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+                      - apiGroups: ["apps"]
+                        resources: ["deployments"]
+                        verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+                      - apiGroups: ["route.openshift.io"]
+                        resources: ["routes", "routes/custom-host"]
+                        verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+                  clusterRoleBinding:
+                    subject:
+                      kind: ServiceAccount
+                      name: argocd-application-manager
+                      namespace: open-cluster-management-agent-addon
+            {{- end }}
+            {{- end }}
+---
+apiVersion: policy.open-cluster-management.io/v1
+kind: PlacementBinding
+metadata:
+  name: argocd-access-model-chat
+  namespace: openshift-gitops
+placementRef:
+  apiGroup: cluster.open-cluster-management.io
+  kind: Placement
+  name: argocd-access-hub
+subjects:
+  - apiGroup: policy.open-cluster-management.io
+    kind: Policy
+    name: argocd-access-model-chat
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: model-chat
+  namespace: openshift-gitops
+spec:
+  sourceRepos:
+    - '*'
+  destinations:
+    - {name: '*', namespace: model-chat}
+  clusterResourceWhitelist:
+    - {group: '', kind: Namespace}
+  namespaceResourceWhitelist:
+    - {group: '', kind: ConfigMap}
+    - {group: '', kind: Service}
+    - {group: apps, kind: Deployment}
+    - {group: route.openshift.io, kind: Route}
+---
+# The app on the cluster of the Placement model-chat. The finalizer: when the decision moves, the Application of the
+# old cluster is deleted with what it deployed there.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: model-chat
+  namespace: openshift-gitops
+spec:
+  generators:
+    - clusterDecisionResource:
+        configMapRef: acm-placement
+        labelSelector:
+          matchLabels:
+            cluster.open-cluster-management.io/placement: model-chat
+        requeueAfterSeconds: 30         # a move is seen in 30 s rather than 3 minutes
+  template:
+    metadata:
+      name: 'model-chat-{{name}}'
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io
+    spec:
+      project: model-chat
+      source:
+        repoURL: https://github.com/latouchek/assisted-installer-deepdive.git
+        targetRevision: main
+        path: ztp/demos/model-serving/chat-app
+      destination:
+        name: '{{name}}'
+        namespace: model-chat
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - ServerSideApply=true
+        retry:
+          limit: 10
+          backoff: {duration: 15s, factor: 2, maxDuration: 5m}
