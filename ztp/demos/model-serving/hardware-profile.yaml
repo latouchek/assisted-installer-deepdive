@@ -1,0 +1,19 @@
+# A hardware profile of the project for small models on CPU (README part 23, WUI version): the dashboard offers it in
+# "Deploy model" of this project only. Half a CPU and 3 GiB requested, up to 4 CPU and 6 GiB: a model of a few
+# hundred million parameters needs little while idle, and the profile of the cluster (default-profile) starts at
+# 1 CPU and 4 GiB by default 2 CPU, which three deployments side by side do not get on the single node of the lab.
+apiVersion: infrastructure.opendatahub.io/v1
+kind: HardwareProfile
+metadata:
+  name: cpu-small-model
+  labels:
+    app.opendatahub.io/hardwareprofile: "true"
+  annotations:
+    opendatahub.io/display-name: CPU - small model
+    opendatahub.io/description: Half a CPU and 3 GiB requested, up to 4 CPU and 6 GiB, for models of less than 1 B parameters on CPU
+    opendatahub.io/disabled: "false"
+    opendatahub.io/dashboard-feature-visibility: '[]'
+spec:
+  identifiers:
+    - {displayName: CPU, identifier: cpu, resourceType: CPU, minCount: 500m, defaultCount: 500m, maxCount: 4}
+    - {displayName: Memory, identifier: memory, resourceType: Memory, minCount: 2Gi, defaultCount: 3Gi, maxCount: 6Gi}

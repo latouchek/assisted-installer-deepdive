@@ -87,7 +87,7 @@ while True:
     r = client.get_run(run.run_id)
     for t in (r.run_details.task_details or []) if r.run_details else []:
         if t.display_name and not t.display_name.startswith(("root", "executor", "serve-any-model")) \
-                and seen.get(t.display_name) != t.state:
+                and not t.display_name.endswith("-driver") and seen.get(t.display_name) != t.state:
             seen[t.display_name] = t.state
             print(f"  {datetime.datetime.now():%H:%M:%S}  {t.display_name:<18} {t.state}", flush=True)
     if r.state in ("SUCCEEDED", "FAILED", "CANCELED", "SKIPPED"):

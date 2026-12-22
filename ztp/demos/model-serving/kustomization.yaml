@@ -12,4 +12,5 @@ resources:
   - serving-runtime.yaml
   - pipeline-server.yaml
   - pipeline-rbac.yaml
+  - hardware-profile.yaml
   - builds.yaml

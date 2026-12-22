@@ -55,6 +55,8 @@ spec:
   triggers:
     - type: ConfigChange
   resources:
+    # requests set: without them a build requests its limits
+    requests: {cpu: 250m, memory: 512Mi}
     limits: {cpu: "2", memory: 4Gi}
 ---
 # Argo CD has no health for a build: this Job waits for the image, so the InferenceService oci (next wave) does not

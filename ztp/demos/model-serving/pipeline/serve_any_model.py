@@ -189,6 +189,9 @@ def package_oci(model_id: str, commit: str, name: str, path: str,
     k8s = requests.Session()
     k8s.headers["Authorization"] = f"Bearer {token}"
     k8s.verify = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+    # The launcher of the pipeline server sets a CA bundle in the environment of the step, which requests prefers to
+    # session.verify: ignore the environment for the calls to the Kubernetes API (CA of the service account, no proxy)
+    k8s.trust_env = False
     api = "https://kubernetes.default.svc"
 
     s3 = boto3.client("s3", endpoint_url=os.environ["AWS_S3_ENDPOINT"], region_name="us-east-1")
@@ -276,6 +279,9 @@ def deploy_model(model_id: str, commit: str, name: str, source: str, location: s
     k8s = requests.Session()
     k8s.headers["Authorization"] = f"Bearer {token}"
     k8s.verify = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+    # The launcher of the pipeline server sets a CA bundle in the environment of the step, which requests prefers to
+    # session.verify: ignore the environment for the calls to the Kubernetes API (CA of the service account, no proxy)
+    k8s.trust_env = False
     base = f"https://kubernetes.default.svc/apis/serving.kserve.io/v1beta1/namespaces/{ns}/inferenceservices"
 
     isvc = f"{name}-{source}"
@@ -439,7 +445,9 @@ def serve_any_model(model_id: str = "HuggingFaceTB/SmolLM2-360M-Instruct",
     package.set_display_name("package-oci")
     for task_ in (copy, package):
         kubernetes.use_secret_as_env(task_, secret_name=S3_SECRET, secret_key_to_env=S3_ENV)
-        task_.set_memory_request("1Gi").set_memory_limit("4Gi").set_cpu_limit("2")
+        # A request as small as the work is idle most of the time (waiting for the network or the build): without
+        # it the request is the limit, and these steps keep 2 CPU from the deployments
+        task_.set_cpu_request("250m").set_cpu_limit("2").set_memory_request("1Gi").set_memory_limit("4Gi")
 
     results, steps = {}, [model, copy, package]
     for source, location, cores in (("hf", "", "16-19"),

@@ -368,9 +368,11 @@ deploymentSpec:
         image: image-registry.openshift-image-registry.svc:5000/model-serving/model-pipeline-base:latest
         resources:
           cpuLimit: 2.0
+          cpuRequest: 0.25
           memoryLimit: 4.294967296
           memoryRequest: 1.073741824
           resourceCpuLimit: '2'
+          resourceCpuRequest: 250m
           resourceMemoryLimit: 4Gi
           resourceMemoryRequest: 1Gi
     exec-deploy-model:
@@ -404,7 +406,10 @@ deploymentSpec:
           ).read()\n    token = open(\"/var/run/secrets/kubernetes.io/serviceaccount/token\"\
           ).read()\n    k8s = requests.Session()\n    k8s.headers[\"Authorization\"\
           ] = f\"Bearer {token}\"\n    k8s.verify = \"/var/run/secrets/kubernetes.io/serviceaccount/ca.crt\"\
-          \n    base = f\"https://kubernetes.default.svc/apis/serving.kserve.io/v1beta1/namespaces/{ns}/inferenceservices\"\
+          \n    # The launcher of the pipeline server sets a CA bundle in the environment\
+          \ of the step, which requests prefers to\n    # session.verify: ignore the\
+          \ environment for the calls to the Kubernetes API (CA of the service account,\
+          \ no proxy)\n    k8s.trust_env = False\n    base = f\"https://kubernetes.default.svc/apis/serving.kserve.io/v1beta1/namespaces/{ns}/inferenceservices\"\
           \n\n    isvc = f\"{name}-{source}\"\n    if source == \"hf\":\n        uri\
           \ = f\"hf://{model_id}:{commit}\"\n        storage = {\"storageUri\": uri}\n\
           \    elif source == \"s3\":\n        uri = f\"s3 connection {location}\"\
@@ -495,7 +500,10 @@ deploymentSpec:
           ).read()\n    token = open(\"/var/run/secrets/kubernetes.io/serviceaccount/token\"\
           ).read()\n    k8s = requests.Session()\n    k8s.headers[\"Authorization\"\
           ] = f\"Bearer {token}\"\n    k8s.verify = \"/var/run/secrets/kubernetes.io/serviceaccount/ca.crt\"\
-          \n    base = f\"https://kubernetes.default.svc/apis/serving.kserve.io/v1beta1/namespaces/{ns}/inferenceservices\"\
+          \n    # The launcher of the pipeline server sets a CA bundle in the environment\
+          \ of the step, which requests prefers to\n    # session.verify: ignore the\
+          \ environment for the calls to the Kubernetes API (CA of the service account,\
+          \ no proxy)\n    k8s.trust_env = False\n    base = f\"https://kubernetes.default.svc/apis/serving.kserve.io/v1beta1/namespaces/{ns}/inferenceservices\"\
           \n\n    isvc = f\"{name}-{source}\"\n    if source == \"hf\":\n        uri\
           \ = f\"hf://{model_id}:{commit}\"\n        storage = {\"storageUri\": uri}\n\
           \    elif source == \"s3\":\n        uri = f\"s3 connection {location}\"\
@@ -586,7 +594,10 @@ deploymentSpec:
           ).read()\n    token = open(\"/var/run/secrets/kubernetes.io/serviceaccount/token\"\
           ).read()\n    k8s = requests.Session()\n    k8s.headers[\"Authorization\"\
           ] = f\"Bearer {token}\"\n    k8s.verify = \"/var/run/secrets/kubernetes.io/serviceaccount/ca.crt\"\
-          \n    base = f\"https://kubernetes.default.svc/apis/serving.kserve.io/v1beta1/namespaces/{ns}/inferenceservices\"\
+          \n    # The launcher of the pipeline server sets a CA bundle in the environment\
+          \ of the step, which requests prefers to\n    # session.verify: ignore the\
+          \ environment for the calls to the Kubernetes API (CA of the service account,\
+          \ no proxy)\n    k8s.trust_env = False\n    base = f\"https://kubernetes.default.svc/apis/serving.kserve.io/v1beta1/namespaces/{ns}/inferenceservices\"\
           \n\n    isvc = f\"{name}-{source}\"\n    if source == \"hf\":\n        uri\
           \ = f\"hf://{model_id}:{commit}\"\n        storage = {\"storageUri\": uri}\n\
           \    elif source == \"s3\":\n        uri = f\"s3 connection {location}\"\
@@ -751,13 +762,17 @@ deploymentSpec:
           ).read()\n    token = open(\"/var/run/secrets/kubernetes.io/serviceaccount/token\"\
           ).read()\n    k8s = requests.Session()\n    k8s.headers[\"Authorization\"\
           ] = f\"Bearer {token}\"\n    k8s.verify = \"/var/run/secrets/kubernetes.io/serviceaccount/ca.crt\"\
-          \n    api = \"https://kubernetes.default.svc\"\n\n    s3 = boto3.client(\"\
-          s3\", endpoint_url=os.environ[\"AWS_S3_ENDPOINT\"], region_name=\"us-east-1\"\
-          )\n    bucket = os.environ[\"AWS_S3_BUCKET\"]\n    os.makedirs(\"/tmp/ctx/models\"\
-          , exist_ok=True)\n    pages = s3.get_paginator(\"list_objects_v2\").paginate(Bucket=bucket,\
-          \ Prefix=path + \"/\")\n    for obj in (o for page in pages for o in page.get(\"\
-          Contents\", [])):\n        target = os.path.join(\"/tmp/ctx/models\", obj[\"\
-          Key\"][len(path) + 1:])\n        os.makedirs(os.path.dirname(target), exist_ok=True)\n\
+          \n    # The launcher of the pipeline server sets a CA bundle in the environment\
+          \ of the step, which requests prefers to\n    # session.verify: ignore the\
+          \ environment for the calls to the Kubernetes API (CA of the service account,\
+          \ no proxy)\n    k8s.trust_env = False\n    api = \"https://kubernetes.default.svc\"\
+          \n\n    s3 = boto3.client(\"s3\", endpoint_url=os.environ[\"AWS_S3_ENDPOINT\"\
+          ], region_name=\"us-east-1\")\n    bucket = os.environ[\"AWS_S3_BUCKET\"\
+          ]\n    os.makedirs(\"/tmp/ctx/models\", exist_ok=True)\n    pages = s3.get_paginator(\"\
+          list_objects_v2\").paginate(Bucket=bucket, Prefix=path + \"/\")\n    for\
+          \ obj in (o for page in pages for o in page.get(\"Contents\", [])):\n  \
+          \      target = os.path.join(\"/tmp/ctx/models\", obj[\"Key\"][len(path)\
+          \ + 1:])\n        os.makedirs(os.path.dirname(target), exist_ok=True)\n\
           \        s3.download_file(bucket, obj[\"Key\"], target)\n    # ubi-micro:\
           \ the smallest UBI image that still has a shell, which KServe needs to link\
           \ /models into the pod\n    with open(\"/tmp/ctx/Dockerfile\", \"w\") as\
@@ -799,9 +814,11 @@ deploymentSpec:
         image: image-registry.openshift-image-registry.svc:5000/model-serving/model-pipeline-base:latest
         resources:
           cpuLimit: 2.0
+          cpuRequest: 0.25
           memoryLimit: 4.294967296
           memoryRequest: 1.073741824
           resourceCpuLimit: '2'
+          resourceCpuRequest: 250m
           resourceMemoryLimit: 4Gi
           resourceMemoryRequest: 1Gi
     exec-test-model:
