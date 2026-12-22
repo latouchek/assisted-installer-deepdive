@@ -1,0 +1,52 @@
+{{- $root := . }}
+{{- range $source := .Values.sources }}
+---
+# The model served from {{ $source }}: same runtime, same arguments as the other sources, only the storage differs
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: {{ $root.Values.name }}-{{ $source }}
+  labels:
+    opendatahub.io/dashboard: "true"
+    opendatahub.io/genai-asset: "true"            # Gen AI Studio > AI asset endpoints
+    networking.kserve.io/visibility: exposed       # a Route, reachable from outside the cluster
+    model-serving.lab/source: {{ $source }}
+    {{- include "model.labels" $root | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    openshift.io/display-name: "{{ $root.Values.displayName | default $root.Values.name }} ({{ $source }})"
+    openshift.io/description: "{{ $root.Values.modelId }} at {{ substr 0 12 $root.Values.revision }}, from {{ $source }}"
+    opendatahub.io/genai-use-case: "{{ $root.Values.task }} - {{ $root.Values.modelId }} served from {{ $source }} (Git)"
+    serving.kserve.io/deploymentMode: RawDeployment
+    model-serving.lab/huggingface-model: {{ $root.Values.modelId }}
+    model-serving.lab/huggingface-revision: {{ $root.Values.revision | quote }}
+spec:
+  predictor:
+    minReplicas: 1
+    maxReplicas: 1
+    deploymentStrategy:
+      type: Recreate
+    model:
+      runtime: vllm-cpu
+      modelFormat:
+        name: vLLM
+      args:
+        - --max-model-len={{ $root.Values.maxModelLen }}
+        - --dtype={{ if eq $root.Values.task "chat" }}bfloat16{{ else }}float32{{ end }}
+        - --gpu-memory-utilization=0.5
+      env:
+        - name: VLLM_CPU_OMP_THREADS_BIND
+          value: {{ index $root.Values.cores $source | quote }}
+      {{- if eq $source "hf" }}
+      storageUri: hf://{{ $root.Values.modelId }}:{{ $root.Values.revision }}
+      {{- else if eq $source "s3" }}
+      storage:
+        key: s3-model
+        path: {{ include "model.path" $root }}
+      {{- else if eq $source "oci" }}
+      storageUri: oci://image-registry.openshift-image-registry.svc:5000/{{ include "model.namespace" $root }}/modelcar:{{ include "model.tag" $root }}
+      {{- else }}
+      {{- fail (printf "unknown source %s: hf, s3 or oci" $source) }}
+      {{- end }}
+      resources: {{- toYaml $root.Values.resources | nindent 8 }}
+{{- end }}

@@ -438,10 +438,10 @@ deploymentSpec:
           \ its own cores: three vLLM side by side do not fight for the same ones\n\
           \                      \"env\": [{\"name\": \"VLLM_CPU_OMP_THREADS_BIND\"\
           , \"value\": cores}],\n                      \"resources\": {\"requests\"\
-          : {\"cpu\": \"1\", \"memory\": \"3Gi\"},\n                             \
-          \       \"limits\": {\"cpu\": \"4\", \"memory\": \"6Gi\"}},\n          \
-          \            **storage}}}}\n\n    # A new deployment for each run: the time\
-          \ until Ready is the one of a start from this source\n    if k8s.get(f\"\
+          : {\"cpu\": \"500m\", \"memory\": \"3Gi\"},\n                          \
+          \          \"limits\": {\"cpu\": \"4\", \"memory\": \"6Gi\"}},\n       \
+          \               **storage}}}}\n\n    # A new deployment for each run: the\
+          \ time until Ready is the one of a start from this source\n    if k8s.get(f\"\
           {base}/{isvc}\").status_code == 200:\n        k8s.delete(f\"{base}/{isvc}\"\
           ).raise_for_status()\n        while k8s.get(f\"{base}/{isvc}\").status_code\
           \ != 404:\n            time.sleep(3)\n        print(f\"previous {isvc} deleted\"\
@@ -529,10 +529,10 @@ deploymentSpec:
           \ its own cores: three vLLM side by side do not fight for the same ones\n\
           \                      \"env\": [{\"name\": \"VLLM_CPU_OMP_THREADS_BIND\"\
           , \"value\": cores}],\n                      \"resources\": {\"requests\"\
-          : {\"cpu\": \"1\", \"memory\": \"3Gi\"},\n                             \
-          \       \"limits\": {\"cpu\": \"4\", \"memory\": \"6Gi\"}},\n          \
-          \            **storage}}}}\n\n    # A new deployment for each run: the time\
-          \ until Ready is the one of a start from this source\n    if k8s.get(f\"\
+          : {\"cpu\": \"500m\", \"memory\": \"3Gi\"},\n                          \
+          \          \"limits\": {\"cpu\": \"4\", \"memory\": \"6Gi\"}},\n       \
+          \               **storage}}}}\n\n    # A new deployment for each run: the\
+          \ time until Ready is the one of a start from this source\n    if k8s.get(f\"\
           {base}/{isvc}\").status_code == 200:\n        k8s.delete(f\"{base}/{isvc}\"\
           ).raise_for_status()\n        while k8s.get(f\"{base}/{isvc}\").status_code\
           \ != 404:\n            time.sleep(3)\n        print(f\"previous {isvc} deleted\"\
@@ -620,10 +620,10 @@ deploymentSpec:
           \ its own cores: three vLLM side by side do not fight for the same ones\n\
           \                      \"env\": [{\"name\": \"VLLM_CPU_OMP_THREADS_BIND\"\
           , \"value\": cores}],\n                      \"resources\": {\"requests\"\
-          : {\"cpu\": \"1\", \"memory\": \"3Gi\"},\n                             \
-          \       \"limits\": {\"cpu\": \"4\", \"memory\": \"6Gi\"}},\n          \
-          \            **storage}}}}\n\n    # A new deployment for each run: the time\
-          \ until Ready is the one of a start from this source\n    if k8s.get(f\"\
+          : {\"cpu\": \"500m\", \"memory\": \"3Gi\"},\n                          \
+          \          \"limits\": {\"cpu\": \"4\", \"memory\": \"6Gi\"}},\n       \
+          \               **storage}}}}\n\n    # A new deployment for each run: the\
+          \ time until Ready is the one of a start from this source\n    if k8s.get(f\"\
           {base}/{isvc}\").status_code == 200:\n        k8s.delete(f\"{base}/{isvc}\"\
           ).raise_for_status()\n        while k8s.get(f\"{base}/{isvc}\").status_code\
           \ != 404:\n            time.sleep(3)\n        print(f\"previous {isvc} deleted\"\

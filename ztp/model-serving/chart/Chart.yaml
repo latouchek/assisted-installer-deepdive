@@ -1,0 +1,4 @@
+apiVersion: v2
+name: served-model
+description: A model of Hugging Face served by OpenShift AI from Git (README part 23) - project, bucket, copy with checksums, modelcar image, one InferenceService per source, a test after each sync
+version: 1.0.0

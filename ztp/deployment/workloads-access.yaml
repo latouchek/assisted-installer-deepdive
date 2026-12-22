@@ -96,7 +96,7 @@ metadata:
   name: argocd-access-rhoai-demo
   namespace: openshift-gitops
   annotations:
-    policy.open-cluster-management.io/description: Service account and RBAC of Argo CD on the spokes of the Placements rhoai-demo, vm-demo and waas
+    policy.open-cluster-management.io/description: Service account and RBAC of Argo CD on the spokes of the Placements rhoai-demo, vm-demo, waas and model-serving
 spec:
   remediationAction: enforce
   disabled: false
@@ -111,7 +111,7 @@ spec:
           severity: medium
           pruneObjectBehavior: DeleteIfCreated
           object-templates-raw: |
-            {{- range $pd := (lookup "cluster.open-cluster-management.io/v1beta1" "PlacementDecision" "openshift-gitops" "" "cluster.open-cluster-management.io/placement in (rhoai-demo,vm-demo,waas)").items }}
+            {{- range $pd := (lookup "cluster.open-cluster-management.io/v1beta1" "PlacementDecision" "openshift-gitops" "" "cluster.open-cluster-management.io/placement in (rhoai-demo,vm-demo,waas,model-serving)").items }}
             {{- range $d := $pd.status.decisions }}
             - complianceType: musthave
               objectDefinition:

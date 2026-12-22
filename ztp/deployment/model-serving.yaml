@@ -1,0 +1,113 @@
+# Models served from Git (README part 23): one data science project per model, declared in Git
+# (ztp/model-serving/models/<model>.yaml: Hugging Face id, revision, sources) and deployed by Argo CD of the hub on the
+# clusters labelled ztp-model-serving=enabled. Serving a new model, or a new revision of one, is a pull request;
+# removing the file removes the project (finalizer of the Applications).
+apiVersion: cluster.open-cluster-management.io/v1beta1
+kind: Placement
+metadata:
+  name: model-serving
+  namespace: openshift-gitops
+spec:
+  predicates:
+    - requiredClusterSelector:
+        labelSelector:
+          matchLabels:
+            ztp-model-serving: enabled
+  tolerations:
+    - key: cluster.open-cluster-management.io/unreachable
+      operator: Exists
+    - key: cluster.open-cluster-management.io/unavailable
+      operator: Exists
+---
+apiVersion: apps.open-cluster-management.io/v1beta1
+kind: GitOpsCluster
+metadata:
+  name: model-serving
+  namespace: openshift-gitops
+spec:
+  argoServer:
+    argoNamespace: openshift-gitops
+  placementRef:
+    apiVersion: cluster.open-cluster-management.io/v1beta1
+    kind: Placement
+    name: model-serving
+  managedServiceAccountRef: argocd-application-manager
+  createPolicyTemplate: false
+---
+# What a served model may contain, and where: namespaces model-* only
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: ztp-model-serving
+  namespace: openshift-gitops
+spec:
+  sourceRepos:
+    - '*'
+  destinations:
+    - name: '*'
+      namespace: 'model-*'
+  clusterResourceWhitelist:
+    - group: ''
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - {group: '', kind: ServiceAccount}
+    - {group: rbac.authorization.k8s.io, kind: Role}
+    - {group: rbac.authorization.k8s.io, kind: RoleBinding}
+    - {group: batch, kind: Job}
+    - {group: objectbucket.io, kind: ObjectBucketClaim}
+    - {group: serving.kserve.io, kind: ServingRuntime}
+    - {group: serving.kserve.io, kind: InferenceService}
+    - {group: build.openshift.io, kind: BuildConfig}
+    - {group: image.openshift.io, kind: ImageStream}
+---
+# One Application per model file and per cluster of the Placement model-serving: the chart ztp/model-serving/chart
+# with the values of the file
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: model-serving
+  namespace: openshift-gitops
+spec:
+  generators:
+    - matrix:
+        generators:
+          - clusterDecisionResource:
+              configMapRef: acm-placement
+              labelSelector:
+                matchLabels:
+                  cluster.open-cluster-management.io/placement: model-serving
+              requeueAfterSeconds: 180
+          - git:
+              repoURL: https://github.com/latouchek/assisted-installer-deepdive.git
+              revision: main
+              files:
+                - path: ztp/model-serving/models/*.yaml
+  template:
+    metadata:
+      name: 'model-{{name}}-{{path.filenameNormalized}}'
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io      # a model file removed: Argo CD deletes its project
+    spec:
+      project: ztp-model-serving
+      source:
+        repoURL: https://github.com/latouchek/assisted-installer-deepdive.git
+        targetRevision: main
+        path: ztp/model-serving/chart
+        helm:
+          valueFiles:
+            - '../models/{{path.filename}}'
+      destination:
+        name: '{{name}}'
+        namespace: 'model-{{path.filenameNormalized}}'
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - ServerSideApply=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 10m

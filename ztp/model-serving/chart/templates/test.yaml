@@ -1,0 +1,47 @@
+# After each sync, once every InferenceService is healthy: the OpenAI API of each one (/v1/models, then a question or
+# an embedding). The result is in the log of the Job and in Argo CD (the hook fails if an endpoint does not answer).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: test-endpoints
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: test
+          image: registry.access.redhat.com/ubi9/python-312:latest
+          env:
+            - {name: DEPLOYMENTS, value: "{{ range $i, $s := .Values.sources }}{{ if $i }},{{ end }}{{ $.Values.name }}-{{ $s }}{{ end }}"}
+            - {name: TASK, value: {{ .Values.task }}}
+            - {name: QUESTION, value: {{ .Values.question | quote }}}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+          command:
+            - python3
+            - -c
+            - |
+              import json, os, time, urllib.request
+              ns = open("/var/run/secrets/kubernetes.io/serviceaccount/namespace").read()
+              def call(url, body=None):
+                  req = urllib.request.Request(url, json.dumps(body).encode() if body else None,
+                                               {"Content-Type": "application/json"})
+                  return json.load(urllib.request.urlopen(req, timeout=300))
+              for name in os.environ["DEPLOYMENTS"].split(","):
+                  # the Service of a RawDeployment is headless: the port of the container
+                  base = f"http://{name}-predictor.{ns}.svc:8080/v1"
+                  served = [m["id"] for m in call(f"{base}/models")["data"]]
+                  start = time.time()
+                  if os.environ["TASK"] == "chat":
+                      r = call(f"{base}/chat/completions", {"model": name, "max_tokens": 96, "temperature": 0,
+                               "messages": [{"role": "user", "content": os.environ["QUESTION"]}]})
+                      answer = r["choices"][0]["message"]["content"].strip().replace("\n", " ")
+                      tokens = r["usage"]["completion_tokens"]
+                  else:
+                      r = call(f"{base}/embeddings", {"model": name, "input": os.environ["QUESTION"]})
+                      answer, tokens = f"vector of {len(r['data'][0]['embedding'])} dimensions", 0
+                  print(f"{name}: serves {served}, {time.time() - start:.1f} s, {tokens} tokens: {answer}", flush=True)

@@ -315,7 +315,7 @@ def deploy_model(model_id: str, commit: str, name: str, source: str, location: s
             "model": {"runtime": "vllm-cpu", "modelFormat": {"name": "vLLM"}, "args": args,
                       # Each deployment on its own cores: three vLLM side by side do not fight for the same ones
                       "env": [{"name": "VLLM_CPU_OMP_THREADS_BIND", "value": cores}],
-                      "resources": {"requests": {"cpu": "1", "memory": "3Gi"},
+                      "resources": {"requests": {"cpu": "500m", "memory": "3Gi"},
                                     "limits": {"cpu": "4", "memory": "6Gi"}},
                       **storage}}}}
 
