@@ -419,32 +419,40 @@ deploymentSpec:
           \ on CPUs with AVX-512 BF16 (the node of the lab) for a generative model;\
           \ float32 for an encoder\n    args += [\"--dtype=bfloat16\"] if task ==\
           \ \"chat\" else [\"--dtype=float32\"]\n    # On CPU this is the share of\
-          \ the container memory vLLM takes for the weights and the KV cache\n   \
-          \ args += [\"--gpu-memory-utilization=0.5\"]\n    labels = {\"opendatahub.io/dashboard\"\
-          : \"true\",\n              \"opendatahub.io/genai-asset\": \"true\",   \
-          \        # listed in Gen AI Studio > AI asset endpoints\n              \"\
-          networking.kserve.io/visibility\": \"exposed\",   # a Route: reachable from\
-          \ outside the cluster\n              \"app.kubernetes.io/part-of\": \"model-serving-demo\"\
-          ,\n              \"model-serving.lab/source\": source}\n    body = {\n \
-          \       \"apiVersion\": \"serving.kserve.io/v1beta1\", \"kind\": \"InferenceService\"\
-          ,\n        \"metadata\": {\"name\": isvc, \"namespace\": ns, \"labels\"\
-          : labels, \"annotations\": {\n            \"openshift.io/display-name\"\
-          : f\"{model_id.split('/')[-1]} ({source})\",\n            \"openshift.io/description\"\
-          : f\"{model_id} at revision {commit[:12]}, from {uri}\",\n            \"\
-          opendatahub.io/genai-use-case\": f\"{task} - {model_id} served from {source}\"\
-          ,\n            \"serving.kserve.io/deploymentMode\": \"RawDeployment\",\n\
-          \            \"model-serving.lab/huggingface-model\": model_id,\n      \
-          \      \"model-serving.lab/huggingface-revision\": commit}},\n        \"\
-          spec\": {\"predictor\": {\n            \"minReplicas\": 1, \"maxReplicas\"\
-          : 1,\n            # One node: stop the old pod before starting the new one\n\
-          \            \"deploymentStrategy\": {\"type\": \"Recreate\"},\n       \
-          \     \"model\": {\"runtime\": \"vllm-cpu\", \"modelFormat\": {\"name\"\
-          : \"vLLM\"}, \"args\": args,\n                      # Each deployment on\
-          \ its own cores: three vLLM side by side do not fight for the same ones\n\
+          \ the container memory vLLM reserves for the KV cache, checked against what\
+          \ is free\n    # once the process runs: half of 6 GiB for a chat model;\
+          \ an embedding model has almost no cache to keep\n    args += [\"--gpu-memory-utilization=0.5\"\
+          ] if task == \"chat\" else [\"--gpu-memory-utilization=0.25\"]\n    labels\
+          \ = {\"opendatahub.io/dashboard\": \"true\",\n              \"opendatahub.io/genai-asset\"\
+          : \"true\",           # listed in Gen AI Studio > AI asset endpoints\n \
+          \             \"networking.kserve.io/visibility\": \"exposed\",   # a Route:\
+          \ reachable from outside the cluster\n              \"app.kubernetes.io/part-of\"\
+          : \"model-serving-demo\",\n              \"model-serving.lab/source\": source}\n\
+          \    body = {\n        \"apiVersion\": \"serving.kserve.io/v1beta1\", \"\
+          kind\": \"InferenceService\",\n        \"metadata\": {\"name\": isvc, \"\
+          namespace\": ns, \"labels\": labels, \"annotations\": {\n            \"\
+          openshift.io/display-name\": f\"{model_id.split('/')[-1]} ({source})\",\n\
+          \            \"openshift.io/description\": f\"{model_id} at revision {commit[:12]},\
+          \ from {uri}\",\n            \"opendatahub.io/genai-use-case\": f\"{task}\
+          \ - {model_id} served from {source}\",\n            \"serving.kserve.io/deploymentMode\"\
+          : \"RawDeployment\",\n            \"model-serving.lab/huggingface-model\"\
+          : model_id,\n            \"model-serving.lab/huggingface-revision\": commit}},\n\
+          \        \"spec\": {\"predictor\": {\n            \"minReplicas\": 1, \"\
+          maxReplicas\": 1,\n            # One node: stop the old pod before starting\
+          \ the new one\n            \"deploymentStrategy\": {\"type\": \"Recreate\"\
+          },\n            \"model\": {\"runtime\": \"vllm-cpu\", \"modelFormat\":\
+          \ {\"name\": \"vLLM\"}, \"args\": args,\n                      # Each deployment\
+          \ on its own cores: three vLLM side by side do not fight for the same ones\n\
           \                      \"env\": [{\"name\": \"VLLM_CPU_OMP_THREADS_BIND\"\
-          , \"value\": cores}],\n                      \"resources\": {\"requests\"\
-          : {\"cpu\": \"500m\", \"memory\": \"3Gi\"},\n                          \
-          \          \"limits\": {\"cpu\": \"4\", \"memory\": \"6Gi\"}},\n       \
+          , \"value\": cores}],\n                      # A chat model of a few hundred\
+          \ million parameters, or an embedding model (smaller, no KV\n          \
+          \            # cache to speak of): the requests are what it needs idle,\
+          \ the limits what it may burst to\n                      \"resources\":\
+          \ {\"requests\": {\"cpu\": \"500m\", \"memory\": \"3Gi\"},\n           \
+          \                         \"limits\": {\"cpu\": \"4\", \"memory\": \"6Gi\"\
+          }} if task == \"chat\" else\n                                   {\"requests\"\
+          : {\"cpu\": \"250m\", \"memory\": \"2Gi\"},\n                          \
+          \          \"limits\": {\"cpu\": \"2\", \"memory\": \"6Gi\"}},\n       \
           \               **storage}}}}\n\n    # A new deployment for each run: the\
           \ time until Ready is the one of a start from this source\n    if k8s.get(f\"\
           {base}/{isvc}\").status_code == 200:\n        k8s.delete(f\"{base}/{isvc}\"\
@@ -513,32 +521,40 @@ deploymentSpec:
           \ on CPUs with AVX-512 BF16 (the node of the lab) for a generative model;\
           \ float32 for an encoder\n    args += [\"--dtype=bfloat16\"] if task ==\
           \ \"chat\" else [\"--dtype=float32\"]\n    # On CPU this is the share of\
-          \ the container memory vLLM takes for the weights and the KV cache\n   \
-          \ args += [\"--gpu-memory-utilization=0.5\"]\n    labels = {\"opendatahub.io/dashboard\"\
-          : \"true\",\n              \"opendatahub.io/genai-asset\": \"true\",   \
-          \        # listed in Gen AI Studio > AI asset endpoints\n              \"\
-          networking.kserve.io/visibility\": \"exposed\",   # a Route: reachable from\
-          \ outside the cluster\n              \"app.kubernetes.io/part-of\": \"model-serving-demo\"\
-          ,\n              \"model-serving.lab/source\": source}\n    body = {\n \
-          \       \"apiVersion\": \"serving.kserve.io/v1beta1\", \"kind\": \"InferenceService\"\
-          ,\n        \"metadata\": {\"name\": isvc, \"namespace\": ns, \"labels\"\
-          : labels, \"annotations\": {\n            \"openshift.io/display-name\"\
-          : f\"{model_id.split('/')[-1]} ({source})\",\n            \"openshift.io/description\"\
-          : f\"{model_id} at revision {commit[:12]}, from {uri}\",\n            \"\
-          opendatahub.io/genai-use-case\": f\"{task} - {model_id} served from {source}\"\
-          ,\n            \"serving.kserve.io/deploymentMode\": \"RawDeployment\",\n\
-          \            \"model-serving.lab/huggingface-model\": model_id,\n      \
-          \      \"model-serving.lab/huggingface-revision\": commit}},\n        \"\
-          spec\": {\"predictor\": {\n            \"minReplicas\": 1, \"maxReplicas\"\
-          : 1,\n            # One node: stop the old pod before starting the new one\n\
-          \            \"deploymentStrategy\": {\"type\": \"Recreate\"},\n       \
-          \     \"model\": {\"runtime\": \"vllm-cpu\", \"modelFormat\": {\"name\"\
-          : \"vLLM\"}, \"args\": args,\n                      # Each deployment on\
-          \ its own cores: three vLLM side by side do not fight for the same ones\n\
+          \ the container memory vLLM reserves for the KV cache, checked against what\
+          \ is free\n    # once the process runs: half of 6 GiB for a chat model;\
+          \ an embedding model has almost no cache to keep\n    args += [\"--gpu-memory-utilization=0.5\"\
+          ] if task == \"chat\" else [\"--gpu-memory-utilization=0.25\"]\n    labels\
+          \ = {\"opendatahub.io/dashboard\": \"true\",\n              \"opendatahub.io/genai-asset\"\
+          : \"true\",           # listed in Gen AI Studio > AI asset endpoints\n \
+          \             \"networking.kserve.io/visibility\": \"exposed\",   # a Route:\
+          \ reachable from outside the cluster\n              \"app.kubernetes.io/part-of\"\
+          : \"model-serving-demo\",\n              \"model-serving.lab/source\": source}\n\
+          \    body = {\n        \"apiVersion\": \"serving.kserve.io/v1beta1\", \"\
+          kind\": \"InferenceService\",\n        \"metadata\": {\"name\": isvc, \"\
+          namespace\": ns, \"labels\": labels, \"annotations\": {\n            \"\
+          openshift.io/display-name\": f\"{model_id.split('/')[-1]} ({source})\",\n\
+          \            \"openshift.io/description\": f\"{model_id} at revision {commit[:12]},\
+          \ from {uri}\",\n            \"opendatahub.io/genai-use-case\": f\"{task}\
+          \ - {model_id} served from {source}\",\n            \"serving.kserve.io/deploymentMode\"\
+          : \"RawDeployment\",\n            \"model-serving.lab/huggingface-model\"\
+          : model_id,\n            \"model-serving.lab/huggingface-revision\": commit}},\n\
+          \        \"spec\": {\"predictor\": {\n            \"minReplicas\": 1, \"\
+          maxReplicas\": 1,\n            # One node: stop the old pod before starting\
+          \ the new one\n            \"deploymentStrategy\": {\"type\": \"Recreate\"\
+          },\n            \"model\": {\"runtime\": \"vllm-cpu\", \"modelFormat\":\
+          \ {\"name\": \"vLLM\"}, \"args\": args,\n                      # Each deployment\
+          \ on its own cores: three vLLM side by side do not fight for the same ones\n\
           \                      \"env\": [{\"name\": \"VLLM_CPU_OMP_THREADS_BIND\"\
-          , \"value\": cores}],\n                      \"resources\": {\"requests\"\
-          : {\"cpu\": \"500m\", \"memory\": \"3Gi\"},\n                          \
-          \          \"limits\": {\"cpu\": \"4\", \"memory\": \"6Gi\"}},\n       \
+          , \"value\": cores}],\n                      # A chat model of a few hundred\
+          \ million parameters, or an embedding model (smaller, no KV\n          \
+          \            # cache to speak of): the requests are what it needs idle,\
+          \ the limits what it may burst to\n                      \"resources\":\
+          \ {\"requests\": {\"cpu\": \"500m\", \"memory\": \"3Gi\"},\n           \
+          \                         \"limits\": {\"cpu\": \"4\", \"memory\": \"6Gi\"\
+          }} if task == \"chat\" else\n                                   {\"requests\"\
+          : {\"cpu\": \"250m\", \"memory\": \"2Gi\"},\n                          \
+          \          \"limits\": {\"cpu\": \"2\", \"memory\": \"6Gi\"}},\n       \
           \               **storage}}}}\n\n    # A new deployment for each run: the\
           \ time until Ready is the one of a start from this source\n    if k8s.get(f\"\
           {base}/{isvc}\").status_code == 200:\n        k8s.delete(f\"{base}/{isvc}\"\
@@ -607,32 +623,40 @@ deploymentSpec:
           \ on CPUs with AVX-512 BF16 (the node of the lab) for a generative model;\
           \ float32 for an encoder\n    args += [\"--dtype=bfloat16\"] if task ==\
           \ \"chat\" else [\"--dtype=float32\"]\n    # On CPU this is the share of\
-          \ the container memory vLLM takes for the weights and the KV cache\n   \
-          \ args += [\"--gpu-memory-utilization=0.5\"]\n    labels = {\"opendatahub.io/dashboard\"\
-          : \"true\",\n              \"opendatahub.io/genai-asset\": \"true\",   \
-          \        # listed in Gen AI Studio > AI asset endpoints\n              \"\
-          networking.kserve.io/visibility\": \"exposed\",   # a Route: reachable from\
-          \ outside the cluster\n              \"app.kubernetes.io/part-of\": \"model-serving-demo\"\
-          ,\n              \"model-serving.lab/source\": source}\n    body = {\n \
-          \       \"apiVersion\": \"serving.kserve.io/v1beta1\", \"kind\": \"InferenceService\"\
-          ,\n        \"metadata\": {\"name\": isvc, \"namespace\": ns, \"labels\"\
-          : labels, \"annotations\": {\n            \"openshift.io/display-name\"\
-          : f\"{model_id.split('/')[-1]} ({source})\",\n            \"openshift.io/description\"\
-          : f\"{model_id} at revision {commit[:12]}, from {uri}\",\n            \"\
-          opendatahub.io/genai-use-case\": f\"{task} - {model_id} served from {source}\"\
-          ,\n            \"serving.kserve.io/deploymentMode\": \"RawDeployment\",\n\
-          \            \"model-serving.lab/huggingface-model\": model_id,\n      \
-          \      \"model-serving.lab/huggingface-revision\": commit}},\n        \"\
-          spec\": {\"predictor\": {\n            \"minReplicas\": 1, \"maxReplicas\"\
-          : 1,\n            # One node: stop the old pod before starting the new one\n\
-          \            \"deploymentStrategy\": {\"type\": \"Recreate\"},\n       \
-          \     \"model\": {\"runtime\": \"vllm-cpu\", \"modelFormat\": {\"name\"\
-          : \"vLLM\"}, \"args\": args,\n                      # Each deployment on\
-          \ its own cores: three vLLM side by side do not fight for the same ones\n\
+          \ the container memory vLLM reserves for the KV cache, checked against what\
+          \ is free\n    # once the process runs: half of 6 GiB for a chat model;\
+          \ an embedding model has almost no cache to keep\n    args += [\"--gpu-memory-utilization=0.5\"\
+          ] if task == \"chat\" else [\"--gpu-memory-utilization=0.25\"]\n    labels\
+          \ = {\"opendatahub.io/dashboard\": \"true\",\n              \"opendatahub.io/genai-asset\"\
+          : \"true\",           # listed in Gen AI Studio > AI asset endpoints\n \
+          \             \"networking.kserve.io/visibility\": \"exposed\",   # a Route:\
+          \ reachable from outside the cluster\n              \"app.kubernetes.io/part-of\"\
+          : \"model-serving-demo\",\n              \"model-serving.lab/source\": source}\n\
+          \    body = {\n        \"apiVersion\": \"serving.kserve.io/v1beta1\", \"\
+          kind\": \"InferenceService\",\n        \"metadata\": {\"name\": isvc, \"\
+          namespace\": ns, \"labels\": labels, \"annotations\": {\n            \"\
+          openshift.io/display-name\": f\"{model_id.split('/')[-1]} ({source})\",\n\
+          \            \"openshift.io/description\": f\"{model_id} at revision {commit[:12]},\
+          \ from {uri}\",\n            \"opendatahub.io/genai-use-case\": f\"{task}\
+          \ - {model_id} served from {source}\",\n            \"serving.kserve.io/deploymentMode\"\
+          : \"RawDeployment\",\n            \"model-serving.lab/huggingface-model\"\
+          : model_id,\n            \"model-serving.lab/huggingface-revision\": commit}},\n\
+          \        \"spec\": {\"predictor\": {\n            \"minReplicas\": 1, \"\
+          maxReplicas\": 1,\n            # One node: stop the old pod before starting\
+          \ the new one\n            \"deploymentStrategy\": {\"type\": \"Recreate\"\
+          },\n            \"model\": {\"runtime\": \"vllm-cpu\", \"modelFormat\":\
+          \ {\"name\": \"vLLM\"}, \"args\": args,\n                      # Each deployment\
+          \ on its own cores: three vLLM side by side do not fight for the same ones\n\
           \                      \"env\": [{\"name\": \"VLLM_CPU_OMP_THREADS_BIND\"\
-          , \"value\": cores}],\n                      \"resources\": {\"requests\"\
-          : {\"cpu\": \"500m\", \"memory\": \"3Gi\"},\n                          \
-          \          \"limits\": {\"cpu\": \"4\", \"memory\": \"6Gi\"}},\n       \
+          , \"value\": cores}],\n                      # A chat model of a few hundred\
+          \ million parameters, or an embedding model (smaller, no KV\n          \
+          \            # cache to speak of): the requests are what it needs idle,\
+          \ the limits what it may burst to\n                      \"resources\":\
+          \ {\"requests\": {\"cpu\": \"500m\", \"memory\": \"3Gi\"},\n           \
+          \                         \"limits\": {\"cpu\": \"4\", \"memory\": \"6Gi\"\
+          }} if task == \"chat\" else\n                                   {\"requests\"\
+          : {\"cpu\": \"250m\", \"memory\": \"2Gi\"},\n                          \
+          \          \"limits\": {\"cpu\": \"2\", \"memory\": \"6Gi\"}},\n       \
           \               **storage}}}}\n\n    # A new deployment for each run: the\
           \ time until Ready is the one of a start from this source\n    if k8s.get(f\"\
           {base}/{isvc}\").status_code == 200:\n        k8s.delete(f\"{base}/{isvc}\"\
@@ -689,48 +713,50 @@ deploymentSpec:
           \ \"config.json\", revision=commit)))\n    architectures = config.get(\"\
           architectures\") or []\n    licence = getattr(info.card_data, \"license\"\
           , None)\n\n    # The files the runtime needs: configuration, tokenizer,\
-          \ chat template, weights in safetensors. Not the\n    # other formats (ONNX,\
-          \ GGUF, pickle), the training logs, the README of the repository.\n    keep\
-          \ = re.compile(r\"^[^/]+\\.(json|safetensors|txt|model|jinja|tiktoken)$\"\
-          )\n    selected = sorted(f for f in files if keep.match(f)\n           \
-          \           and not f.startswith((\"training_\", \"trainer_\")) and not\
-          \ f.endswith(\"_results.json\"))\n    weights = sum(files[f] for f in selected\
-          \ if f.endswith(\".safetensors\"))\n    total = sum(files.values())\n\n\
-          \    generative = any(a.endswith((\"ForCausalLM\", \"ForConditionalGeneration\"\
-          )) for a in architectures)\n    task = \"chat\" if generative else \"embeddings\"\
-          \n    # The context the model was trained for, capped: on CPU the KV cache\
-          \ of a long context costs memory\n    max_model_len = int(min(config.get(\"\
-          max_position_embeddings\") or 4096, 4096 if generative else 512))\n    if\
-          \ not name:\n        name = re.sub(r\"[^a-z0-9]+\", \"-\", model_id.split(\"\
-          /\")[-1].lower()).strip(\"-\")[:30].strip(\"-\")\n\n    checks = [\n   \
-          \     (\"public model, no licence to accept\", not info.gated and not info.private,\n\
-          \         f\"gated={info.gated} private={info.private}\"),\n        (\"\
-          weights in safetensors (no pickle: it can run code)\", weights > 0,\n  \
-          \       f\"{weights / 1e9:.2f} GB of safetensors\"),\n        (\"no code\
-          \ to run (trust_remote_code)\", \"auto_map\" not in config,\n         \"\
-          auto_map in config.json\" if \"auto_map\" in config else \"standard architecture\"\
-          ),\n        (f\"fits the CPUs of the lab (at most {max_size_gb} GB)\", 0\
-          \ < weights <= max_size_gb * 1e9,\n         f\"{weights / 1e9:.2f} GB\"\
-          ),\n        (\"a licence is declared\", bool(licence), licence or \"none\"\
-          ),\n    ]\n    rows = \"\\n\".join(f\"| {'OK' if ok else 'FAILED'} | {what}\
-          \ | {detail} |\" for what, ok, detail in checks)\n    with open(card.path,\
-          \ \"w\") as f:\n        f.write(f\"\"\"# {model_id}\n\n| | |\n| --- | ---\
-          \ |\n| Source | https://huggingface.co/{model_id} |\n| Revision asked /\
-          \ pinned | `{revision}` / `{commit}` |\n| Licence | {licence} |\n| Architecture\
-          \ | {\", \".join(architectures)} ({config.get(\"model_type\")}) |\n| Parameters\
-          \ | {(info.safetensors.total if info.safetensors else 0) / 1e6:.0f} M |\n\
-          | Task | {task} |\n| Context served | {max_model_len} tokens |\n| Repository\
-          \ | {len(files)} files, {total / 1e9:.2f} GB |\n| Kept for serving | {len(selected)}\
-          \ files, {sum(files[f] for f in selected) / 1e9:.2f} GB |\n| Name of the\
-          \ deployments | `{name}-hf`, `{name}-s3`, `{name}-oci` |\n\n## Checks\n\n\
-          | Result | Check | Detail |\n| --- | --- | --- |\n{rows}\n\n## Files kept\n\
-          \n{chr(10).join(f\"- `{f}` ({files[f]:,} bytes)\" for f in selected)}\n\"\
-          \"\")\n    print(open(card.path).read())\n    # A licence is shown, not\
-          \ enforced: the other checks stop the pipeline\n    failed = [what for what,\
-          \ ok, _ in checks[:4] if not ok]\n    if failed:\n        raise SystemExit(f\"\
-          {model_id} refused: {'; '.join(failed)}\")\n    Model = namedtuple(\"Model\"\
-          , [\"commit\", \"name\", \"task\", \"files\", \"max_model_len\"])\n    return\
-          \ Model(commit, name, task, selected, max_model_len)\n\n"
+          \ chat template, weights in safetensors, and the pooling\n    # of a sentence-transformers\
+          \ model (1_Pooling/config.json: without it vLLM pools an embedding model\
+          \ its own way).\n    # Not the other formats (ONNX, GGUF, pickle), the training\
+          \ logs, the README of the repository.\n    keep = re.compile(r\"^(1_Pooling/config\\\
+          .json|[^/]+\\.(json|safetensors|txt|model|jinja|tiktoken))$\")\n    selected\
+          \ = sorted(f for f in files if keep.match(f)\n                      and\
+          \ not f.startswith((\"training_\", \"trainer_\")) and not f.endswith(\"\
+          _results.json\"))\n    weights = sum(files[f] for f in selected if f.endswith(\"\
+          .safetensors\"))\n    total = sum(files.values())\n\n    generative = any(a.endswith((\"\
+          ForCausalLM\", \"ForConditionalGeneration\")) for a in architectures)\n\
+          \    task = \"chat\" if generative else \"embeddings\"\n    # The context\
+          \ the model was trained for, capped: on CPU the KV cache of a long context\
+          \ costs memory\n    max_model_len = int(min(config.get(\"max_position_embeddings\"\
+          ) or 4096, 4096 if generative else 512))\n    if not name:\n        name\
+          \ = re.sub(r\"[^a-z0-9]+\", \"-\", model_id.split(\"/\")[-1].lower()).strip(\"\
+          -\")[:30].strip(\"-\")\n\n    checks = [\n        (\"public model, no licence\
+          \ to accept\", not info.gated and not info.private,\n         f\"gated={info.gated}\
+          \ private={info.private}\"),\n        (\"weights in safetensors (no pickle:\
+          \ it can run code)\", weights > 0,\n         f\"{weights / 1e9:.2f} GB of\
+          \ safetensors\"),\n        (\"no code to run (trust_remote_code)\", \"auto_map\"\
+          \ not in config,\n         \"auto_map in config.json\" if \"auto_map\" in\
+          \ config else \"standard architecture\"),\n        (f\"fits the CPUs of\
+          \ the lab (at most {max_size_gb} GB)\", 0 < weights <= max_size_gb * 1e9,\n\
+          \         f\"{weights / 1e9:.2f} GB\"),\n        (\"a licence is declared\"\
+          , bool(licence), licence or \"none\"),\n    ]\n    rows = \"\\n\".join(f\"\
+          | {'OK' if ok else 'FAILED'} | {what} | {detail} |\" for what, ok, detail\
+          \ in checks)\n    with open(card.path, \"w\") as f:\n        f.write(f\"\
+          \"\"# {model_id}\n\n| | |\n| --- | --- |\n| Source | https://huggingface.co/{model_id}\
+          \ |\n| Revision asked / pinned | `{revision}` / `{commit}` |\n| Licence\
+          \ | {licence} |\n| Architecture | {\", \".join(architectures)} ({config.get(\"\
+          model_type\")}) |\n| Parameters | {(info.safetensors.total if info.safetensors\
+          \ else 0) / 1e6:.0f} M |\n| Task | {task} |\n| Context served | {max_model_len}\
+          \ tokens |\n| Repository | {len(files)} files, {total / 1e9:.2f} GB |\n\
+          | Kept for serving | {len(selected)} files, {sum(files[f] for f in selected)\
+          \ / 1e9:.2f} GB |\n| Name of the deployments | `{name}-hf`, `{name}-s3`,\
+          \ `{name}-oci` |\n\n## Checks\n\n| Result | Check | Detail |\n| --- | ---\
+          \ | --- |\n{rows}\n\n## Files kept\n\n{chr(10).join(f\"- `{f}` ({files[f]:,}\
+          \ bytes)\" for f in selected)}\n\"\"\")\n    print(open(card.path).read())\n\
+          \    # A licence is shown, not enforced: the other checks stop the pipeline\n\
+          \    failed = [what for what, ok, _ in checks[:4] if not ok]\n    if failed:\n\
+          \        raise SystemExit(f\"{model_id} refused: {'; '.join(failed)}\")\n\
+          \    Model = namedtuple(\"Model\", [\"commit\", \"name\", \"task\", \"files\"\
+          , \"max_model_len\"])\n    return Model(commit, name, task, selected, max_model_len)\n\
+          \n"
         image: image-registry.openshift-image-registry.svc:5000/model-serving/model-pipeline-base:latest
     exec-package-oci:
       container:

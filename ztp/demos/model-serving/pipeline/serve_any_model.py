@@ -60,9 +60,10 @@ def inspect_model(model_id: str, revision: str, name: str, max_size_gb: float,
     architectures = config.get("architectures") or []
     licence = getattr(info.card_data, "license", None)
 
-    # The files the runtime needs: configuration, tokenizer, chat template, weights in safetensors. Not the
-    # other formats (ONNX, GGUF, pickle), the training logs, the README of the repository.
-    keep = re.compile(r"^[^/]+\.(json|safetensors|txt|model|jinja|tiktoken)$")
+    # The files the runtime needs: configuration, tokenizer, chat template, weights in safetensors, and the pooling
+    # of a sentence-transformers model (1_Pooling/config.json: without it vLLM pools an embedding model its own way).
+    # Not the other formats (ONNX, GGUF, pickle), the training logs, the README of the repository.
+    keep = re.compile(r"^(1_Pooling/config\.json|[^/]+\.(json|safetensors|txt|model|jinja|tiktoken))$")
     selected = sorted(f for f in files if keep.match(f)
                       and not f.startswith(("training_", "trainer_")) and not f.endswith("_results.json"))
     weights = sum(files[f] for f in selected if f.endswith(".safetensors"))
@@ -298,8 +299,9 @@ def deploy_model(model_id: str, commit: str, name: str, source: str, location: s
     args = [f"--max-model-len={max_model_len}"]
     # bfloat16 on CPUs with AVX-512 BF16 (the node of the lab) for a generative model; float32 for an encoder
     args += ["--dtype=bfloat16"] if task == "chat" else ["--dtype=float32"]
-    # On CPU this is the share of the container memory vLLM takes for the weights and the KV cache
-    args += ["--gpu-memory-utilization=0.5"]
+    # On CPU this is the share of the container memory vLLM reserves for the KV cache, checked against what is free
+    # once the process runs: half of 6 GiB for a chat model; an embedding model has almost no cache to keep
+    args += ["--gpu-memory-utilization=0.5"] if task == "chat" else ["--gpu-memory-utilization=0.25"]
     labels = {"opendatahub.io/dashboard": "true",
               "opendatahub.io/genai-asset": "true",           # listed in Gen AI Studio > AI asset endpoints
               "networking.kserve.io/visibility": "exposed",   # a Route: reachable from outside the cluster
@@ -321,8 +323,12 @@ def deploy_model(model_id: str, commit: str, name: str, source: str, location: s
             "model": {"runtime": "vllm-cpu", "modelFormat": {"name": "vLLM"}, "args": args,
                       # Each deployment on its own cores: three vLLM side by side do not fight for the same ones
                       "env": [{"name": "VLLM_CPU_OMP_THREADS_BIND", "value": cores}],
+                      # A chat model of a few hundred million parameters, or an embedding model (smaller, no KV
+                      # cache to speak of): the requests are what it needs idle, the limits what it may burst to
                       "resources": {"requests": {"cpu": "500m", "memory": "3Gi"},
-                                    "limits": {"cpu": "4", "memory": "6Gi"}},
+                                    "limits": {"cpu": "4", "memory": "6Gi"}} if task == "chat" else
+                                   {"requests": {"cpu": "250m", "memory": "2Gi"},
+                                    "limits": {"cpu": "2", "memory": "6Gi"}},
                       **storage}}}}
 
     # A new deployment for each run: the time until Ready is the one of a start from this source

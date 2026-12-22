@@ -35,7 +35,7 @@ spec:
       args:
         - --max-model-len={{ $root.Values.maxModelLen }}
         - --dtype={{ if eq $root.Values.task "chat" }}bfloat16{{ else }}float32{{ end }}
-        - --gpu-memory-utilization=0.5
+        - --gpu-memory-utilization={{ $root.Values.memoryUtilization }}
       env:
         - name: VLLM_CPU_OMP_THREADS_BIND
           value: {{ index $root.Values.cores $source | quote }}

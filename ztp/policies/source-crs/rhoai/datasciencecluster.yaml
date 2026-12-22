@@ -4,7 +4,7 @@
 # Single node with 48 GiB: the dashboard, workbenches, pipelines and KServe, plus OGX (Llama Stack: the RAG and
 # agent APIs, Gen AI Studio) and TrustyAI (the playground of Gen AI Studio fails without the TrustyAI APIs: it
 # looks for NeMo Guardrails before each answer); the components that need other operators or much memory are
-# Removed. llamastackoperator is the old name of ogx (deprecated in 3.5). Monitoring is Removed: it needs the Cluster Observability
+# Removed. The model registry operator is light (the registry itself is in its own policy). llamastackoperator is the old name of ogx (deprecated in 3.5). Monitoring is Removed: it needs the Cluster Observability
 # operator.
 apiVersion: dscinitialization.opendatahub.io/v2
 kind: DSCInitialization
@@ -39,7 +39,9 @@ spec:
     llamastackoperator: {managementState: Removed}
     mcplifecycleoperator: {managementState: Removed}
     mlflowoperator: {managementState: Removed}
-    modelregistry: {managementState: Removed}
+    modelregistry:                 # README part 23: register a model, deploy a version (policy *-model-registry)
+      managementState: Managed
+      registriesNamespace: rhoai-model-registries
     ogx: {managementState: Managed}
     ray: {managementState: Removed}
     sparkoperator: {managementState: Removed}

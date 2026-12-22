@@ -1,0 +1,24 @@
+# A model registry of OpenShift AI (README part 23): the models, their versions and where their files are (an S3
+# path, an OCI image, a Hugging Face URI), with their metadata; the dashboard deploys a registered version (AI hub >
+# Models > Registry). In the namespace of the registries of the DataScienceCluster (rhoai-model-registries).
+# The operator provisions its PostgreSQL itself (generateDeployment): no password in Git. The REST API is behind a
+# kube-rbac-proxy (a token with the rights of the Role registry-user-<name>), and a Route for the dashboard.
+apiVersion: modelregistry.opendatahub.io/v1beta1
+kind: ModelRegistry
+metadata:
+  name: model-registry
+  namespace: rhoai-model-registries
+  annotations:
+    openshift.io/display-name: Model registry of the lab
+    openshift.io/description: Models of Hugging Face and of the lab, their versions and their sources
+spec:
+  rest: {}
+  grpc: {}
+  kubeRBACProxy:
+    serviceRoute: enabled
+  postgres:
+    generateDeployment: true
+status:
+  conditions:
+    - type: Available              # check: compliant once the registry answers
+      status: "True"

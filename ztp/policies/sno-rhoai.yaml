@@ -92,3 +92,10 @@ policies:
       ran.openshift.io/ztp-deploy-wave: "66"
     manifests:
       - path: source-crs/rhoai/dashboard-genai-studio.yaml
+  - name: sno-rhoai-model-registry
+    # README part 23: the registry where models are registered and from which the dashboard deploys a version. After
+    # the DataScienceCluster (wave 40) that enables its operator and makes the namespace rhoai-model-registries
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "67"
+    manifests:
+      - path: source-crs/rhoai/model-registry.yaml

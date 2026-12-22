@@ -3798,6 +3798,14 @@ development and deployment.
 Free the CPU after the demo: `oc -n model-serving delete inferenceservice -l app.kubernetes.io/part-of=model-serving-demo`
 (the copy, the image and the runs stay).
 
+**Another kind of model, the same pipeline.** `run.sh spoke03 model_id=intfloat/multilingual-e5-small
+"question=query: how does OpenShift AI serve a model?"`: an embedding model (MIT, 118 M parameters, BERT), not a chat
+model. `inspect-model` reads the architecture (`BertModel`) and chooses the task `embeddings`; the same steps follow,
+with what fits an encoder: `--dtype=float32`, 512 tokens, 0.25 CPU and 2 GiB requested, a quarter of the memory for
+vLLM; the tests ask `/v1/embeddings`. Measured (2026-12-22): Ready in 80 s (hf), 75 s (s3), 90 s (oci), 0.02 s for a
+vector of 384 dimensions; the three sources return the same vector (cosine 1.0, largest difference 0.0). The copy
+keeps `1_Pooling/config.json`, the mean pooling of the model (Troubleshooting).
+
 ### Step 74. The same in the dashboard (WUI)
 
 The same model, the same three sources, by clicks only: what a data scientist does in the dashboard
@@ -3914,8 +3922,44 @@ The Application is `model-spoke03-smollm2`, `Synced` and `Healthy`; the endpoint
 render nor the dry run could show (Troubleshooting: the key `name`, the namespace from the file name, the annotation
 `RawDeployment` that KServe renames).
 
-After the merge: `oc apply -k deployment/` on the hub puts the ApplicationSet back on `main`; the Application stays
-(same name, same files), nothing is deployed again.
+After the merge, `oc apply -k deployment/` puts the ApplicationSet back on `main`, but only once Argo CD has fetched
+the merge commit: done 16 s after the merge (2026-12-22), the generator read `main` from the cache of the
+repo-server, still without `model-serving/models/`, generated no Application and deleted `model-spoke03-smollm2` with
+its project; 3 minutes later it read the merge, made the Application again, and the project was deployed again in
+2 min 56 s (tests passed). Wait until `oc -n openshift-gitops get applications.argoproj.io clusters -o
+jsonpath='{.status.sync.revision}'` shows the merge commit before switching.
+
+A second model is a second file: [models/e5-small.yaml](model-serving/models/e5-small.yaml), the embedding model of
+Step 73, with `task: embeddings`, its own resources and `memoryUtilization`, and one source only (`sources: [s3]`: the
+governed copy, no Internet at startup, no image to build). Same chart, project `model-e5-small`.
+
+### Step 76. A model registry, by policy
+
+The registry is where a platform records its models, their versions and where their files are (an S3 path, an OCI
+image, a Hugging Face URI); the dashboard deploys a registered version (AI hub > Models > Registry). It is a
+component of OpenShift AI, enabled by policy like the rest of the profile `sno-rhoai`:
+`modelregistry: Managed` in the DataScienceCluster ([datasciencecluster.yaml](policies/source-crs/rhoai/datasciencecluster.yaml),
+namespace `rhoai-model-registries`), and the policy `sno-rhoai-model-registry` (wave 67) with a ModelRegistry
+([model-registry.yaml](policies/source-crs/rhoai/model-registry.yaml)) whose PostgreSQL its operator provisions
+(`postgres.generateDeployment`: no password in Git), checked by its condition `Available`. The profile `hci-ai`
+shares the DataScienceCluster: it gets the operator of the registry, not a registry.
+
+On a running cluster the change is a ClusterGroupUpgrade of the two policies after the merge (part 13):
+
+```yaml
+apiVersion: ran.openshift.io/v1alpha1
+kind: ClusterGroupUpgrade
+metadata:
+  name: spoke03-model-registry
+  namespace: ztp-install
+spec:
+  clusters: [spoke03]
+  managedPolicies: [sno-rhoai-config, sno-rhoai-model-registry]
+  enable: true
+  remediationStrategy:
+    maxConcurrency: 1
+    timeout: 60
+```
 
 ### How it works: one runtime, three ways to fill /mnt/models
 
@@ -3951,4 +3995,7 @@ The checks of `inspect-model` are the policy of the platform, written as code: w
 | The Application is `model-spoke03-smollm2.yaml`, its sync fails: `namespaces "model-smollm2.yaml" not found` | `{{path.filenameNormalized}}` keeps the extension of the file | Name and namespace from the key of the file: `model-{{model}}` |
 | The InferenceServices stay `OutOfSync` (Healthy) after a successful sync | KServe of OpenShift AI 3.6 rewrites the annotation `deploymentMode: RawDeployment` to its new name `Standard`; Argo CD compares with Git | `Standard` in the chart (what the dashboard writes) |
 | After a change of the names of the Applications of an ApplicationSet, the old Application stays `deleting`, and its finalizer would delete the namespace the new one uses | The old Application created the same Namespace; the ApplicationSet deletes it with its finalizer, which deletes what it created once its sync operation ends | Before the change, remove the finalizer of the old Application (`oc patch application ... --type=merge -p '{"metadata":{"finalizers":null}}'`): it goes, its objects stay for the new one |
+| An embedding model answers, but its vectors are not those of the model | The copy kept the files at the top of the repository only: `1_Pooling/config.json` (the pooling of a sentence-transformers model) was left out, and vLLM pools its own way | Keep `1_Pooling/config.json` (pipeline filter, chart patterns, copy Job walking the folders) |
+| vLLM exits at startup: `Available memory on node 0 (1.36/4.0 GiB) on startup is less than desired CPU memory utilization (0.5, 2.0 GiB)` | On CPU, `--gpu-memory-utilization` is the share of the container memory vLLM reserves, checked against what is free once it runs | A smaller share for an embedding model (0.25 of 6 GiB): `memoryUtilization` in the model file |
+| The switch of the ApplicationSet to `main` after the merge deleted the Application and its project | The repo-server still had `main` before the merge: the git generator found no model file | Wait until Argo CD shows the merge commit (Step 75); the Application came back by itself 3 minutes later |
 | `helm` not on the hosts | Not installed (and not to be downloaded on them) | Render with the Helm of the repo-server of Argo CD of the hub (`oc exec ... helm template`), as Argo CD does |

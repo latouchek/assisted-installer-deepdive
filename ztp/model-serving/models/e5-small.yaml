@@ -1,0 +1,16 @@
+# multilingual-e5-small of Hugging Face (MIT, 118 M parameters, BERT): an embedding model, not a chat model, served
+# by the same chart and runtime (README part 23). Project model-e5-small, Application model-<cluster>-e5-small.
+# One source only: the copy in the bucket (governed, no Internet at startup, no image to build).
+model: e5-small
+displayName: multilingual-e5-small (embeddings)
+modelId: intfloat/multilingual-e5-small
+revision: 614241f622f53c4eeff9890bdc4f31cfecc418b3
+task: embeddings          # vLLM serves /v1/embeddings (BertModel); the PostSync test asks for one vector
+maxModelLen: 512
+sources: [s3]
+cores: {s3: "0-3"}
+memoryUtilization: 0.25   # almost no cache to keep: 1.5 GiB of the 6 GiB (0.5 of 4 GiB did not fit at startup)
+resources:                # an encoder of 118 M parameters: less CPU than a chat model
+  requests: {cpu: 250m, memory: 2Gi}
+  limits: {cpu: "2", memory: 6Gi}
+question: "query: how does OpenShift AI serve a model?"   # E5 expects the prefix "query: " or "passage: "
