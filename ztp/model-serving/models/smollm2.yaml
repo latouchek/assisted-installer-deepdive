@@ -1,0 +1,11 @@
+# SmolLM2 360M Instruct of Hugging Face (Apache 2.0), not in the catalog of OpenShift AI (README part 23): the values
+# of ztp/model-serving/chart. Project model-<model>, Application model-<cluster>-<model>; removing the file
+# removes the project.
+# A new revision of the model is a pull request that changes revision.
+model: smollm2
+displayName: SmolLM2 360M Instruct
+modelId: HuggingFaceTB/SmolLM2-360M-Instruct
+revision: a10cc1512eabd3dde888204e902eca88bddb4951
+task: chat
+maxModelLen: 4096
+sources: [hf, s3, oci]

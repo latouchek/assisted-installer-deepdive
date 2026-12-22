@@ -1,0 +1,172 @@
+{{- if has "s3" .Values.sources }}
+# The bucket of the project (NooBaa, ODF) and its S3 connection in the format of the dashboard. The keys are made on
+# the spoke by NooBaa, so a Job builds the connection from the Secret of the ObjectBucketClaim (they are not in Git).
+apiVersion: objectbucket.io/v1alpha1
+kind: ObjectBucketClaim
+metadata:
+  name: model-bucket
+  labels: {{- include "model.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  generateBucketName: model-{{ .Values.model }}
+  storageClassName: openshift-storage.noobaa.io
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: s3-connection-builder
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: s3-connection-builder
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+rules:
+  - apiGroups: [""]
+    resources: ["secrets", "configmaps"]
+    verbs: ["get", "list", "create", "update", "patch"]
+  - apiGroups: ["objectbucket.io"]
+    resources: ["objectbucketclaims"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: s3-connection-builder
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: s3-connection-builder
+subjects:
+  - kind: ServiceAccount
+    name: s3-connection-builder
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: s3-connection
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-options: Force=true,Replace=true
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      serviceAccountName: s3-connection-builder
+      restartPolicy: OnFailure
+      containers:
+        - name: build
+          image: registry.redhat.io/openshift4/ose-cli-rhel9:latest
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              until [ "$(oc get objectbucketclaim model-bucket -o jsonpath='{.status.phase}')" = Bound ]; do
+                echo "waiting for the bucket"; sleep 5
+              done
+              AK=$(oc get secret model-bucket -o jsonpath='{.data.AWS_ACCESS_KEY_ID}' | base64 -d)
+              SK=$(oc get secret model-bucket -o jsonpath='{.data.AWS_SECRET_ACCESS_KEY}' | base64 -d)
+              BUCKET=$(oc get configmap model-bucket -o jsonpath='{.data.BUCKET_NAME}')
+              # server-side apply: no last-applied-configuration annotation that would hold the keys
+              oc apply --server-side --force-conflicts --field-manager=s3-connection -f - <<EOF
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: s3-model
+                labels:
+                  opendatahub.io/dashboard: "true"
+                  opendatahub.io/managed: "true"
+                annotations:
+                  opendatahub.io/connection-type-ref: s3
+                  opendatahub.io/connection-type: s3
+                  openshift.io/display-name: s3-model
+                  openshift.io/description: Bucket $BUCKET on the Multicloud Object Gateway
+              type: Opaque
+              stringData:
+                AWS_ACCESS_KEY_ID: "$AK"
+                AWS_SECRET_ACCESS_KEY: "$SK"
+                AWS_S3_ENDPOINT: http://s3.openshift-storage.svc
+                AWS_S3_BUCKET: "$BUCKET"
+                AWS_DEFAULT_REGION: us-east-1
+              EOF
+              echo "connection s3-model ready for bucket $BUCKET"
+---
+# The files the runtime needs, from Hugging Face into the bucket, with a manifest.json (source, revision, SHA-256 of
+# each file). A file already there with the same checksum is not sent again. Runs again when the revision changes
+# (Force + Replace: a Job cannot be changed, Argo CD re-creates it).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: copy-model
+  labels: {{- include "model.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+    argocd.argoproj.io/sync-options: Force=true,Replace=true
+spec:
+  backoffLimit: 4
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: copy
+          image: registry.access.redhat.com/ubi9/python-312:latest
+          env:
+            - {name: MODEL_ID, value: {{ .Values.modelId | quote }}}
+            - {name: REVISION, value: {{ .Values.revision | quote }}}
+            - {name: PREFIX, value: {{ include "model.path" . | quote }}}
+            - {name: ALLOW, value: {{ .Values.allowPatterns | toJson | quote }}}
+            - {name: IGNORE, value: {{ .Values.ignorePatterns | toJson | quote }}}
+            - {name: HF_HOME, value: /tmp/hf}
+          envFrom:
+            - secretRef: {name: s3-model}
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: "1", memory: 2Gi}
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              pip install --quiet --no-cache-dir "huggingface_hub>=0.34,<1" boto3
+              python3 - <<'PY'
+              import datetime, hashlib, json, os
+              import boto3
+              from botocore.exceptions import ClientError
+              from huggingface_hub import snapshot_download
+              model, rev, prefix = os.environ["MODEL_ID"], os.environ["REVISION"], os.environ["PREFIX"]
+              path = snapshot_download(model, revision=rev, local_dir="/tmp/model",
+                                       allow_patterns=json.loads(os.environ["ALLOW"]),
+                                       ignore_patterns=json.loads(os.environ["IGNORE"]))
+              s3 = boto3.client("s3", endpoint_url=os.environ["AWS_S3_ENDPOINT"], region_name="us-east-1")
+              bucket = os.environ["AWS_S3_BUCKET"]
+              manifest = {"source": f"https://huggingface.co/{model}", "model": model, "revision": rev,
+                          "copied": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+                          "files": {}}
+              for name in sorted(os.listdir(path)):
+                  full = os.path.join(path, name)
+                  if not os.path.isfile(full):
+                      continue
+                  digest = hashlib.sha256()
+                  with open(full, "rb") as f:
+                      for block in iter(lambda: f.read(1 << 20), b""):
+                          digest.update(block)
+                  sha, key = digest.hexdigest(), f"{prefix}/{name}"
+                  try:
+                      same = s3.head_object(Bucket=bucket, Key=key).get("Metadata", {}).get("sha256") == sha
+                  except ClientError:
+                      same = False
+                  if not same:
+                      s3.upload_file(full, bucket, key, ExtraArgs={"Metadata": {"sha256": sha}})
+                  manifest["files"][name] = {"bytes": os.path.getsize(full), "sha256": sha}
+                  print(f"s3://{bucket}/{key} {os.path.getsize(full)} bytes {sha[:16]} {'kept' if same else 'copied'}")
+              s3.put_object(Bucket=bucket, Key=f"{prefix}/manifest.json", Body=json.dumps(manifest, indent=2).encode())
+              print(f"s3://{bucket}/{prefix}/manifest.json")
+              PY
+{{- end }}

@@ -1,0 +1,46 @@
+# The model server: vLLM on CPU, as the template vllm-cpu-x86-runtime-template of OpenShift AI 3.6 describes it
+apiVersion: serving.kserve.io/v1alpha1
+kind: ServingRuntime
+metadata:
+  name: vllm-cpu
+  labels:
+    opendatahub.io/dashboard: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+    openshift.io/display-name: vLLM CPU (x86)
+    opendatahub.io/template-name: vllm-cpu-x86-runtime-template
+    opendatahub.io/runtime-version: {{ .Values.runtime.version }}
+    opendatahub.io/apiProtocol: REST
+spec:
+  annotations:
+    opendatahub.io/kserve-runtime: vllm
+    prometheus.io/path: /metrics
+    prometheus.io/port: "8080"
+  multiModel: false
+  supportedModelFormats:
+    - {name: vLLM, autoSelect: true}
+  containers:
+    - name: kserve-container
+      image: {{ .Values.runtime.image }}
+      command: ["python", "-m", "vllm.entrypoints.openai.api_server"]
+      args:
+        - --port=8080
+        - --model=/mnt/models
+        - --served-model-name={{ "{{" }}.Name{{ "}}" }}
+      env:
+        - name: HF_HOME
+          value: /tmp/hf_home
+      # vLLM 0.28 (image of the template of OpenShift AI 3.6) needs about 160 MiB of /dev/shm between its API server
+      # and its engine; a container gets 64 MiB, and the CPU template does not mount more: "Insufficient space in
+      # /dev/shm" at startup. Memory-backed, counted in the memory limit of the container.
+      volumeMounts:
+        - name: shm
+          mountPath: /dev/shm
+      ports:
+        - containerPort: 8080
+          protocol: TCP
+  volumes:
+    - name: shm
+      emptyDir:
+        medium: Memory
+        sizeLimit: 1Gi

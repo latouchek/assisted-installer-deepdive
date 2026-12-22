@@ -32,6 +32,7 @@ spec:
       ztp-profile: sno-rhoai                 # policies/sno-rhoai.yaml: LVM, OpenShift AI, S3
       ztp-network: bond2-trunk               # policies/bond2-trunk.yaml: NMState, VLAN 21 on bond2
       ztp-waas: enabled                      # policies/waas.yaml + ApplicationSet waas: workspaces of the users (part 22)
+      ztp-model-serving: enabled             # ApplicationSet model-serving: the models of model-serving/models/ (part 23)
       # ztp-workloads: rhoai-demo            # part 10: Argo CD deploys workloads/rhoai-demo and rag-demo; not in part 21, where
       #                                        # the projects of the demo are created by hand in the dashboard
   templateRefs:

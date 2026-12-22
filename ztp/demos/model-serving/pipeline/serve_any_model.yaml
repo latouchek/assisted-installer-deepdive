@@ -1,0 +1,1363 @@
+# PIPELINE DEFINITION
+# Name: serve-any-model
+# Description: A model of Hugging Face outside the catalog: checked, copied into the platform (S3), packaged as an OCI image, served by vLLM from hf://, s3:// and oci://, tested, compared.
+# Inputs:
+#    max_size_gb: float [Default: 4.0]
+#    model_id: str [Default: 'HuggingFaceTB/SmolLM2-360M-Instruct']
+#    name: str [Default: '']
+#    question: str [Default: 'In two sentences, what is Kubernetes?']
+#    revision: str [Default: 'main']
+components:
+  comp-compare:
+    executorLabel: exec-compare
+    inputDefinitions:
+      parameters:
+        commit:
+          parameterType: STRING
+        hf:
+          parameterType: STRING
+        model_id:
+          parameterType: STRING
+        oci:
+          parameterType: STRING
+        question:
+          parameterType: STRING
+        s3:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        report:
+          artifactType:
+            schemaTitle: system.Markdown
+            schemaVersion: 0.0.1
+  comp-copy-to-s3:
+    executorLabel: exec-copy-to-s3
+    inputDefinitions:
+      parameters:
+        commit:
+          parameterType: STRING
+        files:
+          parameterType: LIST
+        model_id:
+          parameterType: STRING
+        name:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        report:
+          artifactType:
+            schemaTitle: system.Markdown
+            schemaVersion: 0.0.1
+      parameters:
+        path:
+          parameterType: STRING
+        size:
+          parameterType: NUMBER_INTEGER
+  comp-deploy-model:
+    executorLabel: exec-deploy-model
+    inputDefinitions:
+      parameters:
+        commit:
+          parameterType: STRING
+        cores:
+          parameterType: STRING
+        location:
+          parameterType: STRING
+        max_model_len:
+          parameterType: NUMBER_INTEGER
+        model_id:
+          parameterType: STRING
+        name:
+          parameterType: STRING
+        source:
+          parameterType: STRING
+        task:
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        isvc:
+          parameterType: STRING
+        ready_seconds:
+          parameterType: NUMBER_DOUBLE
+        uri:
+          parameterType: STRING
+        url:
+          parameterType: STRING
+  comp-deploy-model-2:
+    executorLabel: exec-deploy-model-2
+    inputDefinitions:
+      parameters:
+        commit:
+          parameterType: STRING
+        cores:
+          parameterType: STRING
+        location:
+          parameterType: STRING
+        max_model_len:
+          parameterType: NUMBER_INTEGER
+        model_id:
+          parameterType: STRING
+        name:
+          parameterType: STRING
+        source:
+          parameterType: STRING
+        task:
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        isvc:
+          parameterType: STRING
+        ready_seconds:
+          parameterType: NUMBER_DOUBLE
+        uri:
+          parameterType: STRING
+        url:
+          parameterType: STRING
+  comp-deploy-model-3:
+    executorLabel: exec-deploy-model-3
+    inputDefinitions:
+      parameters:
+        commit:
+          parameterType: STRING
+        cores:
+          parameterType: STRING
+        location:
+          parameterType: STRING
+        max_model_len:
+          parameterType: NUMBER_INTEGER
+        model_id:
+          parameterType: STRING
+        name:
+          parameterType: STRING
+        source:
+          parameterType: STRING
+        task:
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        isvc:
+          parameterType: STRING
+        ready_seconds:
+          parameterType: NUMBER_DOUBLE
+        uri:
+          parameterType: STRING
+        url:
+          parameterType: STRING
+  comp-inspect-model:
+    executorLabel: exec-inspect-model
+    inputDefinitions:
+      parameters:
+        max_size_gb:
+          parameterType: NUMBER_DOUBLE
+        model_id:
+          parameterType: STRING
+        name:
+          parameterType: STRING
+        revision:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        card:
+          artifactType:
+            schemaTitle: system.Markdown
+            schemaVersion: 0.0.1
+      parameters:
+        commit:
+          parameterType: STRING
+        files:
+          parameterType: LIST
+        max_model_len:
+          parameterType: NUMBER_INTEGER
+        name:
+          parameterType: STRING
+        task:
+          parameterType: STRING
+  comp-package-oci:
+    executorLabel: exec-package-oci
+    inputDefinitions:
+      parameters:
+        commit:
+          parameterType: STRING
+        model_id:
+          parameterType: STRING
+        name:
+          parameterType: STRING
+        path:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        report:
+          artifactType:
+            schemaTitle: system.Markdown
+            schemaVersion: 0.0.1
+      parameters:
+        uri:
+          parameterType: STRING
+  comp-test-model:
+    executorLabel: exec-test-model
+    inputDefinitions:
+      parameters:
+        isvc:
+          parameterType: STRING
+        question:
+          parameterType: STRING
+        ready_seconds:
+          parameterType: NUMBER_DOUBLE
+        source:
+          parameterType: STRING
+        task:
+          parameterType: STRING
+        uri:
+          parameterType: STRING
+        url:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        metrics:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+      parameters:
+        Output:
+          parameterType: STRING
+  comp-test-model-2:
+    executorLabel: exec-test-model-2
+    inputDefinitions:
+      parameters:
+        isvc:
+          parameterType: STRING
+        question:
+          parameterType: STRING
+        ready_seconds:
+          parameterType: NUMBER_DOUBLE
+        source:
+          parameterType: STRING
+        task:
+          parameterType: STRING
+        uri:
+          parameterType: STRING
+        url:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        metrics:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+      parameters:
+        Output:
+          parameterType: STRING
+  comp-test-model-3:
+    executorLabel: exec-test-model-3
+    inputDefinitions:
+      parameters:
+        isvc:
+          parameterType: STRING
+        question:
+          parameterType: STRING
+        ready_seconds:
+          parameterType: NUMBER_DOUBLE
+        source:
+          parameterType: STRING
+        task:
+          parameterType: STRING
+        uri:
+          parameterType: STRING
+        url:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        metrics:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+      parameters:
+        Output:
+          parameterType: STRING
+deploymentSpec:
+  executors:
+    exec-compare:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - compare
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef compare(model_id: str, commit: str, question: str, hf: str, s3:\
+          \ str, oci: str,\n            report: dsl.Output[dsl.Markdown]):\n    \"\
+          \"\"One table for the three sources.\"\"\"\n    import json\n\n    rows\
+          \ = [json.loads(x) for x in (hf, s3, oci)]\n    names = {\"hf\": \"Hugging\
+          \ Face, at each start\", \"s3\": \"bucket of the platform\", \"oci\": \"\
+          image of the registry\"}\n    table = \"\\n\".join(\n        f\"| {names[r['source']]}\
+          \ | `{r['isvc']}` | `{r['uri'][:70]}{'...' if len(r['uri']) > 70 else ''}`\
+          \ | \"\n        f\"{r['ready_seconds']:.0f} s | {r.get('warm_seconds', '')}\
+          \ s | {r.get('tokens_per_second', '')} | \"\n        f\"{r['url']} |\" for\
+          \ r in rows)\n    answers = \"\\n\\n\".join(f\"**{r['isvc']}**: {r['answer']}\"\
+          \ for r in rows)\n    with open(report.path, \"w\") as f:\n        f.write(f\"\
+          \"\"# {model_id} served from three sources\n\nRevision `{commit}`, runtime\
+          \ vLLM CPU, same arguments: only the storage differs.\n\n| Source | Deployment\
+          \ | URI | Time to Ready | Answer (warm) | Tokens/s | External URL |\n| ---\
+          \ | --- | --- | --- | --- | --- | --- |\n{table}\n\nQuestion: *{question}*\n\
+          \n{answers}\n\"\"\")\n    print(open(report.path).read())\n\n"
+        image: image-registry.openshift-image-registry.svc:5000/model-serving/model-pipeline-base:latest
+    exec-copy-to-s3:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - copy_to_s3
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef copy_to_s3(model_id: str, commit: str, name: str, files: list,\n\
+          \               report: dsl.Output[dsl.Markdown]) -> NamedTuple(\"Copy\"\
+          , path=str, size=int):\n    \"\"\"The files kept, from Hugging Face into\
+          \ the bucket, with a manifest of checksums. A file already in the bucket\n\
+          \    with the same checksum is not sent again.\"\"\"\n    import datetime\n\
+          \    import hashlib\n    import json\n    import os\n    from collections\
+          \ import namedtuple\n\n    import boto3\n    from botocore.exceptions import\
+          \ ClientError\n    from huggingface_hub import hf_hub_download\n\n    s3\
+          \ = boto3.client(\"s3\", endpoint_url=os.environ[\"AWS_S3_ENDPOINT\"], region_name=\"\
+          us-east-1\")\n    bucket = os.environ[\"AWS_S3_BUCKET\"]\n    path = f\"\
+          models/{name}/{commit[:12]}\"\n    manifest = {\"source\": f\"https://huggingface.co/{model_id}\"\
+          , \"model\": model_id, \"revision\": commit,\n                \"copied\"\
+          : datetime.datetime.now(datetime.timezone.utc).isoformat(timespec=\"seconds\"\
+          ), \"files\": {}}\n    lines, size = [], 0\n    for rel in files:\n    \
+          \    local = hf_hub_download(model_id, rel, revision=commit, local_dir=\"\
+          /tmp/model\")\n        digest = hashlib.sha256()\n        with open(local,\
+          \ \"rb\") as f:\n            for block in iter(lambda: f.read(1 << 20),\
+          \ b\"\"):\n                digest.update(block)\n        sha = digest.hexdigest()\n\
+          \        length = os.path.getsize(local)\n        key = f\"{path}/{rel}\"\
+          \n        try:\n            same = s3.head_object(Bucket=bucket, Key=key).get(\"\
+          Metadata\", {}).get(\"sha256\") == sha\n        except ClientError:\n  \
+          \          same = False\n        if not same:\n            s3.upload_file(local,\
+          \ bucket, key, ExtraArgs={\"Metadata\": {\"sha256\": sha}})\n        manifest[\"\
+          files\"][rel] = {\"bytes\": length, \"sha256\": sha}\n        lines.append(f\"\
+          | `{rel}` | {length:,} | `{sha[:16]}...` | {'already there' if same else\
+          \ 'copied'} |\")\n        size += length\n        os.remove(local)\n   \
+          \ s3.put_object(Bucket=bucket, Key=f\"{path}/manifest.json\", Body=json.dumps(manifest,\
+          \ indent=2).encode())\n    with open(report.path, \"w\") as f:\n       \
+          \ f.write(f\"# Copy into the platform\\n\\n`s3://{bucket}/{path}/` ({size\
+          \ / 1e9:.2f} GB, from revision \"\n                f\"`{commit}`)\\n\\n|\
+          \ File | Bytes | SHA-256 | |\\n| --- | --- | --- | --- |\\n\" + \"\\n\"\
+          .join(lines) +\n                \"\\n\\n`manifest.json` in the same folder\
+          \ records the source, the revision and the checksums.\\n\")\n    print(open(report.path).read())\n\
+          \    return namedtuple(\"Copy\", [\"path\", \"size\"])(path, size)\n\n"
+        image: image-registry.openshift-image-registry.svc:5000/model-serving/model-pipeline-base:latest
+        resources:
+          cpuLimit: 2.0
+          cpuRequest: 0.25
+          memoryLimit: 4.294967296
+          memoryRequest: 1.073741824
+          resourceCpuLimit: '2'
+          resourceCpuRequest: 250m
+          resourceMemoryLimit: 4Gi
+          resourceMemoryRequest: 1Gi
+    exec-deploy-model:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - deploy_model
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef deploy_model(model_id: str, commit: str, name: str, source: str,\
+          \ location: str, task: str,\n                 max_model_len: int, cores:\
+          \ str) -> NamedTuple(\"Deployment\", isvc=str, uri=str, url=str,\n     \
+          \                                                          ready_seconds=float):\n\
+          \    \"\"\"One InferenceService (runtime vllm-cpu, RawDeployment, exposed\
+          \ by a Route) for one source; replaces the one\n    of a previous run, then\
+          \ waits until it is Ready. Same runtime and arguments for every source.\"\
+          \"\"\n    import time\n    from collections import namedtuple\n\n    import\
+          \ requests\n\n    ns = open(\"/var/run/secrets/kubernetes.io/serviceaccount/namespace\"\
+          ).read()\n    token = open(\"/var/run/secrets/kubernetes.io/serviceaccount/token\"\
+          ).read()\n    k8s = requests.Session()\n    k8s.headers[\"Authorization\"\
+          ] = f\"Bearer {token}\"\n    k8s.verify = \"/var/run/secrets/kubernetes.io/serviceaccount/ca.crt\"\
+          \n    # The launcher of the pipeline server sets a CA bundle in the environment\
+          \ of the step, which requests prefers to\n    # session.verify: ignore the\
+          \ environment for the calls to the Kubernetes API (CA of the service account,\
+          \ no proxy)\n    k8s.trust_env = False\n    base = f\"https://kubernetes.default.svc/apis/serving.kserve.io/v1beta1/namespaces/{ns}/inferenceservices\"\
+          \n\n    isvc = f\"{name}-{source}\"\n    if source == \"hf\":\n        uri\
+          \ = f\"hf://{model_id}:{commit}\"\n        storage = {\"storageUri\": uri}\n\
+          \    elif source == \"s3\":\n        uri = f\"s3 connection {location}\"\
+          \n        storage = {\"storage\": {\"key\": \"s3-model-serving\", \"path\"\
+          : location}}\n    else:\n        uri = location\n        storage = {\"storageUri\"\
+          : uri}\n\n    args = [f\"--max-model-len={max_model_len}\"]\n    # bfloat16\
+          \ on CPUs with AVX-512 BF16 (the node of the lab) for a generative model;\
+          \ float32 for an encoder\n    args += [\"--dtype=bfloat16\"] if task ==\
+          \ \"chat\" else [\"--dtype=float32\"]\n    # On CPU this is the share of\
+          \ the container memory vLLM takes for the weights and the KV cache\n   \
+          \ args += [\"--gpu-memory-utilization=0.5\"]\n    labels = {\"opendatahub.io/dashboard\"\
+          : \"true\",\n              \"opendatahub.io/genai-asset\": \"true\",   \
+          \        # listed in Gen AI Studio > AI asset endpoints\n              \"\
+          networking.kserve.io/visibility\": \"exposed\",   # a Route: reachable from\
+          \ outside the cluster\n              \"app.kubernetes.io/part-of\": \"model-serving-demo\"\
+          ,\n              \"model-serving.lab/source\": source}\n    body = {\n \
+          \       \"apiVersion\": \"serving.kserve.io/v1beta1\", \"kind\": \"InferenceService\"\
+          ,\n        \"metadata\": {\"name\": isvc, \"namespace\": ns, \"labels\"\
+          : labels, \"annotations\": {\n            \"openshift.io/display-name\"\
+          : f\"{model_id.split('/')[-1]} ({source})\",\n            \"openshift.io/description\"\
+          : f\"{model_id} at revision {commit[:12]}, from {uri}\",\n            \"\
+          opendatahub.io/genai-use-case\": f\"{task} - {model_id} served from {source}\"\
+          ,\n            \"serving.kserve.io/deploymentMode\": \"RawDeployment\",\n\
+          \            \"model-serving.lab/huggingface-model\": model_id,\n      \
+          \      \"model-serving.lab/huggingface-revision\": commit}},\n        \"\
+          spec\": {\"predictor\": {\n            \"minReplicas\": 1, \"maxReplicas\"\
+          : 1,\n            # One node: stop the old pod before starting the new one\n\
+          \            \"deploymentStrategy\": {\"type\": \"Recreate\"},\n       \
+          \     \"model\": {\"runtime\": \"vllm-cpu\", \"modelFormat\": {\"name\"\
+          : \"vLLM\"}, \"args\": args,\n                      # Each deployment on\
+          \ its own cores: three vLLM side by side do not fight for the same ones\n\
+          \                      \"env\": [{\"name\": \"VLLM_CPU_OMP_THREADS_BIND\"\
+          , \"value\": cores}],\n                      \"resources\": {\"requests\"\
+          : {\"cpu\": \"500m\", \"memory\": \"3Gi\"},\n                          \
+          \          \"limits\": {\"cpu\": \"4\", \"memory\": \"6Gi\"}},\n       \
+          \               **storage}}}}\n\n    # A new deployment for each run: the\
+          \ time until Ready is the one of a start from this source\n    if k8s.get(f\"\
+          {base}/{isvc}\").status_code == 200:\n        k8s.delete(f\"{base}/{isvc}\"\
+          ).raise_for_status()\n        while k8s.get(f\"{base}/{isvc}\").status_code\
+          \ != 404:\n            time.sleep(3)\n        print(f\"previous {isvc} deleted\"\
+          )\n    started = time.time()\n    k8s.post(base, json=body).raise_for_status()\n\
+          \    print(f\"{isvc} created from {uri}\")\n    status = {}\n    while time.time()\
+          \ - started < 1800:\n        status = k8s.get(f\"{base}/{isvc}\").json().get(\"\
+          status\", {})\n        ready = {c[\"type\"]: c for c in status.get(\"conditions\"\
+          , [])}.get(\"Ready\", {})\n        if ready.get(\"status\") == \"True\"\
+          :\n            break\n        time.sleep(5)\n    else:\n        pods = k8s.get(f\"\
+          https://kubernetes.default.svc/api/v1/namespaces/{ns}/pods\",\n        \
+          \               params={\"labelSelector\": f\"serving.kserve.io/inferenceservice={isvc}\"\
+          }).json()\n        for p in pods.get(\"items\", []):\n            for c\
+          \ in p[\"status\"].get(\"initContainerStatuses\", []) + p[\"status\"].get(\"\
+          containerStatuses\", []):\n                print(p[\"metadata\"][\"name\"\
+          ], c[\"name\"], c.get(\"state\"))\n        raise SystemExit(f\"{isvc} not\
+          \ Ready after 30 minutes: {status.get('conditions')}\")\n    seconds = time.time()\
+          \ - started\n    print(f\"{isvc} Ready in {seconds:.0f} s at {status.get('url')}\"\
+          )\n    return namedtuple(\"Deployment\", [\"isvc\", \"uri\", \"url\", \"\
+          ready_seconds\"])(isvc, uri, status.get(\"url\", \"\"),\n              \
+          \                                                                round(seconds,\
+          \ 1))\n\n"
+        image: image-registry.openshift-image-registry.svc:5000/model-serving/model-pipeline-base:latest
+    exec-deploy-model-2:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - deploy_model
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef deploy_model(model_id: str, commit: str, name: str, source: str,\
+          \ location: str, task: str,\n                 max_model_len: int, cores:\
+          \ str) -> NamedTuple(\"Deployment\", isvc=str, uri=str, url=str,\n     \
+          \                                                          ready_seconds=float):\n\
+          \    \"\"\"One InferenceService (runtime vllm-cpu, RawDeployment, exposed\
+          \ by a Route) for one source; replaces the one\n    of a previous run, then\
+          \ waits until it is Ready. Same runtime and arguments for every source.\"\
+          \"\"\n    import time\n    from collections import namedtuple\n\n    import\
+          \ requests\n\n    ns = open(\"/var/run/secrets/kubernetes.io/serviceaccount/namespace\"\
+          ).read()\n    token = open(\"/var/run/secrets/kubernetes.io/serviceaccount/token\"\
+          ).read()\n    k8s = requests.Session()\n    k8s.headers[\"Authorization\"\
+          ] = f\"Bearer {token}\"\n    k8s.verify = \"/var/run/secrets/kubernetes.io/serviceaccount/ca.crt\"\
+          \n    # The launcher of the pipeline server sets a CA bundle in the environment\
+          \ of the step, which requests prefers to\n    # session.verify: ignore the\
+          \ environment for the calls to the Kubernetes API (CA of the service account,\
+          \ no proxy)\n    k8s.trust_env = False\n    base = f\"https://kubernetes.default.svc/apis/serving.kserve.io/v1beta1/namespaces/{ns}/inferenceservices\"\
+          \n\n    isvc = f\"{name}-{source}\"\n    if source == \"hf\":\n        uri\
+          \ = f\"hf://{model_id}:{commit}\"\n        storage = {\"storageUri\": uri}\n\
+          \    elif source == \"s3\":\n        uri = f\"s3 connection {location}\"\
+          \n        storage = {\"storage\": {\"key\": \"s3-model-serving\", \"path\"\
+          : location}}\n    else:\n        uri = location\n        storage = {\"storageUri\"\
+          : uri}\n\n    args = [f\"--max-model-len={max_model_len}\"]\n    # bfloat16\
+          \ on CPUs with AVX-512 BF16 (the node of the lab) for a generative model;\
+          \ float32 for an encoder\n    args += [\"--dtype=bfloat16\"] if task ==\
+          \ \"chat\" else [\"--dtype=float32\"]\n    # On CPU this is the share of\
+          \ the container memory vLLM takes for the weights and the KV cache\n   \
+          \ args += [\"--gpu-memory-utilization=0.5\"]\n    labels = {\"opendatahub.io/dashboard\"\
+          : \"true\",\n              \"opendatahub.io/genai-asset\": \"true\",   \
+          \        # listed in Gen AI Studio > AI asset endpoints\n              \"\
+          networking.kserve.io/visibility\": \"exposed\",   # a Route: reachable from\
+          \ outside the cluster\n              \"app.kubernetes.io/part-of\": \"model-serving-demo\"\
+          ,\n              \"model-serving.lab/source\": source}\n    body = {\n \
+          \       \"apiVersion\": \"serving.kserve.io/v1beta1\", \"kind\": \"InferenceService\"\
+          ,\n        \"metadata\": {\"name\": isvc, \"namespace\": ns, \"labels\"\
+          : labels, \"annotations\": {\n            \"openshift.io/display-name\"\
+          : f\"{model_id.split('/')[-1]} ({source})\",\n            \"openshift.io/description\"\
+          : f\"{model_id} at revision {commit[:12]}, from {uri}\",\n            \"\
+          opendatahub.io/genai-use-case\": f\"{task} - {model_id} served from {source}\"\
+          ,\n            \"serving.kserve.io/deploymentMode\": \"RawDeployment\",\n\
+          \            \"model-serving.lab/huggingface-model\": model_id,\n      \
+          \      \"model-serving.lab/huggingface-revision\": commit}},\n        \"\
+          spec\": {\"predictor\": {\n            \"minReplicas\": 1, \"maxReplicas\"\
+          : 1,\n            # One node: stop the old pod before starting the new one\n\
+          \            \"deploymentStrategy\": {\"type\": \"Recreate\"},\n       \
+          \     \"model\": {\"runtime\": \"vllm-cpu\", \"modelFormat\": {\"name\"\
+          : \"vLLM\"}, \"args\": args,\n                      # Each deployment on\
+          \ its own cores: three vLLM side by side do not fight for the same ones\n\
+          \                      \"env\": [{\"name\": \"VLLM_CPU_OMP_THREADS_BIND\"\
+          , \"value\": cores}],\n                      \"resources\": {\"requests\"\
+          : {\"cpu\": \"500m\", \"memory\": \"3Gi\"},\n                          \
+          \          \"limits\": {\"cpu\": \"4\", \"memory\": \"6Gi\"}},\n       \
+          \               **storage}}}}\n\n    # A new deployment for each run: the\
+          \ time until Ready is the one of a start from this source\n    if k8s.get(f\"\
+          {base}/{isvc}\").status_code == 200:\n        k8s.delete(f\"{base}/{isvc}\"\
+          ).raise_for_status()\n        while k8s.get(f\"{base}/{isvc}\").status_code\
+          \ != 404:\n            time.sleep(3)\n        print(f\"previous {isvc} deleted\"\
+          )\n    started = time.time()\n    k8s.post(base, json=body).raise_for_status()\n\
+          \    print(f\"{isvc} created from {uri}\")\n    status = {}\n    while time.time()\
+          \ - started < 1800:\n        status = k8s.get(f\"{base}/{isvc}\").json().get(\"\
+          status\", {})\n        ready = {c[\"type\"]: c for c in status.get(\"conditions\"\
+          , [])}.get(\"Ready\", {})\n        if ready.get(\"status\") == \"True\"\
+          :\n            break\n        time.sleep(5)\n    else:\n        pods = k8s.get(f\"\
+          https://kubernetes.default.svc/api/v1/namespaces/{ns}/pods\",\n        \
+          \               params={\"labelSelector\": f\"serving.kserve.io/inferenceservice={isvc}\"\
+          }).json()\n        for p in pods.get(\"items\", []):\n            for c\
+          \ in p[\"status\"].get(\"initContainerStatuses\", []) + p[\"status\"].get(\"\
+          containerStatuses\", []):\n                print(p[\"metadata\"][\"name\"\
+          ], c[\"name\"], c.get(\"state\"))\n        raise SystemExit(f\"{isvc} not\
+          \ Ready after 30 minutes: {status.get('conditions')}\")\n    seconds = time.time()\
+          \ - started\n    print(f\"{isvc} Ready in {seconds:.0f} s at {status.get('url')}\"\
+          )\n    return namedtuple(\"Deployment\", [\"isvc\", \"uri\", \"url\", \"\
+          ready_seconds\"])(isvc, uri, status.get(\"url\", \"\"),\n              \
+          \                                                                round(seconds,\
+          \ 1))\n\n"
+        image: image-registry.openshift-image-registry.svc:5000/model-serving/model-pipeline-base:latest
+    exec-deploy-model-3:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - deploy_model
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef deploy_model(model_id: str, commit: str, name: str, source: str,\
+          \ location: str, task: str,\n                 max_model_len: int, cores:\
+          \ str) -> NamedTuple(\"Deployment\", isvc=str, uri=str, url=str,\n     \
+          \                                                          ready_seconds=float):\n\
+          \    \"\"\"One InferenceService (runtime vllm-cpu, RawDeployment, exposed\
+          \ by a Route) for one source; replaces the one\n    of a previous run, then\
+          \ waits until it is Ready. Same runtime and arguments for every source.\"\
+          \"\"\n    import time\n    from collections import namedtuple\n\n    import\
+          \ requests\n\n    ns = open(\"/var/run/secrets/kubernetes.io/serviceaccount/namespace\"\
+          ).read()\n    token = open(\"/var/run/secrets/kubernetes.io/serviceaccount/token\"\
+          ).read()\n    k8s = requests.Session()\n    k8s.headers[\"Authorization\"\
+          ] = f\"Bearer {token}\"\n    k8s.verify = \"/var/run/secrets/kubernetes.io/serviceaccount/ca.crt\"\
+          \n    # The launcher of the pipeline server sets a CA bundle in the environment\
+          \ of the step, which requests prefers to\n    # session.verify: ignore the\
+          \ environment for the calls to the Kubernetes API (CA of the service account,\
+          \ no proxy)\n    k8s.trust_env = False\n    base = f\"https://kubernetes.default.svc/apis/serving.kserve.io/v1beta1/namespaces/{ns}/inferenceservices\"\
+          \n\n    isvc = f\"{name}-{source}\"\n    if source == \"hf\":\n        uri\
+          \ = f\"hf://{model_id}:{commit}\"\n        storage = {\"storageUri\": uri}\n\
+          \    elif source == \"s3\":\n        uri = f\"s3 connection {location}\"\
+          \n        storage = {\"storage\": {\"key\": \"s3-model-serving\", \"path\"\
+          : location}}\n    else:\n        uri = location\n        storage = {\"storageUri\"\
+          : uri}\n\n    args = [f\"--max-model-len={max_model_len}\"]\n    # bfloat16\
+          \ on CPUs with AVX-512 BF16 (the node of the lab) for a generative model;\
+          \ float32 for an encoder\n    args += [\"--dtype=bfloat16\"] if task ==\
+          \ \"chat\" else [\"--dtype=float32\"]\n    # On CPU this is the share of\
+          \ the container memory vLLM takes for the weights and the KV cache\n   \
+          \ args += [\"--gpu-memory-utilization=0.5\"]\n    labels = {\"opendatahub.io/dashboard\"\
+          : \"true\",\n              \"opendatahub.io/genai-asset\": \"true\",   \
+          \        # listed in Gen AI Studio > AI asset endpoints\n              \"\
+          networking.kserve.io/visibility\": \"exposed\",   # a Route: reachable from\
+          \ outside the cluster\n              \"app.kubernetes.io/part-of\": \"model-serving-demo\"\
+          ,\n              \"model-serving.lab/source\": source}\n    body = {\n \
+          \       \"apiVersion\": \"serving.kserve.io/v1beta1\", \"kind\": \"InferenceService\"\
+          ,\n        \"metadata\": {\"name\": isvc, \"namespace\": ns, \"labels\"\
+          : labels, \"annotations\": {\n            \"openshift.io/display-name\"\
+          : f\"{model_id.split('/')[-1]} ({source})\",\n            \"openshift.io/description\"\
+          : f\"{model_id} at revision {commit[:12]}, from {uri}\",\n            \"\
+          opendatahub.io/genai-use-case\": f\"{task} - {model_id} served from {source}\"\
+          ,\n            \"serving.kserve.io/deploymentMode\": \"RawDeployment\",\n\
+          \            \"model-serving.lab/huggingface-model\": model_id,\n      \
+          \      \"model-serving.lab/huggingface-revision\": commit}},\n        \"\
+          spec\": {\"predictor\": {\n            \"minReplicas\": 1, \"maxReplicas\"\
+          : 1,\n            # One node: stop the old pod before starting the new one\n\
+          \            \"deploymentStrategy\": {\"type\": \"Recreate\"},\n       \
+          \     \"model\": {\"runtime\": \"vllm-cpu\", \"modelFormat\": {\"name\"\
+          : \"vLLM\"}, \"args\": args,\n                      # Each deployment on\
+          \ its own cores: three vLLM side by side do not fight for the same ones\n\
+          \                      \"env\": [{\"name\": \"VLLM_CPU_OMP_THREADS_BIND\"\
+          , \"value\": cores}],\n                      \"resources\": {\"requests\"\
+          : {\"cpu\": \"500m\", \"memory\": \"3Gi\"},\n                          \
+          \          \"limits\": {\"cpu\": \"4\", \"memory\": \"6Gi\"}},\n       \
+          \               **storage}}}}\n\n    # A new deployment for each run: the\
+          \ time until Ready is the one of a start from this source\n    if k8s.get(f\"\
+          {base}/{isvc}\").status_code == 200:\n        k8s.delete(f\"{base}/{isvc}\"\
+          ).raise_for_status()\n        while k8s.get(f\"{base}/{isvc}\").status_code\
+          \ != 404:\n            time.sleep(3)\n        print(f\"previous {isvc} deleted\"\
+          )\n    started = time.time()\n    k8s.post(base, json=body).raise_for_status()\n\
+          \    print(f\"{isvc} created from {uri}\")\n    status = {}\n    while time.time()\
+          \ - started < 1800:\n        status = k8s.get(f\"{base}/{isvc}\").json().get(\"\
+          status\", {})\n        ready = {c[\"type\"]: c for c in status.get(\"conditions\"\
+          , [])}.get(\"Ready\", {})\n        if ready.get(\"status\") == \"True\"\
+          :\n            break\n        time.sleep(5)\n    else:\n        pods = k8s.get(f\"\
+          https://kubernetes.default.svc/api/v1/namespaces/{ns}/pods\",\n        \
+          \               params={\"labelSelector\": f\"serving.kserve.io/inferenceservice={isvc}\"\
+          }).json()\n        for p in pods.get(\"items\", []):\n            for c\
+          \ in p[\"status\"].get(\"initContainerStatuses\", []) + p[\"status\"].get(\"\
+          containerStatuses\", []):\n                print(p[\"metadata\"][\"name\"\
+          ], c[\"name\"], c.get(\"state\"))\n        raise SystemExit(f\"{isvc} not\
+          \ Ready after 30 minutes: {status.get('conditions')}\")\n    seconds = time.time()\
+          \ - started\n    print(f\"{isvc} Ready in {seconds:.0f} s at {status.get('url')}\"\
+          )\n    return namedtuple(\"Deployment\", [\"isvc\", \"uri\", \"url\", \"\
+          ready_seconds\"])(isvc, uri, status.get(\"url\", \"\"),\n              \
+          \                                                                round(seconds,\
+          \ 1))\n\n"
+        image: image-registry.openshift-image-registry.svc:5000/model-serving/model-pipeline-base:latest
+    exec-inspect-model:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - inspect_model
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef inspect_model(model_id: str, revision: str, name: str, max_size_gb:\
+          \ float,\n                  card: dsl.Output[dsl.Markdown]) -> NamedTuple(\"\
+          Model\", commit=str, name=str, task=str,\n                             \
+          \                                   files=list, max_model_len=int):\n  \
+          \  \"\"\"Model card, files and configuration from Hugging Face; checks;\
+          \ the revision pinned to a commit.\"\"\"\n    import json\n    import re\n\
+          \    from collections import namedtuple\n\n    from huggingface_hub import\
+          \ HfApi, hf_hub_download\n\n    api = HfApi()\n    info = api.model_info(model_id,\
+          \ revision=revision, files_metadata=True)\n    commit = info.sha\n    files\
+          \ = {s.rfilename: (s.size or 0) for s in info.siblings}\n    config = json.load(open(hf_hub_download(model_id,\
+          \ \"config.json\", revision=commit)))\n    architectures = config.get(\"\
+          architectures\") or []\n    licence = getattr(info.card_data, \"license\"\
+          , None)\n\n    # The files the runtime needs: configuration, tokenizer,\
+          \ chat template, weights in safetensors. Not the\n    # other formats (ONNX,\
+          \ GGUF, pickle), the training logs, the README of the repository.\n    keep\
+          \ = re.compile(r\"^[^/]+\\.(json|safetensors|txt|model|jinja|tiktoken)$\"\
+          )\n    selected = sorted(f for f in files if keep.match(f)\n           \
+          \           and not f.startswith((\"training_\", \"trainer_\")) and not\
+          \ f.endswith(\"_results.json\"))\n    weights = sum(files[f] for f in selected\
+          \ if f.endswith(\".safetensors\"))\n    total = sum(files.values())\n\n\
+          \    generative = any(a.endswith((\"ForCausalLM\", \"ForConditionalGeneration\"\
+          )) for a in architectures)\n    task = \"chat\" if generative else \"embeddings\"\
+          \n    # The context the model was trained for, capped: on CPU the KV cache\
+          \ of a long context costs memory\n    max_model_len = int(min(config.get(\"\
+          max_position_embeddings\") or 4096, 4096 if generative else 512))\n    if\
+          \ not name:\n        name = re.sub(r\"[^a-z0-9]+\", \"-\", model_id.split(\"\
+          /\")[-1].lower()).strip(\"-\")[:30].strip(\"-\")\n\n    checks = [\n   \
+          \     (\"public model, no licence to accept\", not info.gated and not info.private,\n\
+          \         f\"gated={info.gated} private={info.private}\"),\n        (\"\
+          weights in safetensors (no pickle: it can run code)\", weights > 0,\n  \
+          \       f\"{weights / 1e9:.2f} GB of safetensors\"),\n        (\"no code\
+          \ to run (trust_remote_code)\", \"auto_map\" not in config,\n         \"\
+          auto_map in config.json\" if \"auto_map\" in config else \"standard architecture\"\
+          ),\n        (f\"fits the CPUs of the lab (at most {max_size_gb} GB)\", 0\
+          \ < weights <= max_size_gb * 1e9,\n         f\"{weights / 1e9:.2f} GB\"\
+          ),\n        (\"a licence is declared\", bool(licence), licence or \"none\"\
+          ),\n    ]\n    rows = \"\\n\".join(f\"| {'OK' if ok else 'FAILED'} | {what}\
+          \ | {detail} |\" for what, ok, detail in checks)\n    with open(card.path,\
+          \ \"w\") as f:\n        f.write(f\"\"\"# {model_id}\n\n| | |\n| --- | ---\
+          \ |\n| Source | https://huggingface.co/{model_id} |\n| Revision asked /\
+          \ pinned | `{revision}` / `{commit}` |\n| Licence | {licence} |\n| Architecture\
+          \ | {\", \".join(architectures)} ({config.get(\"model_type\")}) |\n| Parameters\
+          \ | {(info.safetensors.total if info.safetensors else 0) / 1e6:.0f} M |\n\
+          | Task | {task} |\n| Context served | {max_model_len} tokens |\n| Repository\
+          \ | {len(files)} files, {total / 1e9:.2f} GB |\n| Kept for serving | {len(selected)}\
+          \ files, {sum(files[f] for f in selected) / 1e9:.2f} GB |\n| Name of the\
+          \ deployments | `{name}-hf`, `{name}-s3`, `{name}-oci` |\n\n## Checks\n\n\
+          | Result | Check | Detail |\n| --- | --- | --- |\n{rows}\n\n## Files kept\n\
+          \n{chr(10).join(f\"- `{f}` ({files[f]:,} bytes)\" for f in selected)}\n\"\
+          \"\")\n    print(open(card.path).read())\n    # A licence is shown, not\
+          \ enforced: the other checks stop the pipeline\n    failed = [what for what,\
+          \ ok, _ in checks[:4] if not ok]\n    if failed:\n        raise SystemExit(f\"\
+          {model_id} refused: {'; '.join(failed)}\")\n    Model = namedtuple(\"Model\"\
+          , [\"commit\", \"name\", \"task\", \"files\", \"max_model_len\"])\n    return\
+          \ Model(commit, name, task, selected, max_model_len)\n\n"
+        image: image-registry.openshift-image-registry.svc:5000/model-serving/model-pipeline-base:latest
+    exec-package-oci:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - package_oci
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef package_oci(model_id: str, commit: str, name: str, path: str,\n\
+          \                report: dsl.Output[dsl.Markdown]) -> NamedTuple(\"Image\"\
+          , uri=str):\n    \"\"\"The files of the bucket as a modelcar image, built\
+          \ by OpenShift Builds (BuildConfig modelcar, binary input),\n    pushed\
+          \ into the internal registry, tagged <name>-<revision>. Returns the oci://\
+          \ URI with the digest.\"\"\"\n    import os\n    import tarfile\n    import\
+          \ time\n    from collections import namedtuple\n\n    import boto3\n   \
+          \ import requests\n\n    ns = open(\"/var/run/secrets/kubernetes.io/serviceaccount/namespace\"\
+          ).read()\n    token = open(\"/var/run/secrets/kubernetes.io/serviceaccount/token\"\
+          ).read()\n    k8s = requests.Session()\n    k8s.headers[\"Authorization\"\
+          ] = f\"Bearer {token}\"\n    k8s.verify = \"/var/run/secrets/kubernetes.io/serviceaccount/ca.crt\"\
+          \n    # The launcher of the pipeline server sets a CA bundle in the environment\
+          \ of the step, which requests prefers to\n    # session.verify: ignore the\
+          \ environment for the calls to the Kubernetes API (CA of the service account,\
+          \ no proxy)\n    k8s.trust_env = False\n    api = \"https://kubernetes.default.svc\"\
+          \n\n    s3 = boto3.client(\"s3\", endpoint_url=os.environ[\"AWS_S3_ENDPOINT\"\
+          ], region_name=\"us-east-1\")\n    bucket = os.environ[\"AWS_S3_BUCKET\"\
+          ]\n    os.makedirs(\"/tmp/ctx/models\", exist_ok=True)\n    pages = s3.get_paginator(\"\
+          list_objects_v2\").paginate(Bucket=bucket, Prefix=path + \"/\")\n    for\
+          \ obj in (o for page in pages for o in page.get(\"Contents\", [])):\n  \
+          \      target = os.path.join(\"/tmp/ctx/models\", obj[\"Key\"][len(path)\
+          \ + 1:])\n        os.makedirs(os.path.dirname(target), exist_ok=True)\n\
+          \        s3.download_file(bucket, obj[\"Key\"], target)\n    # ubi-micro:\
+          \ the smallest UBI image that still has a shell, which KServe needs to link\
+          \ /models into the pod\n    with open(\"/tmp/ctx/Dockerfile\", \"w\") as\
+          \ f:\n        f.write(f\"\"\"FROM registry.access.redhat.com/ubi9/ubi-micro:latest\n\
+          LABEL org.opencontainers.image.title=\"{name}\" \\\\\n      org.opencontainers.image.source=\"\
+          https://huggingface.co/{model_id}\" \\\\\n      org.opencontainers.image.revision=\"\
+          {commit}\" \\\\\n      io.huggingface.model=\"{model_id}\"\nCOPY --chown=0:0\
+          \ models/ /models/\nUSER 1001\n\"\"\")\n    with tarfile.open(\"/tmp/context.tar\"\
+          , \"w\") as tar:\n        tar.add(\"/tmp/ctx\", arcname=\".\")\n    for\
+          \ root, _, names in os.walk(\"/tmp/ctx\", topdown=False):  # free the space\
+          \ before the upload\n        for n in names:\n            os.remove(os.path.join(root,\
+          \ n))\n\n    with open(\"/tmp/context.tar\", \"rb\") as body:\n        r\
+          \ = k8s.post(f\"{api}/apis/build.openshift.io/v1/namespaces/{ns}/buildconfigs/modelcar/instantiatebinary\"\
+          ,\n                     data=body, headers={\"Content-Type\": \"application/octet-stream\"\
+          }, timeout=1800)\n    r.raise_for_status()\n    build = r.json()[\"metadata\"\
+          ][\"name\"]\n    print(f\"build {build} started\")\n    started = time.time()\n\
+          \    while True:\n        b = k8s.get(f\"{api}/apis/build.openshift.io/v1/namespaces/{ns}/builds/{build}\"\
+          ).json()\n        phase = b[\"status\"][\"phase\"]\n        if phase ==\
+          \ \"Complete\":\n            break\n        if phase in (\"Failed\", \"\
+          Error\", \"Cancelled\") or time.time() - started > 1800:\n            log\
+          \ = k8s.get(f\"{api}/apis/build.openshift.io/v1/namespaces/{ns}/builds/{build}/log\"\
+          ).text\n            raise SystemExit(f\"build {build}: {phase}\\n{log[-3000:]}\"\
+          )\n        time.sleep(10)\n    digest = b[\"status\"][\"output\"][\"to\"\
+          ][\"imageDigest\"]\n    seconds = time.time() - started\n\n    tag = f\"\
+          {name}-{commit[:12]}\"\n    url = f\"{api}/apis/image.openshift.io/v1/namespaces/{ns}/imagestreamtags/modelcar:{tag}\"\
+          \n    k8s.delete(url)\n    istag = {\"apiVersion\": \"image.openshift.io/v1\"\
+          , \"kind\": \"ImageStreamTag\", \"metadata\": {\"name\": f\"modelcar:{tag}\"\
+          },\n             \"tag\": {\"from\": {\"kind\": \"ImageStreamImage\", \"\
+          name\": f\"modelcar@{digest}\"}}}\n    k8s.post(f\"{api}/apis/image.openshift.io/v1/namespaces/{ns}/imagestreamtags\"\
+          , json=istag).raise_for_status()\n\n    image = f\"image-registry.openshift-image-registry.svc:5000/{ns}/modelcar\"\
+          \n    uri = f\"oci://{image}@{digest}\"\n    with open(report.path, \"w\"\
+          ) as f:\n        f.write(f\"\"\"# The model as an OCI image (modelcar)\n\
+          \n| | |\n| --- | --- |\n| Build | `{build}` ({seconds:.0f} s) |\n| Image\
+          \ | `{image}:{tag}` |\n| Digest | `{digest}` |\n| URI served | `{uri}` |\n\
+          | Content | the files of `s3://{bucket}/{path}/` under `/models`, on `ubi9/ubi-micro`\
+          \ |\n\nThe image can be signed, scanned, mirrored to a disconnected registry\
+          \ and is cached by the node like any other.\n\"\"\")\n    print(open(report.path).read())\n\
+          \    return namedtuple(\"Image\", [\"uri\"])(uri)\n\n"
+        image: image-registry.openshift-image-registry.svc:5000/model-serving/model-pipeline-base:latest
+        resources:
+          cpuLimit: 2.0
+          cpuRequest: 0.25
+          memoryLimit: 4.294967296
+          memoryRequest: 1.073741824
+          resourceCpuLimit: '2'
+          resourceCpuRequest: 250m
+          resourceMemoryLimit: 4Gi
+          resourceMemoryRequest: 1Gi
+    exec-test-model:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - test_model
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef test_model(isvc: str, source: str, uri: str, url: str, ready_seconds:\
+          \ float, task: str, question: str,\n               metrics: dsl.Output[dsl.Metrics])\
+          \ -> str:\n    \"\"\"The OpenAI API of the endpoint: the model it serves,\
+          \ then one question (twice: the second is the warm\n    figure) or one embedding.\
+          \ Returns a JSON summary for the comparison.\"\"\"\n    import json\n  \
+          \  import time\n\n    import requests\n\n    ns = open(\"/var/run/secrets/kubernetes.io/serviceaccount/namespace\"\
+          ).read()\n    # The Service of a RawDeployment is headless: its name resolves\
+          \ to the pod, so the port of the container\n    endpoint = f\"http://{isvc}-predictor.{ns}.svc:8080/v1\"\
+          \n    served = [m[\"id\"] for m in requests.get(f\"{endpoint}/models\",\
+          \ timeout=30).json()[\"data\"]]\n    result = {\"source\": source, \"isvc\"\
+          : isvc, \"uri\": uri, \"url\": url, \"ready_seconds\": ready_seconds,\n\
+          \              \"served\": served}\n    if task == \"chat\":\n        for\
+          \ attempt in (\"cold\", \"warm\"):\n            started = time.time()\n\
+          \            r = requests.post(f\"{endpoint}/chat/completions\", timeout=300,\
+          \ json={\n                \"model\": isvc, \"messages\": [{\"role\": \"\
+          user\", \"content\": question}],\n                \"max_tokens\": 128, \"\
+          temperature\": 0})\n            r.raise_for_status()\n            seconds\
+          \ = time.time() - started\n            body = r.json()\n            tokens\
+          \ = body[\"usage\"][\"completion_tokens\"]\n            result[f\"{attempt}_seconds\"\
+          ] = round(seconds, 2)\n        result[\"tokens\"] = tokens\n        result[\"\
+          tokens_per_second\"] = round(tokens / seconds, 1)\n        result[\"answer\"\
+          ] = body[\"choices\"][0][\"message\"][\"content\"].strip()\n    else:\n\
+          \        started = time.time()\n        r = requests.post(f\"{endpoint}/embeddings\"\
+          , timeout=120, json={\"model\": isvc, \"input\": question})\n        r.raise_for_status()\n\
+          \        result[\"warm_seconds\"] = round(time.time() - started, 2)\n  \
+          \      result[\"answer\"] = f\"vector of {len(r.json()['data'][0]['embedding'])}\
+          \ dimensions\"\n    for key in (\"ready_seconds\", \"cold_seconds\", \"\
+          warm_seconds\", \"tokens_per_second\"):\n        if key in result:\n   \
+          \         metrics.log_metric(key, result[key])\n    print(json.dumps(result,\
+          \ indent=2))\n    return json.dumps(result)\n\n"
+        image: image-registry.openshift-image-registry.svc:5000/model-serving/model-pipeline-base:latest
+    exec-test-model-2:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - test_model
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef test_model(isvc: str, source: str, uri: str, url: str, ready_seconds:\
+          \ float, task: str, question: str,\n               metrics: dsl.Output[dsl.Metrics])\
+          \ -> str:\n    \"\"\"The OpenAI API of the endpoint: the model it serves,\
+          \ then one question (twice: the second is the warm\n    figure) or one embedding.\
+          \ Returns a JSON summary for the comparison.\"\"\"\n    import json\n  \
+          \  import time\n\n    import requests\n\n    ns = open(\"/var/run/secrets/kubernetes.io/serviceaccount/namespace\"\
+          ).read()\n    # The Service of a RawDeployment is headless: its name resolves\
+          \ to the pod, so the port of the container\n    endpoint = f\"http://{isvc}-predictor.{ns}.svc:8080/v1\"\
+          \n    served = [m[\"id\"] for m in requests.get(f\"{endpoint}/models\",\
+          \ timeout=30).json()[\"data\"]]\n    result = {\"source\": source, \"isvc\"\
+          : isvc, \"uri\": uri, \"url\": url, \"ready_seconds\": ready_seconds,\n\
+          \              \"served\": served}\n    if task == \"chat\":\n        for\
+          \ attempt in (\"cold\", \"warm\"):\n            started = time.time()\n\
+          \            r = requests.post(f\"{endpoint}/chat/completions\", timeout=300,\
+          \ json={\n                \"model\": isvc, \"messages\": [{\"role\": \"\
+          user\", \"content\": question}],\n                \"max_tokens\": 128, \"\
+          temperature\": 0})\n            r.raise_for_status()\n            seconds\
+          \ = time.time() - started\n            body = r.json()\n            tokens\
+          \ = body[\"usage\"][\"completion_tokens\"]\n            result[f\"{attempt}_seconds\"\
+          ] = round(seconds, 2)\n        result[\"tokens\"] = tokens\n        result[\"\
+          tokens_per_second\"] = round(tokens / seconds, 1)\n        result[\"answer\"\
+          ] = body[\"choices\"][0][\"message\"][\"content\"].strip()\n    else:\n\
+          \        started = time.time()\n        r = requests.post(f\"{endpoint}/embeddings\"\
+          , timeout=120, json={\"model\": isvc, \"input\": question})\n        r.raise_for_status()\n\
+          \        result[\"warm_seconds\"] = round(time.time() - started, 2)\n  \
+          \      result[\"answer\"] = f\"vector of {len(r.json()['data'][0]['embedding'])}\
+          \ dimensions\"\n    for key in (\"ready_seconds\", \"cold_seconds\", \"\
+          warm_seconds\", \"tokens_per_second\"):\n        if key in result:\n   \
+          \         metrics.log_metric(key, result[key])\n    print(json.dumps(result,\
+          \ indent=2))\n    return json.dumps(result)\n\n"
+        image: image-registry.openshift-image-registry.svc:5000/model-serving/model-pipeline-base:latest
+    exec-test-model-3:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - test_model
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef test_model(isvc: str, source: str, uri: str, url: str, ready_seconds:\
+          \ float, task: str, question: str,\n               metrics: dsl.Output[dsl.Metrics])\
+          \ -> str:\n    \"\"\"The OpenAI API of the endpoint: the model it serves,\
+          \ then one question (twice: the second is the warm\n    figure) or one embedding.\
+          \ Returns a JSON summary for the comparison.\"\"\"\n    import json\n  \
+          \  import time\n\n    import requests\n\n    ns = open(\"/var/run/secrets/kubernetes.io/serviceaccount/namespace\"\
+          ).read()\n    # The Service of a RawDeployment is headless: its name resolves\
+          \ to the pod, so the port of the container\n    endpoint = f\"http://{isvc}-predictor.{ns}.svc:8080/v1\"\
+          \n    served = [m[\"id\"] for m in requests.get(f\"{endpoint}/models\",\
+          \ timeout=30).json()[\"data\"]]\n    result = {\"source\": source, \"isvc\"\
+          : isvc, \"uri\": uri, \"url\": url, \"ready_seconds\": ready_seconds,\n\
+          \              \"served\": served}\n    if task == \"chat\":\n        for\
+          \ attempt in (\"cold\", \"warm\"):\n            started = time.time()\n\
+          \            r = requests.post(f\"{endpoint}/chat/completions\", timeout=300,\
+          \ json={\n                \"model\": isvc, \"messages\": [{\"role\": \"\
+          user\", \"content\": question}],\n                \"max_tokens\": 128, \"\
+          temperature\": 0})\n            r.raise_for_status()\n            seconds\
+          \ = time.time() - started\n            body = r.json()\n            tokens\
+          \ = body[\"usage\"][\"completion_tokens\"]\n            result[f\"{attempt}_seconds\"\
+          ] = round(seconds, 2)\n        result[\"tokens\"] = tokens\n        result[\"\
+          tokens_per_second\"] = round(tokens / seconds, 1)\n        result[\"answer\"\
+          ] = body[\"choices\"][0][\"message\"][\"content\"].strip()\n    else:\n\
+          \        started = time.time()\n        r = requests.post(f\"{endpoint}/embeddings\"\
+          , timeout=120, json={\"model\": isvc, \"input\": question})\n        r.raise_for_status()\n\
+          \        result[\"warm_seconds\"] = round(time.time() - started, 2)\n  \
+          \      result[\"answer\"] = f\"vector of {len(r.json()['data'][0]['embedding'])}\
+          \ dimensions\"\n    for key in (\"ready_seconds\", \"cold_seconds\", \"\
+          warm_seconds\", \"tokens_per_second\"):\n        if key in result:\n   \
+          \         metrics.log_metric(key, result[key])\n    print(json.dumps(result,\
+          \ indent=2))\n    return json.dumps(result)\n\n"
+        image: image-registry.openshift-image-registry.svc:5000/model-serving/model-pipeline-base:latest
+pipelineInfo:
+  description: 'A model of Hugging Face outside the catalog: checked, copied into
+    the platform (S3), packaged as an OCI image, served by vLLM from hf://, s3://
+    and oci://, tested, compared.'
+  name: serve-any-model
+root:
+  dag:
+    tasks:
+      compare:
+        cachingOptions: {}
+        componentRef:
+          name: comp-compare
+        dependentTasks:
+        - inspect-model
+        - test-model
+        - test-model-2
+        - test-model-3
+        inputs:
+          parameters:
+            commit:
+              taskOutputParameter:
+                outputParameterKey: commit
+                producerTask: inspect-model
+            hf:
+              taskOutputParameter:
+                outputParameterKey: Output
+                producerTask: test-model
+            model_id:
+              componentInputParameter: model_id
+            oci:
+              taskOutputParameter:
+                outputParameterKey: Output
+                producerTask: test-model-3
+            question:
+              componentInputParameter: question
+            s3:
+              taskOutputParameter:
+                outputParameterKey: Output
+                producerTask: test-model-2
+        taskInfo:
+          name: compare
+      copy-to-s3:
+        cachingOptions: {}
+        componentRef:
+          name: comp-copy-to-s3
+        dependentTasks:
+        - inspect-model
+        inputs:
+          parameters:
+            commit:
+              taskOutputParameter:
+                outputParameterKey: commit
+                producerTask: inspect-model
+            files:
+              taskOutputParameter:
+                outputParameterKey: files
+                producerTask: inspect-model
+            model_id:
+              componentInputParameter: model_id
+            name:
+              taskOutputParameter:
+                outputParameterKey: name
+                producerTask: inspect-model
+        taskInfo:
+          name: copy-to-s3
+      deploy-model:
+        cachingOptions: {}
+        componentRef:
+          name: comp-deploy-model
+        dependentTasks:
+        - inspect-model
+        inputs:
+          parameters:
+            commit:
+              taskOutputParameter:
+                outputParameterKey: commit
+                producerTask: inspect-model
+            cores:
+              runtimeValue:
+                constant: 16-19
+            location:
+              runtimeValue:
+                constant: ''
+            max_model_len:
+              taskOutputParameter:
+                outputParameterKey: max_model_len
+                producerTask: inspect-model
+            model_id:
+              componentInputParameter: model_id
+            name:
+              taskOutputParameter:
+                outputParameterKey: name
+                producerTask: inspect-model
+            source:
+              runtimeValue:
+                constant: hf
+            task:
+              taskOutputParameter:
+                outputParameterKey: task
+                producerTask: inspect-model
+        taskInfo:
+          name: deploy-from-hf
+      deploy-model-2:
+        cachingOptions: {}
+        componentRef:
+          name: comp-deploy-model-2
+        dependentTasks:
+        - copy-to-s3
+        - inspect-model
+        inputs:
+          parameters:
+            commit:
+              taskOutputParameter:
+                outputParameterKey: commit
+                producerTask: inspect-model
+            cores:
+              runtimeValue:
+                constant: 20-23
+            location:
+              taskOutputParameter:
+                outputParameterKey: path
+                producerTask: copy-to-s3
+            max_model_len:
+              taskOutputParameter:
+                outputParameterKey: max_model_len
+                producerTask: inspect-model
+            model_id:
+              componentInputParameter: model_id
+            name:
+              taskOutputParameter:
+                outputParameterKey: name
+                producerTask: inspect-model
+            source:
+              runtimeValue:
+                constant: s3
+            task:
+              taskOutputParameter:
+                outputParameterKey: task
+                producerTask: inspect-model
+        taskInfo:
+          name: deploy-from-s3
+      deploy-model-3:
+        cachingOptions: {}
+        componentRef:
+          name: comp-deploy-model-3
+        dependentTasks:
+        - inspect-model
+        - package-oci
+        inputs:
+          parameters:
+            commit:
+              taskOutputParameter:
+                outputParameterKey: commit
+                producerTask: inspect-model
+            cores:
+              runtimeValue:
+                constant: 24-27
+            location:
+              taskOutputParameter:
+                outputParameterKey: uri
+                producerTask: package-oci
+            max_model_len:
+              taskOutputParameter:
+                outputParameterKey: max_model_len
+                producerTask: inspect-model
+            model_id:
+              componentInputParameter: model_id
+            name:
+              taskOutputParameter:
+                outputParameterKey: name
+                producerTask: inspect-model
+            source:
+              runtimeValue:
+                constant: oci
+            task:
+              taskOutputParameter:
+                outputParameterKey: task
+                producerTask: inspect-model
+        taskInfo:
+          name: deploy-from-oci
+      inspect-model:
+        cachingOptions: {}
+        componentRef:
+          name: comp-inspect-model
+        inputs:
+          parameters:
+            max_size_gb:
+              componentInputParameter: max_size_gb
+            model_id:
+              componentInputParameter: model_id
+            name:
+              componentInputParameter: name
+            revision:
+              componentInputParameter: revision
+        taskInfo:
+          name: inspect-model
+      package-oci:
+        cachingOptions: {}
+        componentRef:
+          name: comp-package-oci
+        dependentTasks:
+        - copy-to-s3
+        - inspect-model
+        inputs:
+          parameters:
+            commit:
+              taskOutputParameter:
+                outputParameterKey: commit
+                producerTask: inspect-model
+            model_id:
+              componentInputParameter: model_id
+            name:
+              taskOutputParameter:
+                outputParameterKey: name
+                producerTask: inspect-model
+            path:
+              taskOutputParameter:
+                outputParameterKey: path
+                producerTask: copy-to-s3
+        taskInfo:
+          name: package-oci
+      test-model:
+        cachingOptions: {}
+        componentRef:
+          name: comp-test-model
+        dependentTasks:
+        - deploy-model
+        - inspect-model
+        inputs:
+          parameters:
+            isvc:
+              taskOutputParameter:
+                outputParameterKey: isvc
+                producerTask: deploy-model
+            question:
+              componentInputParameter: question
+            ready_seconds:
+              taskOutputParameter:
+                outputParameterKey: ready_seconds
+                producerTask: deploy-model
+            source:
+              runtimeValue:
+                constant: hf
+            task:
+              taskOutputParameter:
+                outputParameterKey: task
+                producerTask: inspect-model
+            uri:
+              taskOutputParameter:
+                outputParameterKey: uri
+                producerTask: deploy-model
+            url:
+              taskOutputParameter:
+                outputParameterKey: url
+                producerTask: deploy-model
+        taskInfo:
+          name: test-hf
+      test-model-2:
+        cachingOptions: {}
+        componentRef:
+          name: comp-test-model-2
+        dependentTasks:
+        - deploy-model-2
+        - inspect-model
+        inputs:
+          parameters:
+            isvc:
+              taskOutputParameter:
+                outputParameterKey: isvc
+                producerTask: deploy-model-2
+            question:
+              componentInputParameter: question
+            ready_seconds:
+              taskOutputParameter:
+                outputParameterKey: ready_seconds
+                producerTask: deploy-model-2
+            source:
+              runtimeValue:
+                constant: s3
+            task:
+              taskOutputParameter:
+                outputParameterKey: task
+                producerTask: inspect-model
+            uri:
+              taskOutputParameter:
+                outputParameterKey: uri
+                producerTask: deploy-model-2
+            url:
+              taskOutputParameter:
+                outputParameterKey: url
+                producerTask: deploy-model-2
+        taskInfo:
+          name: test-s3
+      test-model-3:
+        cachingOptions: {}
+        componentRef:
+          name: comp-test-model-3
+        dependentTasks:
+        - deploy-model-3
+        - inspect-model
+        inputs:
+          parameters:
+            isvc:
+              taskOutputParameter:
+                outputParameterKey: isvc
+                producerTask: deploy-model-3
+            question:
+              componentInputParameter: question
+            ready_seconds:
+              taskOutputParameter:
+                outputParameterKey: ready_seconds
+                producerTask: deploy-model-3
+            source:
+              runtimeValue:
+                constant: oci
+            task:
+              taskOutputParameter:
+                outputParameterKey: task
+                producerTask: inspect-model
+            uri:
+              taskOutputParameter:
+                outputParameterKey: uri
+                producerTask: deploy-model-3
+            url:
+              taskOutputParameter:
+                outputParameterKey: url
+                producerTask: deploy-model-3
+        taskInfo:
+          name: test-oci
+  inputDefinitions:
+    parameters:
+      max_size_gb:
+        defaultValue: 4.0
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+      model_id:
+        defaultValue: HuggingFaceTB/SmolLM2-360M-Instruct
+        isOptional: true
+        parameterType: STRING
+      name:
+        defaultValue: ''
+        isOptional: true
+        parameterType: STRING
+      question:
+        defaultValue: In two sentences, what is Kubernetes?
+        isOptional: true
+        parameterType: STRING
+      revision:
+        defaultValue: main
+        isOptional: true
+        parameterType: STRING
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.18.3
+---
+platforms:
+  kubernetes:
+    deploymentSpec:
+      executors:
+        exec-copy-to-s3:
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            - envVar: AWS_S3_ENDPOINT
+              secretKey: AWS_S3_ENDPOINT
+            - envVar: AWS_S3_BUCKET
+              secretKey: AWS_S3_BUCKET
+            optional: false
+            secretName: s3-model-serving
+            secretNameParameter:
+              runtimeValue:
+                constant: s3-model-serving
+        exec-package-oci:
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            - envVar: AWS_S3_ENDPOINT
+              secretKey: AWS_S3_ENDPOINT
+            - envVar: AWS_S3_BUCKET
+              secretKey: AWS_S3_BUCKET
+            optional: false
+            secretName: s3-model-serving
+            secretNameParameter:
+              runtimeValue:
+                constant: s3-model-serving

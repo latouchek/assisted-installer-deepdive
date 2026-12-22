@@ -1,0 +1,130 @@
+{{- if has "oci" .Values.sources }}
+# The model as an OCI image (modelcar): the files the runtime needs under /models of ubi-micro (the smallest UBI that
+# has a shell, which KServe needs to link /models into the pod). Built on the spoke when the BuildConfig is created or
+# changed (a new revision in Git), pushed into the internal registry as modelcar:<name>-<revision>.
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: modelcar
+  labels: {{- include "model.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  lookupPolicy:
+    local: true
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: modelcar
+  labels: {{- include "model.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  source:
+    dockerfile: |
+      FROM registry.access.redhat.com/ubi9/python-312:latest AS fetch
+      ARG MODEL_ID
+      ARG REVISION
+      ARG ALLOW
+      ARG IGNORE
+      RUN pip install --no-cache-dir "huggingface_hub>=0.34,<1" && \
+          python3 -c "import json, os; from huggingface_hub import snapshot_download; \
+          snapshot_download(os.environ['MODEL_ID'], revision=os.environ['REVISION'], local_dir='/tmp/models', \
+          allow_patterns=json.loads(os.environ['ALLOW']), ignore_patterns=json.loads(os.environ['IGNORE']))" && \
+          rm -rf /tmp/models/.cache && ls -l /tmp/models
+      FROM registry.access.redhat.com/ubi9/ubi-micro:latest
+      ARG MODEL_ID
+      ARG REVISION
+      LABEL org.opencontainers.image.source="https://huggingface.co/${MODEL_ID}" \
+            org.opencontainers.image.revision="${REVISION}" \
+            io.huggingface.model="${MODEL_ID}"
+      COPY --from=fetch --chown=0:0 /tmp/models /models
+      USER 1001
+  strategy:
+    dockerStrategy:
+      buildArgs:
+        - {name: MODEL_ID, value: {{ .Values.modelId | quote }}}
+        - {name: REVISION, value: {{ .Values.revision | quote }}}
+        - {name: ALLOW, value: {{ .Values.allowPatterns | toJson | quote }}}
+        - {name: IGNORE, value: {{ .Values.ignorePatterns | toJson | quote }}}
+  output:
+    to:
+      kind: ImageStreamTag
+      name: modelcar:{{ include "model.tag" . }}
+  triggers:
+    - type: ConfigChange
+  resources:
+    # requests set: without them a build requests its limits
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {cpu: "2", memory: 4Gi}
+---
+# Argo CD has no health for a build: this Job waits for the image, so the InferenceService oci (next wave) does not
+# start before it exists.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: modelcar-waiter
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: modelcar-waiter
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+rules:
+  - apiGroups: ["image.openshift.io"]
+    resources: ["imagestreamtags"]
+    verbs: ["get"]
+  - apiGroups: ["build.openshift.io"]
+    resources: ["builds"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: modelcar-waiter
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: modelcar-waiter
+subjects:
+  - kind: ServiceAccount
+    name: modelcar-waiter
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: wait-modelcar
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+    argocd.argoproj.io/sync-options: Force=true,Replace=true
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 2400
+  template:
+    metadata:
+      labels:
+        model-serving.lab/tag: {{ include "model.tag" . }}   # a new revision changes the Job: Argo CD runs it again
+    spec:
+      serviceAccountName: modelcar-waiter
+      restartPolicy: OnFailure
+      containers:
+        - name: wait
+          image: registry.redhat.io/openshift4/ose-cli-rhel9:latest
+          command:
+            - /bin/bash
+            - -c
+            - |
+              until oc get istag modelcar:{{ include "model.tag" . }} >/dev/null 2>&1; do
+                last=$(oc get builds -l buildconfig=modelcar -o jsonpath='{.items[-1:].status.phase}')
+                echo "waiting for modelcar:{{ include "model.tag" . }} (build: ${last:-none})"
+                case $last in Failed|Error|Cancelled) exit 1 ;; esac
+                sleep 15
+              done
+              oc get istag modelcar:{{ include "model.tag" . }}
+{{- end }}

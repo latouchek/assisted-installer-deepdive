@@ -1,7 +1,7 @@
 ---
 name: ztp-lab
 description: "GitOps ZTP lab: install, configure, debug and remove OpenShift spokes from a SNO hub (ACM, SiteConfig, TALM, Argo CD), and use OpenShift AI on them."
-version: 3.0.0
+version: 3.1.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -27,7 +27,8 @@ Load this skill when the user asks to:
 - change a spoke's version, configuration (policies, TALM waves) or network (bond, VLAN), or its role;
 - follow or debug a ZTP installation;
 - deploy workloads from Git, or use OpenShift AI on a spoke: projects, connections, workbenches, RAG, the
-  workbenches demo, Workspace as a Service (a user's workspace by Git or by the API).
+  workbenches demo, Workspace as a Service (a user's workspace by Git or by the API), serving a model of Hugging Face
+  from any source (hf://, S3, oci://) by a pipeline, the dashboard or Git.
 The hub itself (deploying the SNO) is the skill `assisted-installer-lab`.
 
 ## Hard rules (read first; they apply to every procedure below)
@@ -81,7 +82,7 @@ The procedures are in `references/`: open the one of the task before acting, wit
 | Configuration of a spoke (policies, TALM, versions), its network (bond, VLAN) | 4, network | `references/configuration.md` |
 | Debug an installation: the first layer that is not done | 5 | `references/debug.md` |
 | Workloads from Git (ApplicationSets, Placements) | 6 | `references/workloads.md` |
-| OpenShift AI: RAG, legal knowledge base, workbenches demo, a project through the API | 7, 7b, 7c, 8 | `references/openshift-ai.md` |
+| OpenShift AI: RAG, legal knowledge base, workbenches demo, a project through the API, any model from any source (model serving: pipeline, WUI, Git) | 7, 7b, 7c, 7e, 8 | `references/openshift-ai.md` |
 | Workspace as a Service: a user's workspace by Git or by the API, users, quotas | 7d | `references/waas.md` |
 
 ## Lab constants
@@ -128,6 +129,7 @@ If the hub is missing: deploy it on the hub host with the skill `assisted-instal
   7 (first spoke), 8 (replace a spoke, S3 object storage), 9 (spoke with the network of the hub: bond, VLAN,
   secondary NIC), 10 (workloads from Git, external model, OpenShift AI through the API),
   11 (RAG application), 12 (monitor and debug), 13 (living with Git), 14 (troubleshooting), 15 (this skill),
-  16 (two hosts, ports between hub and spoke), 17 (disconnected lab; deepdive `docs/14-disconnected.md`), 18 (the same lab with OKD), 19 (hyperconverged cluster hci01), 20 (change the role of a cluster: hci01 to OpenShift AI), 21 (OpenShift AI workbenches in action, videos), 22 (Workspace as a Service: Git and API); the table "The scenarios of this lab" at the top lists them with what each teaches;
+  16 (two hosts, ports between hub and spoke), 17 (disconnected lab; deepdive `docs/14-disconnected.md`), 18 (the same lab with OKD), 19 (hyperconverged cluster hci01), 20 (change the role of a cluster: hci01 to OpenShift AI), 21 (OpenShift AI workbenches in action, videos), 22 (Workspace as a Service: Git and API), 23 (any model, any
+  source: model serving by a pipeline, the dashboard and Git); the table "The scenarios of this lab" at the top lists them with what each teaches;
   workloads/ = the third layer (parts 10, 11)
 - `skills/ztp-lab/README.md` user guide of this skill

@@ -1,0 +1,16 @@
+# Demo model-serving: any model, any source (README part 23). The project, its bucket and S3 connection, the
+# vLLM CPU runtime, the pipeline server and its rights, the images of the pipeline. The InferenceServices are not
+# here: the pipeline (pipeline/serve_any_model.py) creates them. Applied by run.sh:
+#   oc kustomize demos/model-serving | oc apply --server-side --force-conflicts -f -
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: model-serving
+resources:
+  - project.yaml
+  - bucket.yaml
+  - s3-connection-job.yaml
+  - serving-runtime.yaml
+  - pipeline-server.yaml
+  - pipeline-rbac.yaml
+  - hardware-profile.yaml
+  - builds.yaml

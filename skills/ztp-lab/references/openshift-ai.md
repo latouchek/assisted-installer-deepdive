@@ -68,3 +68,25 @@ projects `data-exploration`, `llm-coding` (connection `remote-llm`, type `openai
 and S3 connection, workbench (Notebook + PVC), pipeline server, with server-side apply calls to the
 Kubernetes API of the spoke, then an S3 PUT/GET from the workbench. Connection annotation on a Notebook:
 `<project>/<secret>`. Dashboard: `https://rh-ai.apps.<spoke>.lab.test`. Needs the profile `sno-rhoai` compliant (DSC Ready, StorageCluster Ready).
+
+### 7e. Any model, any source: a model of Hugging Face served three ways (README part 23)
+Model `HuggingFaceTB/SmolLM2-360M-Instruct` (not in the catalog), revision `a10cc1512eab...`, served by vLLM CPU from
+`hf://<model>:<revision>`, an S3 connection + path, and `oci://` (modelcar image of the internal registry). Three versions:
+- **Pipeline** (`demos/model-serving`, project `model-serving`): `demos/model-serving/run.sh spoke03 [--pause]
+  [model_id=... revision=... question=...]` applies the project (kustomize; `S3_ROUTE_HOST` replaced by the S3 Route),
+  uploads and runs `pipeline/serve_any_model.yaml` (compile `serve_any_model.py` with kfp 2.18.3 + kfp-kubernetes in a
+  UBI Python container), then curls the three Routes. Steps: inspect-model (checks, pins the commit), copy-to-s3,
+  package-oci (binary build), deploy x3, test x3, compare (Markdown reports, visible in the dashboard since the pipeline
+  server uses the S3 Route over https). ~5 min; ~105-115 s to Ready per source, ~35 tokens/s, same answer from the three.
+- **WUI** (`demos/model-serving/record-wui.js login|runtime|deploy-hf|deploy-s3|deploy-oci|playground|pipeline`):
+  admin adds `wui-runtime-template.yaml` (vLLM CPU with /dev/shm), Deploy model x3 (profile `CPU - small model`, limits
+  4 CPU / 6 GiB, URI `oci://` rather than "OCI compliant registry"), Playground. Needs the copy and the image of the
+  pipeline. Videos `docs/videos/23-*.webm`.
+- **ZTP** (`model-serving/models/<name>.yaml` + chart `model-serving/chart`, ApplicationSet `model-serving` of
+  `deployment/model-serving.yaml`, label `ztp-model-serving: enabled`): project `model-<name>`, copy Job, modelcar
+  BuildConfig, 3 InferenceServices, PostSync test. Follows `main`: works after the merge and `oc apply -k deployment/`.
+Pitfalls: vLLM 0.28 needs /dev/shm (emptyDir Memory); `requests` prefers the CA bundle of the KFP launcher to
+`session.verify` (`trust_env=False`); a request not set is the limit (steps, builds); `cdn01.quay.io` edges lost by the
+router (`/etc/dnsmasq.d/quay-cdn.conf`). spoke03 fits one version at a time (~1.5 CPU each): free with
+`oc -n model-serving delete inferenceservice --all` (after asking). `helm` is not on the hosts: render with the Helm
+of the Argo CD repo-server of the hub.

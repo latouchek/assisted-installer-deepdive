@@ -71,6 +71,7 @@ The guide is also a log: each scenario was run on this lab, and each part keeps 
 | Change the role of a cluster | 20 | A profile that removes (`mustnothave`): from virtual machines to OpenShift AI without reinstalling |
 | OpenShift AI workbenches in action | 21 | Projects, workbenches, connections (a custom connection type for an LLM), code in JupyterLab and code-server, a pipeline from a notebook; recorded as videos |
 | Workspace as a Service | 22 | A workspace per user (project, quota, storage, bucket, workbench) from Git or from the API; users, isolation, lifecycle, timings |
+| Any model, any source | 23 | A model of Hugging Face outside the catalog, checked, copied, packaged and served from `hf://`, S3 and `oci://` by one runtime; three ways: a pipeline, the dashboard (videos), Git |
 
 ## 1. What ZTP does
 
@@ -3687,3 +3688,267 @@ Stopping the three workbenches of part 21 freed 6 CPU.
 | `waas.sh workbench` refused by the quota left a PVC | Created before the Notebook | Fixed: the script deletes it when the Notebook is refused |
 | Logins fail for about a minute right after `spoke-users.sh`; ClusterOperator `authentication` `Available=False`, `oauth service endpoints are not ready` | A new htpasswd Secret rolls out the OAuth server; on a single node the new pod waits for the old one | Wait: it comes back by itself (~1 min measured) |
 | A user of `waas/users/` cannot log in: `Invalid login or password` | The workspace was added in Git, the login never created | `scripts/spoke-users.sh spoke03 <user>` |
+
+## 23. Any model, any source: serving a model of Hugging Face
+
+The catalog of OpenShift AI lists models that Red Hat validated; a platform has to serve the others too: a model of
+Hugging Face, of a partner, of the team itself. This part takes one that is not in the catalog,
+[HuggingFaceTB/SmolLM2-360M-Instruct](https://huggingface.co/HuggingFaceTB/SmolLM2-360M-Instruct) (Apache 2.0,
+362 M parameters, small enough for the CPUs of spoke03), and serves it from the three places a model can come from,
+with the same runtime (vLLM on CPU) and the same OpenAI API at the end:
+
+| Source | URI given to KServe | What brings the model into the pod |
+| --- | --- | --- |
+| Hugging Face | `hf://<org>/<model>:<revision>` | the storage initializer (init container) downloads the repository at each start |
+| The bucket of the platform | an S3 connection + a path | the storage initializer downloads the copy at each start |
+| An OCI registry | `oci://<registry>/<image>@<digest>` | the image (a "modelcar": the files under `/models`) is pulled by the node and cached like any image |
+
+The same demo exists three ways, for three audiences:
+
+| Version | Who | How | Where |
+| --- | --- | --- | --- |
+| Pipeline | an MLOps engineer | a pipeline of the pipeline server does the whole chain: checks, copy, image, three deployments, tests, comparison | [demos/model-serving](demos/model-serving), `run.sh` |
+| WUI | a data scientist with a browser | the dashboard only: Deploy model, three times, then the Playground | `record-wui.js` (videos) |
+| ZTP | the platform team | a model is a file in Git; Argo CD of the hub deploys it on the clusters labelled `ztp-model-serving=enabled` | [model-serving](model-serving), [deployment/model-serving.yaml](deployment/model-serving.yaml) |
+
+```mermaid
+graph LR
+  HF[(Hugging Face<br/>SmolLM2-360M-Instruct<br/>revision a10cc151)]
+  subgraph SPOKE [spoke03: OpenShift AI 3.6, project model-serving]
+    CHK[inspect: licence, safetensors,<br/>no remote code, size] --> CP[copy-to-s3<br/>0.73 GB + manifest.json]
+    CP --> S3[(bucket, NooBaa)]
+    CP --> PKG[package-oci<br/>OpenShift Builds]
+    PKG --> REG[(internal registry<br/>modelcar:smollm2-...)]
+    D1[deployment hf] --> API[OpenAI API<br/>/v1/chat/completions]
+    D2[deployment s3] --> API
+    D3[deployment oci] --> API
+  end
+  HF --> CHK
+  HF -- hf:// at each start --> D1
+  S3 -- s3 connection --> D2
+  REG -- oci:// --> D3
+
+  classDef src fill:#fef3c7,stroke:#b45309,color:#4a2a04
+  classDef step fill:#dbeafe,stroke:#1d4ed8,color:#0b2559
+  classDef dep fill:#dcfce7,stroke:#15803d,color:#0b3d1c
+  class HF,S3,REG src
+  class CHK,CP,PKG step
+  class D1,D2,D3,API dep
+```
+
+### Step 73. The pipeline: from Hugging Face to three endpoints
+
+[demos/model-serving](demos/model-serving) holds the project (`kustomization.yaml`: bucket and S3 connection, the
+vLLM CPU runtime, a pipeline server, a hardware profile, the rights of the pipeline, two images built on the spoke) and
+the pipeline [serve_any_model.py](demos/model-serving/pipeline/serve_any_model.py). One command runs it all, from the
+spokes host:
+
+```bash
+demos/model-serving/run.sh spoke03            # --pause: wait for Enter before each step (live demo)
+demos/model-serving/run.sh spoke03 model_id=Qwen/Qwen3-0.6B   # any other model: the pipeline takes its id
+```
+
+1. the project `model-serving` (`oc kustomize | oc apply`), its connection, its images, its pipeline server;
+2. the pipeline `serve-any-model`, uploaded and run on the pipeline server, followed step by step;
+3. the three endpoints called from outside the cluster through their Routes (`/v1/models`, a chat completion);
+4. where to look in the dashboard.
+
+The pipeline, its graph in the dashboard (Develop & train > Pipelines > Runs):
+
+| Step | What it does |
+| --- | --- |
+| `inspect-model` | Model card and files through the API of Hugging Face; pins the revision to a commit for every later step; refuses what a platform should not run: a gated or private model, weights only in pickle (it can run code), code to run (`auto_map`, `trust_remote_code`), more than `max_size_gb`. Chooses the task from the architecture (chat or embeddings). Writes a model card (Markdown) |
+| `copy-to-s3` | Only the files the runtime needs (8 of 27, 0.73 of 5.02 GB: not the 4.3 GB of ONNX variants), into `models/<name>/<revision>/` of the bucket, with a `manifest.json` (source, revision, SHA-256 of each file). A file already there with the same checksum is not sent again |
+| `package-oci` | The same files as an image: a binary build of OpenShift Builds (`FROM ubi9/ubi-micro`, `COPY models/ /models/`), pushed into the internal registry, tagged `modelcar:<name>-<revision>`, served by its digest |
+| `deploy-from-hf`, `-s3`, `-oci` | One InferenceService per source, same runtime, same arguments, waits until Ready and measures the time |
+| `test-hf`, `-s3`, `-oci` | `/v1/models`, then the same question twice (cold, warm): latency, tokens per second, the answer |
+| `compare` | One table of the three (Markdown, in the dashboard) |
+
+Measured on spoke03 (run of 2026-12-22, 5 min from start to the comparison; requests of 0.5 CPU, limits 4 CPU, OpenMP
+on 4 cores of their own):
+
+| Source | Time to Ready | Answer (warm) | Tokens/s |
+| --- | --- | --- | --- |
+| `hf://HuggingFaceTB/SmolLM2-360M-Instruct:a10cc151...` | 115 s | 1.14 s | 34.3 |
+| S3 connection, `models/smollm2-360m-instruct/a10cc1512eab` | 105 s | 1.14 s | 34.1 |
+| `oci://image-registry.../model-serving/modelcar@sha256:92cfd795...` | 105 s | 1.1 s | 35.5 |
+
+The three answer the same words to the same question (temperature 0): the same revision, the same bytes, whatever
+the source. Most of the time to Ready is vLLM itself (about 90 s on CPU: loading, compiling, warming up); the
+difference is the download, the whole repository from Hugging Face against the 0.73 GB of the copy. An earlier run
+measured 135 / 100 / 100 s.
+
+[![The run of the pipeline in the dashboard](../docs/images/openshift-ai/23-pipeline-run.png)](../docs/videos/23-pipeline-run.webm)
+
+*The run in the dashboard: the graph, the model card, the copy, the image, the comparison,
+[23-pipeline-run.webm](../docs/videos/23-pipeline-run.webm)*
+
+From outside the cluster (step 3 of `run.sh`):
+
+```text
+--- smollm2-360m-instruct-oci  https://smollm2-360m-instruct-oci-model-serving.apps.spoke03.lab.test
+$ curl https://smollm2-360m-instruct-oci-model-serving.apps.spoke03.lab.test/v1/models
+[{"id":"smollm2-360m-instruct-oci","max_model_len":4096,"root":"/mnt/models"}]
+$ curl .../v1/chat/completions -d '{"model": "smollm2-360m-instruct-oci", "messages": [...]}'
+(1.01 s, 39 tokens) Kubernetes is a container orchestration platform that automates the deployment, scaling, and
+management of containers, allowing for greater flexibility, scalability, and reliability in modern application
+development and deployment.
+```
+
+Free the CPU after the demo: `oc -n model-serving delete inferenceservice -l app.kubernetes.io/part-of=model-serving-demo`
+(the copy, the image and the runs stay).
+
+### Step 74. The same in the dashboard (WUI)
+
+The same model, the same three sources, by clicks only: what a data scientist does in the dashboard
+(`https://rh-ai.apps.spoke03.lab.test`). The copy in the bucket and the image are the ones the pipeline made (Step 73);
+the project, its S3 connection and its hardware profile are the platform's (`run.sh` step 1).
+
+**Once, the platform admin** adds a serving runtime (Settings > Model deployment settings > Serving runtime templates >
+Add serving runtime: API protocol REST, model type Generative AI, Upload files
+[wui-runtime-template.yaml](demos/model-serving/wui-runtime-template.yaml)). It is the template vLLM CPU (x86) of
+OpenShift AI 3.6 with a `/dev/shm` of 1 GiB: with the template as shipped, vLLM 0.28 stops at startup (Troubleshooting
+below). The project also has its own hardware profile, `CPU - small model` (0.5 CPU and 3 GiB requested,
+[hardware-profile.yaml](demos/model-serving/hardware-profile.yaml)): the profile of the cluster starts at 2 CPU, three
+of them do not fit next to the rest of spoke03. A profile in the namespace of a project is offered in that project only
+("Project-scoped").
+
+[![The admin adds the runtime](../docs/images/openshift-ai/23-wui-1-runtime.png)](../docs/videos/23-wui-1-runtime.webm)
+
+*[23-wui-1-runtime.webm](../docs/videos/23-wui-1-runtime.webm)*
+
+**Then Deploy model, three times**, in Projects > model-serving > Deployments:
+
+| Page of the wizard | Hugging Face | Bucket | Registry |
+| --- | --- | --- | --- |
+| Model location | URI `hf://HuggingFaceTB/SmolLM2-360M-Instruct:a10cc1512eab...`, kept as the connection `huggingface-smollm2` | Existing connection `s3-model-serving`, path `models/smollm2-360m-instruct/a10cc1512eab` | URI `oci://image-registry.openshift-image-registry.svc:5000/model-serving/modelcar:smollm2-360m-instruct-a10cc1512eab` |
+| Model type | Generative AI model | same | same |
+| Deployment | `smollm2-ui-hf`, Inference service, profile `CPU - small model`, limits raised to 4 CPU and 6 GiB, runtime `vLLM CPU (x86) with /dev/shm` | `smollm2-ui-s3`, same | `smollm2-ui-oci`, same |
+| Advanced | AI asset endpoint, external route, no token (lab), arguments `--max-model-len=4096 --dtype=bfloat16 --gpu-memory-utilization=0.5`, variable `VLLM_CPU_OMP_THREADS_BIND=16-19`, Recreate | same, cores `20-23` | same, cores `24-27` |
+| Ready after | 111 s | 97 s | 98 s |
+
+The wizard writes what the pipeline writes (`storageUri`, or `storage.key` + `path`), and a copy of the runtime in the
+project. The registry source goes through the location URI: the location "OCI compliant registry" asks for a
+`.dockerconfigjson` to paste, while a URI `oci://` to the internal registry is pulled with the pull secret the project
+already has. The connection kept by the first deployment is offered to the next ones (Existing connection).
+
+[![Deploy from Hugging Face](../docs/images/openshift-ai/23-wui-2-deploy-hf.png)](../docs/videos/23-wui-2-deploy-hf.webm)
+
+*From Hugging Face, [23-wui-2-deploy-hf.webm](../docs/videos/23-wui-2-deploy-hf.webm); from the bucket,
+[23-wui-2-deploy-s3.webm](../docs/videos/23-wui-2-deploy-s3.webm); from the registry,
+[23-wui-2-deploy-oci.webm](../docs/videos/23-wui-2-deploy-oci.webm)*
+
+**Last, the Playground** (Gen AI studio > AI asset endpoints, project model-serving): the three deployments are listed,
+Ready; Add to playground keeps the three, the dashboard starts the playground of the project (an OGX server and its
+pgvector, about a minute), the question goes to `smollm2-ui-hf`, then to `smollm2-ui-oci`: the same answer.
+
+[![The Playground](../docs/images/openshift-ai/23-wui-3-playground.png)](../docs/videos/23-wui-3-playground.webm)
+
+*[23-wui-3-playground.webm](../docs/videos/23-wui-3-playground.webm)*
+
+Record it yourself, from [demos/model-serving](demos/model-serving), as in Step 68:
+
+```bash
+export PLAYWRIGHT_CORE=<path of the playwright-core module> CHROME=<chromium or chrome-headless-shell binary> \
+       PASSWORD_FILE=/opt/assisted-installer-deepdive/credentials/pwd-spoke03
+node record-wui.js login           # once: the session of kubeadmin, kept in .session.json (not in Git)
+node record-wui.js runtime         # then deploy-hf, deploy-s3, deploy-oci, playground, pipeline
+```
+
+### Step 75. The same from Git (ZTP)
+
+For the platform team, a model is a file in Git, like a cluster (part 7) or a workspace (part 22):
+
+```yaml
+# model-serving/models/smollm2.yaml
+model: smollm2                                        # not "name": the cluster has one (Troubleshooting)
+displayName: SmolLM2 360M Instruct
+modelId: HuggingFaceTB/SmolLM2-360M-Instruct
+revision: a10cc1512eabd3dde888204e902eca88bddb4951    # a commit, not a branch: Git says what runs
+task: chat
+maxModelLen: 4096
+sources: [hf, s3, oci]
+```
+
+The ApplicationSet `model-serving` ([deployment/model-serving.yaml](deployment/model-serving.yaml)) crosses the
+clusters of the Placement `model-serving` (label `ztp-model-serving: enabled`, in the ClusterInstance of spoke03) with
+these files: one Application per model and cluster, the chart [model-serving/chart](model-serving/chart) rendered with
+the file, in the project `model-<model>`. Its project `ztp-model-serving` allows namespaces `model-*` and the kinds of a
+served model only. What the chart creates, by sync wave:
+
+| Wave | Objects |
+| --- | --- |
+| 0 | the project `model-<name>` (label of the dashboard) |
+| 1, 2 | the bucket (ObjectBucketClaim) and the Job that makes its S3 connection `s3-model`; the runtime `vllm-cpu` (with `/dev/shm`) |
+| 3 | the Job `copy-model` (the files the runtime needs, from Hugging Face into the bucket, with `manifest.json`); the BuildConfig `modelcar` (a two-stage Dockerfile: `huggingface_hub` downloads the same files at the same revision, `ubi-micro` keeps them under `/models`), tagged `modelcar:<name>-<revision>` |
+| 4 | the Job `wait-modelcar` (Argo CD has no health for a build: the next wave waits for the image) |
+| 5 | one InferenceService per source (`<name>-hf`, `<name>-s3`, `<name>-oci`), same runtime and arguments |
+| PostSync | the Job `test-endpoints`: `/v1/models` and a question to each; the sync fails if one does not answer |
+
+There is no inspection step here: the checks of `inspect-model` become the review of the pull request. A new revision
+is a pull request that changes `revision`: the copy Job and the build run again (Force/Replace, ConfigChange), the
+InferenceServices roll to the new files. Removing the file removes the project (finalizer of the Application).
+
+`scripts/bootstrap-gitops.sh` applies `deployment/` on the hub (or `oc apply -k deployment/`); the policy
+`argocd-access-rhoai-demo` gives Argo CD its rights on the clusters of the Placement `model-serving` too.
+
+Checked before the merge: the chart renders with the Helm of Argo CD of the hub (`helm lint`, `helm template`: 18
+objects in the waves above), and the rendered objects pass a server-side dry run on spoke03.
+
+Then run through Argo CD before the merge (2026-12-22): the ApplicationSet applied on the hub with `revision` and
+`targetRevision` on the branch of the pull request, the label set on the ManagedCluster by hand (`oc label
+managedcluster spoke03 ztp-model-serving=enabled`; the ClusterInstance sets it after the merge). The first sync, from
+the creation of the Application:
+
+| Wave | Object | Measured |
+| --- | --- | --- |
+| 2 | Job `s3-connection` | 5 s |
+| 3 | Job `copy-model` (Hugging Face to the bucket, 8 files, `manifest.json`) | 24 s |
+| 3 | Build `modelcar-1` (same files, two stages) | 39 s, in parallel with the copy |
+| 4 | Job `wait-modelcar` | image there 58 s after the start |
+| 5 | `smollm2-hf`, `smollm2-s3`, `smollm2-oci` Ready | 115 s, 102 s, 105 s |
+| PostSync | `test-endpoints`: the three answer, 1.1 to 1.2 s, 39 tokens, the same words | sync `Succeeded` **3 min 09 s** after the Application |
+
+The Application is `model-spoke03-smollm2`, `Synced` and `Healthy`; the endpoints are
+`https://smollm2-<source>-model-smollm2.apps.spoke03.lab.test`. This first sync found three bugs that neither the
+render nor the dry run could show (Troubleshooting: the key `name`, the namespace from the file name, the annotation
+`RawDeployment` that KServe renames).
+
+After the merge: `oc apply -k deployment/` on the hub puts the ApplicationSet back on `main`; the Application stays
+(same name, same files), nothing is deployed again.
+
+### How it works: one runtime, three ways to fill /mnt/models
+
+vLLM reads the model from `/mnt/models`; KServe fills it before the runtime starts, and the runtime does not know from
+where. For `hf://` and an S3 connection, the init container `storage-initializer` downloads (Hugging Face: the whole
+repository at the revision after `:`, unless `STORAGE_ALLOW_PATTERNS`/`STORAGE_IGNORE_PATTERNS` are set in its
+environment; S3: the path, with the keys of the connection). For `oci://`, KServe adds the image as a sidecar
+(`modelcar`) and links its `/models`: the node pulls it like any image, keeps it in its cache, and the next start does
+not download anything. What each source gives a platform:
+
+| Source | For | Against |
+| --- | --- | --- |
+| `hf://` | Nothing to prepare | Each start downloads from the Internet (the whole repository: 5.02 GB here for 0.73 GB used); the model can be deleted or made gated upstream; no disconnected cluster |
+| S3 | A copy the platform owns, checked (SHA-256) and reduced to what runs; works disconnected | A bucket per project, a download at each start |
+| `oci://` | A versioned, immutable artifact (digest), signed, scanned and mirrored with the tools of images; cached by the node | A build per revision, a registry; the image size counts in the disk of the node |
+
+The checks of `inspect-model` are the policy of the platform, written as code: what a model must be to run here.
+
+### Troubleshooting model serving
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| New images do not pull: `dial tcp 23.58.127.x:443: i/o timeout` on `cdn01.quay.io` (from the host and the node; `registry.redhat.io` answers) | The layers of `registry.redhat.io` come from the CDN `cdn01.quay.io`; the router of the LAN loses the Akamai edges `23.58.127.x` that resolvers return, even with Google DNS on the router (2026-12-22) | `/etc/dnsmasq.d/quay-cdn.conf` on the spokes host: `host-record=cdn01.quay.io,<ip>` for edges that answer (`curl --resolve`), `systemctl restart dnsmasq`, `resolvectl flush-caches`; spoke03 resolves through this host. Temporary, like `redhat-sigstore.conf` (part 14) |
+| Node `DiskPressure` a few minutes, pods `Pending` (`untolerated taint`) | New pulls after days of old images; the kubelet removed 181 unused images in 13 s | Nothing: the taint goes 5 minutes after the pressure |
+| A step of the pipeline fails on the Kubernetes API: `CERTIFICATE_VERIFY_FAILED ... self-signed certificate in certificate chain`, with `session.verify` set to the CA of the service account | The launcher of the pipeline server puts a CA bundle in the environment of the step, and `requests` prefers it to `session.verify` | `session.trust_env = False` for the calls to the API |
+| Deployments `Pending`: `Insufficient cpu`; the step `package-oci` and the build `modelcar` request 2 CPU each | A request not set is the limit: `set_cpu_limit("2")` of a step, `resources.limits` of a BuildConfig | Small requests (`set_cpu_request("250m")`, `resources.requests` of the BuildConfig) |
+| vLLM exits at startup: `Insufficient space in /dev/shm: 160 MiB required, 64 MiB free` | vLLM 0.28 (image of the template vLLM CPU of OpenShift AI 3.6) talks to its engine through `/dev/shm`; a container has 64 MiB, the CPU template mounts nothing | An `emptyDir` `medium: Memory` on `/dev/shm` in the ServingRuntime; in the dashboard, a runtime added by the admin (Step 74). The RAG demo (part 11) has the older vLLM 0.24 image |
+| Visualization of a report of the pipeline is empty; the browser console shows a blocked `http://s3.openshift-storage.svc/...` (mixed content) | The pipeline server gives the browser a presigned URL on its object store, the in-cluster Service over http | The object store of the pipeline server is the S3 Route over https (`externalStorage.host`, `cABundle` from `kube-root-ca.crt`). A run keeps the endpoint it was made with: only new runs show their reports |
+| The hardware profile cannot be chosen (one profile, 2 CPU by default); three deployments do not fit | The profile of the cluster starts at 1 CPU, 2 by default | A profile in the project (`CPU - small model`, 0.5 CPU) |
+| A deployment of the dashboard is slow, its pod limited to half a CPU | The hardware profile sets the limits equal to the requests | Customize resource requests and limits: limits 4 CPU, 6 GiB |
+| Location "OCI compliant registry" of the wizard asks for a `.dockerconfigjson` | It builds a pull secret from what is pasted | Location URI with `oci://`: the internal registry is pulled with the pull secret of the project |
+| ApplicationSet `model-serving` generates nothing: `found duplicate key name with different value, a: spoke03 ,b: smollm2` | The git generator merges the keys of the model file with the parameters of the cluster (matrix); both had `name` | The short name of a model is `model:` (part 22 uses `user:` for the same reason) |
+| The Application is `model-spoke03-smollm2.yaml`, its sync fails: `namespaces "model-smollm2.yaml" not found` | `{{path.filenameNormalized}}` keeps the extension of the file | Name and namespace from the key of the file: `model-{{model}}` |
+| The InferenceServices stay `OutOfSync` (Healthy) after a successful sync | KServe of OpenShift AI 3.6 rewrites the annotation `deploymentMode: RawDeployment` to its new name `Standard`; Argo CD compares with Git | `Standard` in the chart (what the dashboard writes) |
+| After a change of the names of the Applications of an ApplicationSet, the old Application stays `deleting`, and its finalizer would delete the namespace the new one uses | The old Application created the same Namespace; the ApplicationSet deletes it with its finalizer, which deletes what it created once its sync operation ends | Before the change, remove the finalizer of the old Application (`oc patch application ... --type=merge -p '{"metadata":{"finalizers":null}}'`): it goes, its objects stay for the new one |
+| `helm` not on the hosts | Not installed (and not to be downloaded on them) | Render with the Helm of the repo-server of Argo CD of the hub (`oc exec ... helm template`), as Argo CD does |

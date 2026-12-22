@@ -1,0 +1,46 @@
+# The serving runtime the platform admin adds in the dashboard for the WUI version (README part 23, Settings > Model
+# deployment settings > Serving runtime templates > Add serving runtime, "Start from scratch", paste this file):
+# the template vLLM CPU (x86) of OpenShift AI 3.6 plus a /dev/shm of 1 GiB, without which vLLM 0.28 does not start
+# ("Insufficient space in /dev/shm: 160 MiB required, 64 MiB free"). Same content as serving-runtime.yaml.
+apiVersion: serving.kserve.io/v1alpha1
+kind: ServingRuntime
+metadata:
+  name: vllm-cpu-x86-shm
+  annotations:
+    openshift.io/display-name: vLLM CPU (x86) with /dev/shm
+    opendatahub.io/runtime-version: v0.24.0
+    opendatahub.io/apiProtocol: REST
+    opendatahub.io/recommended-accelerators: "[]"
+spec:
+  annotations:
+    opendatahub.io/kserve-runtime: vllm
+    prometheus.io/path: /metrics
+    prometheus.io/port: "8080"
+  multiModel: false
+  supportedModelFormats:
+    - {name: vLLM, autoSelect: true}
+  containers:
+    - name: kserve-container
+      image: registry.redhat.io/rhaii-fast/vllm-cpu-rhel9@sha256:c5af8896570f0ed54825cdf933642461ef625a760fb3fd1c8be2ec159225ea56
+      command: ["python", "-m", "vllm.entrypoints.openai.api_server"]
+      args:
+        - --port=8080
+        - --model=/mnt/models
+        - --served-model-name={{.Name}}
+      env:
+        - name: HF_HOME
+          value: /tmp/hf_home
+      # vLLM 0.28 (image of the template of OpenShift AI 3.6) needs about 160 MiB of /dev/shm between its API server
+      # and its engine; a container gets 64 MiB, and the CPU template does not mount more: "Insufficient space in
+      # /dev/shm" at startup. Memory-backed, counted in the memory limit of the container.
+      volumeMounts:
+        - name: shm
+          mountPath: /dev/shm
+      ports:
+        - containerPort: 8080
+          protocol: TCP
+  volumes:
+    - name: shm
+      emptyDir:
+        medium: Memory
+        sizeLimit: 1Gi

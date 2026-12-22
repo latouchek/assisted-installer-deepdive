@@ -1,0 +1,9 @@
+# Bucket of the project, on the Multicloud Object Gateway of the spoke (ODF): the models copied by the pipeline
+# (models/<name>/<revision>/ with a manifest.json of checksums), the artifacts of the pipeline server (pipelines/).
+apiVersion: objectbucket.io/v1alpha1
+kind: ObjectBucketClaim
+metadata:
+  name: model-serving-bucket
+spec:
+  bucketName: model-serving
+  storageClassName: openshift-storage.noobaa.io

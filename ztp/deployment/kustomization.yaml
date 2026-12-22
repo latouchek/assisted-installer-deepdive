@@ -12,3 +12,4 @@ resources:
   - workloads-access.yaml
   - workloads-appset.yaml
   - waas.yaml
+  - model-serving.yaml
