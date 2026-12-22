@@ -16,7 +16,7 @@ through Git, follow and debug a ZTP installation, and use OpenShift AI on a spok
 | `references/configuration.md` | Policies, TALM, versions; network of a spoke (4) | ~1,000 |
 | `references/debug.md` | First layer that is not done (5) | ~400 |
 | `references/workloads.md` | Workloads from Git (6) | ~700 |
-| `references/openshift-ai.md` | RAG, legal knowledge base, workbenches demo, projects through the API (7, 7b, 7c, 8) | ~2,300 |
+| `references/openshift-ai.md` | RAG, legal knowledge base, workbenches demo, any model from any source, projects through the API (7, 7b, 7c, 7e, 8) | ~3,000 |
 | `references/waas.md` | Workspace as a Service (7d) | ~800 |
 
 The agent loads `SKILL.md`, then opens the procedure of its task only. Until version 2.8.0 the skill was a single

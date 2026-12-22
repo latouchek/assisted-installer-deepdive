@@ -30,3 +30,6 @@ assisted-installer/rendered/
 # Browser session of the recorder of the OpenShift AI demo (cookies of the dashboard)
 ztp/demos/openshift-ai/.session.json
 ztp/demos/openshift-ai/videos/
+# The same for the recorder of the model serving demo (README part 23)
+ztp/demos/model-serving/.session.json
+ztp/demos/model-serving/videos/
