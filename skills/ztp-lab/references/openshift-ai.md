@@ -96,3 +96,6 @@ Pitfalls: vLLM 0.28 needs /dev/shm (emptyDir Memory); `requests` prefers the CA 
 router (`/etc/dnsmasq.d/quay-cdn.conf`). spoke03 fits one version at a time (~1.5 CPU each): free with
 `oc -n model-serving delete inferenceservice --all` (after asking). `helm` is not on the hosts: render with the Helm
 of the Argo CD repo-server of the hub.
+App that uses a model (README Step 77): `demos/model-serving/chat-app/run.sh spoke03` deploys a one-file Python chat on
+the hub (namespace `model-chat`, Route `model-chat-model-chat.apps.hub-cluster.lab.test`), calling the Routes of the
+spoke with its ingress CA (`--stop` deletes the namespace, after asking).

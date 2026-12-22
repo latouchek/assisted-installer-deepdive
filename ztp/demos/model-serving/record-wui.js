@@ -10,6 +10,7 @@
 //   deploy-oci   Deploy model, location URI oci://<internal registry>/model-serving/modelcar:<name>-<revision>
 //   playground   Gen AI studio: the deployments as AI asset endpoints, a question in the Playground
 //   registry     AI hub > Models > Registry: the version the pipeline registered, Deploy (needs Step 76)
+//   chat-app     the chat app of Step 77 on the hub (CHAT_URL), one deployment then the three
 //   pipeline     Develop & train > Pipelines > Runs: the graph of the last run of serve-any-model, its reports
 // Needs the project model-serving (run.sh step 1) and, for s3 and oci, the copy and the image made by the pipeline
 // (run.sh step 2: models/smollm2-360m-instruct/<revision> in the bucket, modelcar:<name>-<revision> in the registry).
@@ -271,6 +272,24 @@ async function playground(b) {
   await r.done();
 }
 
+// The chat app of Step 77, on the hub: a question to one deployment, then the same to the three sources side by side
+async function chatApp(b) {
+  const url = process.env.CHAT_URL || 'https://model-chat-model-chat.apps.hub-cluster.lab.test';
+  const r = await recorded(b, '23-chat-app');
+  const p = r.page;
+  await p.goto(url, { waitUntil: 'load' }); await pause(p, 4000);           // the three deployments, green
+  const ask = async (q) => {
+    await p.click('#q'); await p.keyboard.type(q, { delay: 35 }); await p.keyboard.press('Enter');
+    await p.waitForFunction(() => !document.querySelector('#send').disabled, null, { timeout: 120000 });
+    await pause(p, 3000);
+  };
+  await ask('In two sentences, what is OpenShift AI?');
+  await p.check('#all'); await pause(p, 1000);
+  await ask('Name three places a model can be served from.');
+  await pause(p, 3000);
+  await r.done();
+}
+
 // The pipeline version, seen from the dashboard: the graph of the last run and the reports of its steps (Markdown
 // artifacts: the model card of inspect-model, the copy, the image, the comparison of the three sources)
 async function pipeline(b) {
@@ -316,6 +335,7 @@ async function pipeline(b) {
     else if (step.startsWith('deploy-') && SOURCES[step.slice(7)]) await deploy(b, step.slice(7));
     else if (step === 'playground') await playground(b);
     else if (step === 'registry') await registry(b);
+    else if (step === 'chat-app') await chatApp(b);
     else if (step === 'pipeline') await pipeline(b);
     else throw new Error(`unknown step ${step}`);
   } finally { await b.close(); }

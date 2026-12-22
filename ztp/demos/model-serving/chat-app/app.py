@@ -142,7 +142,7 @@ PAGE = r"""<!DOCTYPE html>
 <body>
 <header>
   <div><h1>Chat with a model of OpenShift AI</h1>
-  <div class="sub">This app runs outside the cluster and calls the OpenAI API of the deployments through their Routes</div></div>
+  <div class="sub">This app runs outside the cluster that serves the model, and calls the OpenAI API of its deployments through their Routes</div></div>
   <select id="endpoint" aria-label="Deployment"></select>
   <label class="toggle"><input type="checkbox" id="all"> ask every deployment</label>
 </header>
