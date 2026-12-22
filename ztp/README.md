@@ -3895,8 +3895,27 @@ InferenceServices roll to the new files. Removing the file removes the project (
 Checked before the merge: the chart renders with the Helm of Argo CD of the hub (`helm lint`, `helm template`: 18
 objects in the waves above), and the rendered objects pass a server-side dry run on spoke03.
 
-Not run through Argo CD yet: Argo CD of the hub follows `main`, so the first sync, and its measures, come after
-the merge of this part.
+Then run through Argo CD before the merge (2026-12-22): the ApplicationSet applied on the hub with `revision` and
+`targetRevision` on the branch of the pull request, the label set on the ManagedCluster by hand (`oc label
+managedcluster spoke03 ztp-model-serving=enabled`; the ClusterInstance sets it after the merge). The first sync, from
+the creation of the Application:
+
+| Wave | Object | Measured |
+| --- | --- | --- |
+| 2 | Job `s3-connection` | 5 s |
+| 3 | Job `copy-model` (Hugging Face to the bucket, 8 files, `manifest.json`) | 24 s |
+| 3 | Build `modelcar-1` (same files, two stages) | 39 s, in parallel with the copy |
+| 4 | Job `wait-modelcar` | image there 58 s after the start |
+| 5 | `smollm2-hf`, `smollm2-s3`, `smollm2-oci` Ready | 115 s, 102 s, 105 s |
+| PostSync | `test-endpoints`: the three answer, 1.1 to 1.2 s, 39 tokens, the same words | sync `Succeeded` **3 min 09 s** after the Application |
+
+The Application is `model-spoke03-smollm2`, `Synced` and `Healthy`; the endpoints are
+`https://smollm2-<source>-model-smollm2.apps.spoke03.lab.test`. This first sync found three bugs that neither the
+render nor the dry run could show (Troubleshooting: the key `name`, the namespace from the file name, the annotation
+`RawDeployment` that KServe renames).
+
+After the merge: `oc apply -k deployment/` on the hub puts the ApplicationSet back on `main`; the Application stays
+(same name, same files), nothing is deployed again.
 
 ### How it works: one runtime, three ways to fill /mnt/models
 
@@ -3931,4 +3950,5 @@ The checks of `inspect-model` are the policy of the platform, written as code: w
 | ApplicationSet `model-serving` generates nothing: `found duplicate key name with different value, a: spoke03 ,b: smollm2` | The git generator merges the keys of the model file with the parameters of the cluster (matrix); both had `name` | The short name of a model is `model:` (part 22 uses `user:` for the same reason) |
 | The Application is `model-spoke03-smollm2.yaml`, its sync fails: `namespaces "model-smollm2.yaml" not found` | `{{path.filenameNormalized}}` keeps the extension of the file | Name and namespace from the key of the file: `model-{{model}}` |
 | The InferenceServices stay `OutOfSync` (Healthy) after a successful sync | KServe of OpenShift AI 3.6 rewrites the annotation `deploymentMode: RawDeployment` to its new name `Standard`; Argo CD compares with Git | `Standard` in the chart (what the dashboard writes) |
+| After a change of the names of the Applications of an ApplicationSet, the old Application stays `deleting`, and its finalizer would delete the namespace the new one uses | The old Application created the same Namespace; the ApplicationSet deletes it with its finalizer, which deletes what it created once its sync operation ends | Before the change, remove the finalizer of the old Application (`oc patch application ... --type=merge -p '{"metadata":{"finalizers":null}}'`): it goes, its objects stay for the new one |
 | `helm` not on the hosts | Not installed (and not to be downloaded on them) | Render with the Helm of the repo-server of Argo CD of the hub (`oc exec ... helm template`), as Argo CD does |
