@@ -128,9 +128,10 @@ async function deploy(b, source) {
     if (s.connection) await p.fill('#save-connection-name-desc-name', s.connection);
     else await p.click('#save-connection-checkbox');                    // no connection to keep for this one
   } else {
-    await choose(p, p.locator('.pf-v6-c-menu-toggle').filter({ hasText: /Select a connection|connection/i }).last(),
-                 s.connection);
-    await p.getByLabel('Path').fill(s.path).catch(async () => p.locator('input[id*=path i]').fill(s.path));
+    // a typeahead of the connections of the project (the S3 one, and the URI one that deploy-hf saved)
+    await p.locator('[data-testid=typeahead-menu-toggle] input').click(); await pause(p, 1200);
+    await p.locator('[role=option]').filter({ hasText: s.connection }).first().click(); await pause(p, 1000);
+    await p.fill('#folder-path', s.path);
   }
   await pause(p, 1000);
   await choose(p, p.locator('.pf-v6-c-menu-toggle:has-text("Select model type")'), 'Generative');
@@ -142,6 +143,12 @@ async function deploy(b, source) {
   await p.fill('#model-deployment-description', s.description);
   await p.click('#deployment-method-legacy'); await pause(p, 800);
   await choose(p, p.locator('[data-testid=hardware-profile-selection-toggle]'), 'CPU - small model');
+  // The profile sets the limits equal to the requests (half a CPU): raise the limits to 4 CPU and 6 GiB, as in the
+  // pipeline and Git versions. Fields in order: CPU requests, CPU limits, memory requests, memory limits.
+  await p.click('button:has-text("Customize resource requests and limits")'); await pause(p, 1000);
+  const amounts = p.locator('input[aria-label=Input]'), units = p.locator('[data-testid=value-unit-select]');
+  await choose(p, units.nth(1), 'Cores'); await amounts.nth(1).fill('4');      // the unit first: no 4 millicores
+  await amounts.nth(3).fill('6'); await pause(p, 1000);
   await p.click('#horizontal-inline-radio-02'); await pause(p, 800);         // manual selection of the runtime
   await choose(p, p.locator('[data-testid=serving-runtime-template-selection-toggle]'), RUNTIME);
   await pause(p, 1500);
@@ -149,26 +156,36 @@ async function deploy(b, source) {
 
   // 3. Advanced settings: Playground, external route without token (lab), the arguments of vLLM, its cores
   await p.check('#save-as-ai-asset-checkbox'); await pause(p, 600);
+  await p.fill('#use-case-input', `chat - ${MODEL} from ${source}`).catch(() => {});
   await p.check('#alt-form-checkbox-route'); await pause(p, 600);
   if (await p.isChecked('#alt-form-checkbox-auth')) await p.uncheck('#alt-form-checkbox-auth');
   await p.fill('#runtime-args-textarea', '--max-model-len=4096\n--dtype=bfloat16\n--gpu-memory-utilization=0.5');
   await p.check('#env-vars-checkbox'); await pause(p, 800);
-  const envName = p.locator('input[aria-label*="name" i], input[placeholder*="name" i], input[id*="name" i]')
-    .filter({ hasNot: p.locator('#model-deployment-name') }).last();
-  const envValue = p.locator('input[aria-label*="value" i], input[placeholder*="value" i], input[id*="value" i]').last();
-  await envName.fill('VLLM_CPU_OMP_THREADS_BIND'); await envValue.fill(s.cores);
+  await p.click('button:has-text("Add variable")'); await pause(p, 1000);
+  if (process.env.DEBUG) console.log('ENV INPUTS', await p.locator('input').evaluateAll(es => es.map(e => `id=${e.id} aria=${e.getAttribute('aria-label')} ph=${e.placeholder}`)));
+  const envName = p.locator('input[aria-label*="name" i], input[placeholder*="name" i], input[id*="env" i][id*="name" i]').last();
+  const envValue = p.locator('input[aria-label*="value" i], input[placeholder*="value" i], input[id*="env" i][id*="value" i]').last();
+  await envName.fill('VLLM_CPU_OMP_THREADS_BIND'); await envValue.fill(s.cores); await pause(p, 800);
   await p.check('#deployment-strategy-recreate'); await pause(p, 1500);
+  if (process.env.DEBUG) await p.screenshot({ path: path.join(OUT, `debug-advanced-${source}.png`), fullPage: true });
   await p.click('button:has-text("Next")'); await pause(p, 4000);
 
   // 4. Review, deploy, then wait on the list of the deployments until it is started
+  if (process.env.DEBUG) await p.screenshot({ path: path.join(OUT, `debug-review-${source}.png`), fullPage: true });
   await p.mouse.wheel(0, 800); await pause(p, 2000);
-  await p.click('button:has-text("Deploy model"), button:has-text("Deploy")'); await pause(p, 8000);
+  if (process.env.DEBUG) console.log('REVIEW BUTTONS', await p.locator('button:visible').evaluateAll(es => es.map(e => `${e.innerText.trim()}|${e.dataset.testid}|disabled=${e.disabled}`).filter(t => !t.startsWith('|'))));
+  if (process.env.STOP_BEFORE_DEPLOY) return;
+  await p.click('[data-testid=wizard-submit-button]');                // "Deploy model"; the list page has another one
+  await pause(p, 8000);
   await p.goto(`${DASHBOARD}/projects/${PROJECT}?section=model-server`, { waitUntil: 'load' });
   const row = p.locator('tr', { hasText: name });
-  for (let i = 0; i < 90; i++) {                                       // up to 15 minutes (hf downloads 5 GB)
+  for (let i = 0; ; i++) {                                             // up to 15 minutes (hf downloads 5 GB)
     await pause(p, 10000);
+    if (i === 3 && !(await row.count())) throw new Error(`${name} is not in the list of the deployments`);
     const text = (await row.first().innerText().catch(() => '')).replace(/\s+/g, ' ');
+    if (process.env.DEBUG && i % 6 === 0) console.log(`${name}: ${text.slice(0, 160)}`);
     if (/Started|Running|Ready/.test(text) && !/Starting/.test(text)) break;
+    if (/Failed/.test(text) || i >= 90) throw new Error(`${name}: ${text.slice(0, 300)}`);
     if (i % 6 === 5) await p.reload({ waitUntil: 'load' });
   }
   await pause(p, 3000);
@@ -177,19 +194,45 @@ async function deploy(b, source) {
   await r.done();
 }
 
-// Gen AI studio: the deployments of the project are AI asset endpoints; one goes to the Playground, a question
+// Gen AI studio: the three deployments are AI asset endpoints of the project; the Playground (an OGX server the
+// dashboard creates in the project) gets the three, then the same question to two of them, from two sources
 async function playground(b) {
   const r = await recorded(b, '23-wui-3-playground');
   const p = r.page;
-  await p.goto(`${DASHBOARD}/gen-ai-studio/assets/${PROJECT}`, { waitUntil: 'load' }); await pause(p, 7000);
-  const add = p.locator('tr', { hasText: 'smollm2-ui-hf' }).locator('button:has-text("Add to playground"), button:has-text("Try in playground")');
-  if (await add.count()) { await add.first().click(); await pause(p, 4000); }
-  const confirm = p.locator('[role=dialog] button:has-text("Create"), [role=dialog] button:has-text("Configure"), [role=dialog] button:has-text("Add")');
-  if (await confirm.count()) { await confirm.first().click(); await pause(p, 30000); }
-  await p.goto(`${DASHBOARD}/gen-ai-studio/playground/${PROJECT}`, { waitUntil: 'load' }); await pause(p, 8000);
-  const box = p.locator('textarea').last();
-  await box.click(); await p.keyboard.type(QUESTION, { delay: 40 }); await p.keyboard.press('Enter');
-  await pause(p, 25000);
+  await p.goto(`${DASHBOARD}/gen-ai-studio/assets/${PROJECT}`, { waitUntil: 'load' }); await pause(p, 8000);
+  await p.goto(`${DASHBOARD}/gen-ai-studio/playground/${PROJECT}`, { waitUntil: 'load' }); await pause(p, 6000);
+  if (await p.locator('main button:has-text("Create playground")').count()) {
+    await p.goto(`${DASHBOARD}/gen-ai-studio/assets/${PROJECT}`, { waitUntil: 'load' }); await pause(p, 6000);
+    await p.locator('tr', { hasText: 'smollm2-ui-hf' }).locator('button:has-text("Add to playground")').first().click();
+    await pause(p, 4000);                                                   // "Configure playground": the three
+    await p.locator('[role=dialog] button:has-text("Create")').click(); await pause(p, 5000);
+  }
+  // The playground starts its server: wait for the box of the chat (up to 6 minutes)
+  const box = p.locator('textarea:visible');
+  for (let i = 0; i < 36 && !(await box.count()); i++) {
+    await pause(p, 10000);
+    if (process.env.DEBUG && i % 3 === 0) console.log('waiting for the playground:', (await p.locator('main').innerText()).replace(/\n+/g, ' | ').slice(0, 200));
+    if (!p.url().includes('/playground')) await p.goto(`${DASHBOARD}/gen-ai-studio/playground/${PROJECT}`, { waitUntil: 'load' });
+    else if (i % 6 === 5) await p.reload({ waitUntil: 'load' });
+  }
+  if (process.env.DEBUG) {
+    await p.screenshot({ path: path.join(OUT, 'debug-playground.png') });
+    console.log('PG TOGGLES', await p.locator('.pf-v6-c-menu-toggle').evaluateAll(es => es.map(e => `${e.dataset.testid}|${e.innerText.trim().slice(0, 60)}`)));
+  }
+  const ask = async () => {
+    await box.first().click(); await p.keyboard.type(QUESTION, { delay: 35 }); await pause(p, 500);
+    await p.keyboard.press('Enter'); await pause(p, 20000);
+  };
+  await ask();
+  // The same question to the deployment of another source
+  const model = p.locator('.pf-v6-c-menu-toggle').filter({ hasText: /smollm2-ui-/ }).first();
+  if (await model.count()) {
+    await model.click(); await pause(p, 1000);
+    await p.locator('[role=option], [role=menuitem]').filter({ hasText: 'smollm2-ui-oci' }).first().click();
+    await pause(p, 2000);
+    await ask();
+  }
+  await pause(p, 3000);
   await r.done();
 }
 
@@ -205,16 +248,25 @@ async function pipeline(b) {
     // the graph is an SVG: a click event on the node does not select it, a click of the mouse at its place does
     const box = await p.locator(`[data-kind=node][data-id="GROUP.root.ARTIFACT.${report}"]`).boundingBox();
     if (!box) continue;
-    await p.mouse.click(box.x + box.width / 2, box.y + box.height / 2); await pause(p, 3000);
+    for (let i = 0; i < 2 && !(await drawer.count()); i++) {          // the first click after loading can be lost
+      await p.mouse.click(box.x + box.width / 2, box.y + box.height / 2); await pause(p, 3000);
+    }
     if (!(await drawer.count())) { console.log(`${report}: no panel`); continue; }
     await drawer.locator('[role=tab]:has-text("Visualization"), button:has-text("Visualization")').first().click();
-    await pause(p, 4000);
-    if (process.env.DEBUG) await p.screenshot({ path: path.join(OUT, `debug-${report}.png`) });
-    const db = await drawer.first().boundingBox();                       // scroll the report, not the graph
-    await p.mouse.move(db.x + db.width / 2, db.y + db.height / 2); await p.mouse.wheel(0, 500); await pause(p, 4000);
-    if (report !== 'compare.report') {
-      await drawer.locator('button[aria-label*="Close" i]').first().click(); await pause(p, 2000);
+    await pause(p, 3000);
+    // the report full width: the expanded view of the visualization (a dialog), scrolled, then closed
+    const expand = drawer.locator('button[aria-label*="xpand" i], button[aria-label*="full" i]');
+    if (await expand.count()) {
+      await expand.first().click(); await pause(p, 5000);
+      const dialog = p.locator('[role=dialog]').last();
+      if (process.env.DEBUG) await p.screenshot({ path: path.join(OUT, `debug-${report}.png`) });
+      const db = await dialog.boundingBox();
+      if (db) { await p.mouse.move(db.x + db.width / 2, db.y + db.height / 2); }
+      for (let i = 0; i < 3; i++) { await p.mouse.wheel(0, 350); await pause(p, 2500); }
+      if (report === 'compare.report') { await pause(p, 4000); break; }    // the video ends on the comparison
+      await dialog.locator('button[aria-label*="Close" i]').first().click(); await pause(p, 1500);
     }
+    await drawer.locator('button[aria-label*="Close" i]').first().click(); await pause(p, 2000);
   }
   await pause(p, 4000);
   await r.done();
