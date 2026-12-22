@@ -84,7 +84,7 @@ spec:
                 - path: ztp/model-serving/models/*.yaml
   template:
     metadata:
-      name: 'model-{{name}}-{{path.filenameNormalized}}'
+      name: 'model-{{name}}-{{model}}'        # cluster, then the key model of the file
       finalizers:
         - resources-finalizer.argocd.argoproj.io      # a model file removed: Argo CD deletes its project
     spec:
@@ -98,7 +98,7 @@ spec:
             - '../models/{{path.filename}}'
       destination:
         name: '{{name}}'
-        namespace: 'model-{{path.filenameNormalized}}'
+        namespace: 'model-{{model}}'   # path.filenameNormalized keeps .yaml: not a namespace
       syncPolicy:
         automated:
           prune: true
