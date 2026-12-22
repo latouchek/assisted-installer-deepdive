@@ -1,0 +1,59 @@
+# Images of the demo, built on the spoke by OpenShift Builds and pushed into its internal registry (policy
+# sno-rhoai-registry). Base images from registry.access.redhat.com (no pull secret needed).
+#   model-pipeline-base  Python 3.12 + kfp, huggingface_hub, boto3, requests: the steps of the pipeline start
+#                        without installing anything. Built when the BuildConfig is created; after a change:
+#                        oc -n model-serving start-build model-pipeline-base --follow
+#   modelcar             a model as an OCI image ("modelcar": the files under /models of a minimal UBI image).
+#                        Binary build: the step package-oci of the pipeline sends the Dockerfile and the files of
+#                        the model it read from the bucket, then tags the image <model>-<revision>.
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: model-pipeline-base
+spec:
+  lookupPolicy:
+    local: true
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: model-pipeline-base
+spec:
+  source:
+    dockerfile: |
+      FROM registry.access.redhat.com/ubi9/python-312:latest
+      RUN pip install --no-cache-dir "kfp==2.18.3" "huggingface_hub>=0.34,<1" boto3 requests
+  strategy:
+    dockerStrategy: {}
+  output:
+    to:
+      kind: ImageStreamTag
+      name: model-pipeline-base:latest
+  triggers:
+    - type: ConfigChange
+  resources:
+    limits: {cpu: "2", memory: 2Gi}
+---
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: modelcar
+spec:
+  lookupPolicy:
+    local: true
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: modelcar
+spec:
+  source:
+    type: Binary
+  strategy:
+    dockerStrategy: {}
+  output:
+    to:
+      kind: ImageStreamTag
+      name: modelcar:latest
+  resources:
+    limits: {cpu: "2", memory: 4Gi}

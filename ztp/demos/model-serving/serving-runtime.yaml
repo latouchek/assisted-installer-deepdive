@@ -1,0 +1,40 @@
+# Model server of the demo: vLLM on CPU, the runtime that OpenShift AI 3.6 provides as the template
+# vllm-cpu-x86-runtime-template (oc -n redhat-ods-applications get template vllm-cpu-x86-runtime-template -o yaml):
+# same image, command and arguments. It serves any model of the Hugging Face format (config.json + safetensors)
+# that vLLM supports, behind the OpenAI API (/v1/chat/completions, /v1/completions, /v1/embeddings), wherever
+# the model comes from: KServe puts it in /mnt/models first (storage initializer for hf:// and s3://, a modelcar
+# sidecar for oci://). The runtime does not know the source.
+apiVersion: serving.kserve.io/v1alpha1
+kind: ServingRuntime
+metadata:
+  name: vllm-cpu
+  labels:
+    opendatahub.io/dashboard: "true"
+  annotations:
+    openshift.io/display-name: vLLM CPU (x86)
+    opendatahub.io/template-name: vllm-cpu-x86-runtime-template
+    opendatahub.io/runtime-version: v0.24.0
+    opendatahub.io/apiProtocol: REST
+    opendatahub.io/recommended-accelerators: "[]"
+spec:
+  annotations:
+    opendatahub.io/kserve-runtime: vllm
+    prometheus.io/path: /metrics
+    prometheus.io/port: "8080"
+  multiModel: false
+  supportedModelFormats:
+    - {name: vLLM, autoSelect: true}
+  containers:
+    - name: kserve-container
+      image: registry.redhat.io/rhaii-fast/vllm-cpu-rhel9@sha256:c5af8896570f0ed54825cdf933642461ef625a760fb3fd1c8be2ec159225ea56
+      command: ["python", "-m", "vllm.entrypoints.openai.api_server"]
+      args:
+        - --port=8080
+        - --model=/mnt/models
+        - --served-model-name={{.Name}}
+      env:
+        - name: HF_HOME
+          value: /tmp/hf_home
+      ports:
+        - containerPort: 8080
+          protocol: TCP

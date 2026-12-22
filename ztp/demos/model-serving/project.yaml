@@ -1,0 +1,11 @@
+# Data science project of the model serving demo (README part 23): a namespace with the label
+# opendatahub.io/dashboard, shown in the dashboard of OpenShift AI as the project "model-serving".
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: model-serving
+  labels:
+    opendatahub.io/dashboard: "true"
+  annotations:
+    openshift.io/display-name: model-serving
+    openshift.io/description: Any model, any source - from Hugging Face to an OpenAI-compatible endpoint

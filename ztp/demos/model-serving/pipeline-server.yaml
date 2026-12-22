@@ -1,0 +1,21 @@
+# Pipeline server of the project: runs the pipeline pipeline/serve_any_model.py, stores its artifacts (model
+# cards, reports, metrics) in the bucket of the project.
+apiVersion: datasciencepipelinesapplications.opendatahub.io/v1
+kind: DataSciencePipelinesApplication
+metadata:
+  name: dspa
+spec:
+  dspVersion: v2
+  apiServer:
+    deploy: true
+    enableSamplePipeline: false
+  objectStorage:
+    externalStorage:
+      host: s3.openshift-storage.svc
+      scheme: http
+      bucket: model-serving
+      region: us-east-1
+      s3CredentialsSecret:
+        secretName: s3-model-serving
+        accessKey: AWS_ACCESS_KEY_ID
+        secretKey: AWS_SECRET_ACCESS_KEY
