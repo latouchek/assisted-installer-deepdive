@@ -1,0 +1,73 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: model-chat
+  annotations:
+    openshift.io/display-name: Chat with a model of the spokes (README part 23)
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: model-chat
+  labels: {app: model-chat}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: model-chat}
+  template:
+    metadata:
+      labels: {app: model-chat}
+    spec:
+      containers:
+        - name: app
+          image: registry.access.redhat.com/ubi9/python-312:latest
+          command: ["python3", "/app/app.py"]
+          env:
+            - {name: PORT, value: "8088"}
+            - {name: MODEL_CA, value: /ca/ca-bundle.crt}
+            # The deployments of the model (the spoke resolves through the DNS of the lab: lab.test to the spokes host)
+            - name: MODELS
+              value: >-
+                SmolLM2 from the bucket (S3)=https://smollm2-s3-model-smollm2.apps.spoke03.lab.test,SmolLM2 from the
+                registry (OCI)=https://smollm2-oci-model-smollm2.apps.spoke03.lab.test,SmolLM2 from Hugging Face
+                (hf://)=https://smollm2-hf-model-smollm2.apps.spoke03.lab.test
+          ports:
+            - {containerPort: 8088, name: http}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            runAsNonRoot: true
+            seccompProfile: {type: RuntimeDefault}
+          volumeMounts:
+            - {name: code, mountPath: /app}
+            - {name: ca, mountPath: /ca}
+      volumes:
+        - name: code
+          configMap: {name: model-chat-code}
+        - name: ca
+          configMap: {name: model-chat-spoke-ca}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: model-chat
+spec:
+  selector: {app: model-chat}
+  ports:
+    - {port: 8088, targetPort: http, name: http}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: model-chat
+spec:
+  to: {kind: Service, name: model-chat}
+  port: {targetPort: http}
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

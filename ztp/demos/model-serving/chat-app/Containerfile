@@ -1,0 +1,5 @@
+# The chat app of README part 23 (Step 77): one Python file, the standard library only.
+FROM registry.access.redhat.com/ubi9/python-312:latest
+COPY app.py /opt/app-root/src/app.py
+EXPOSE 8088
+CMD ["python3", "/opt/app-root/src/app.py"]

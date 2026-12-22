@@ -3990,6 +3990,36 @@ registered-model-id` and `model-version-id`, and appears in the Deployments tab 
 
 *[23-wui-4-registry.webm](../docs/videos/23-wui-4-registry.webm) (`node record-wui.js registry`)*
 
+### Step 77. An app that uses the model, on the hub
+
+A model is served to be used by applications. [chat-app](demos/model-serving/chat-app) is a small one: a chat page
+and its server in one Python file, the standard library only, that calls the deployments of SmolLM2 (the three of
+Step 75, from the bucket, the registry and Hugging Face) the way any client of the platform does: the OpenAI API
+(`/v1/models`, `/v1/chat/completions` with `stream`), through their Routes, over https verified with the ingress CA of
+the spoke. The browser talks to the app only; the app streams the answer back as it comes, with the time to the first
+token and the tokens per second; a box asks the three deployments the same question side by side.
+
+It runs on the hub cluster, outside the spoke that serves the model, on the platform that manages it:
+
+```bash
+demos/model-serving/chat-app/run.sh spoke03      # --stop: delete the namespace model-chat of the hub
+```
+
+`run.sh` copies the CA of the Routes of the spoke into the hub (ConfigMap `model-chat-spoke-ca`: the ingress
+certificate, public data) and applies the folder (kustomize: namespace `model-chat`, the code of `app.py` in a
+ConfigMap, run by the image `ubi9/python-312`: nothing to build; a Deployment, a Service, a Route). The pods of the hub
+resolve `*.apps.spoke03.lab.test` through the DNS of the lab (the hub host forwards `lab.test` to the spokes host).
+Elsewhere, a laptop for example: `MODEL_CA=<the CA> python3 app.py`, then `http://localhost:8088` (or the
+[Containerfile](demos/model-serving/chat-app/Containerfile) of the folder, with podman).
+
+Measured (2026-12-22): the three deployments seen from the hub in 6 to 18 ms; an answer through the hub, first token
+0.06 to 0.4 s, 30 to 43 tokens/s; the three sources give the same words.
+
+[![The chat app on the hub](../docs/images/openshift-ai/23-chat-app.png)](../docs/videos/23-chat-app.webm)
+
+*`https://model-chat-model-chat.apps.hub-cluster.lab.test`, [23-chat-app.webm](../docs/videos/23-chat-app.webm)
+(`node record-wui.js chat-app`)*
+
 ### How it works: one runtime, three ways to fill /mnt/models
 
 vLLM reads the model from `/mnt/models`; KServe fills it before the runtime starts, and the runtime does not know from
@@ -4029,4 +4059,5 @@ The checks of `inspect-model` are the policy of the platform, written as code: w
 | The switch of the ApplicationSet to `main` after the merge deleted the Application and its project | The repo-server still had `main` before the merge: the git generator found no model file | Wait until Argo CD shows the merge commit (Step 75); the Application came back by itself 3 minutes later |
 | `register-model` fails: `ConnectTimeoutError` to `model-registry.rhoai-model-registries.svc:8443` | The NetworkPolicy of the operator lets the ingress and the namespaces of OpenShift AI (`opendatahub.io/generated-namespace`) reach the registry, not a data science project | Through the Route of the registry (as the dashboard), the token of the service account and the Role `registry-user-<registry>` |
 | The model catalog shows nothing; `model-catalog-postgres` `Pending`: `Insufficient cpu` | The catalog comes with the registry, its database requests 0.25 CPU; the requests of spoke03 were at 96 % | More CPU for the node (spoke03 to 32 vCPU), or less requested elsewhere |
+| The chat app does not start on the hub: `ErrImagePull` of `ubi9/python-312`, `cdn01.quay.io ... i/o timeout` | The hub host resolves through the same router: the same lost Akamai edges as the spokes host (2026-12-22) | The same `/etc/dnsmasq.d/quay-cdn.conf` on the hub host, `systemctl restart dnsmasq` |
 | `helm` not on the hosts | Not installed (and not to be downloaded on them) | Render with the Helm of the repo-server of Argo CD of the hub (`oc exec ... helm template`), as Argo CD does |
