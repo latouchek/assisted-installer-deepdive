@@ -32,4 +32,5 @@ ztp/demos/openshift-ai/.session.json
 ztp/demos/openshift-ai/videos/
 # The same for the recorder of the model serving demo (README part 23)
 ztp/demos/model-serving/.session.json
+ztp/demos/model-serving/.session-hub.json
 ztp/demos/model-serving/videos/

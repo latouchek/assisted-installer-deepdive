@@ -4005,10 +4005,11 @@ It runs on the hub cluster, outside the spoke that serves the model, on the plat
 demos/model-serving/chat-app/run.sh spoke03      # --stop: delete the namespace model-chat of the hub
 ```
 
-`run.sh` copies the CA of the Routes of the spoke into the hub (ConfigMap `model-chat-spoke-ca`: the ingress
-certificate, public data) and applies the folder (kustomize: namespace `model-chat`, the code of `app.py` in a
+`run.sh` writes the CA of the Routes of the spoke into `spoke-ingress-ca.crt` (the ingress certificate, public data,
+in Git) and applies the folder (kustomize: namespace `model-chat`, the code of `app.py` in a
 ConfigMap, run by the image `ubi9/python-312`: nothing to build; a Deployment, a Service, a Route). The pods of the hub
 resolve `*.apps.spoke03.lab.test` through the DNS of the lab (the hub host forwards `lab.test` to the spokes host).
+Once ACM places the app (Step 78), Argo CD owns it: move it with `move.sh`, not `run.sh`.
 Elsewhere, a laptop for example: `MODEL_CA=<the CA> python3 app.py`, then `http://localhost:8088` (or the
 [Containerfile](demos/model-serving/chat-app/Containerfile) of the folder, with podman).
 
@@ -4019,6 +4020,62 @@ Measured (2026-12-22): the three deployments seen from the hub in 6 to 18 ms; an
 
 *`https://model-chat-model-chat.apps.hub-cluster.lab.test`, [23-chat-app.webm](../docs/videos/23-chat-app.webm)
 (`node record-wui.js chat-app`)*
+
+### Step 78. Move the app from the hub to the spoke with ACM
+
+`run.sh` deploys the app where it is told. ACM can decide instead, and move it: the app becomes an ApplicationSet
+whose clusters come from a Placement ([deployment/model-chat.yaml](deployment/model-chat.yaml), applied with the
+rest of `deployment/`), and the place of the app is a label on the ManagedCluster, `model-chat=active`:
+
+```mermaid
+graph LR
+  L[label model-chat=active<br/>on a ManagedCluster] --> P[Placement model-chat<br/>one cluster]
+  P --> D[PlacementDecision]
+  D --> AS[ApplicationSet model-chat]
+  G[Git: chat-app/] --> AS
+  AS -- Application model-chat-&lt;cluster&gt; --> C1[hub local-cluster]
+  AS -- after the move --> C2[spoke03]
+  C[Placement model-chat-candidates<br/>label model-chat, any value] --> GC[GitOpsCluster + policy:<br/>registered in Argo CD, its rights]
+```
+
+| Object | Role |
+| --- | --- |
+| Placement `model-chat` | The cluster with `model-chat=active`, one at most: where the app runs |
+| Placement `model-chat-candidates` | Every cluster with the label `model-chat` (`active` or `standby`): registered in Argo CD by the GitOpsCluster `model-chat`, the hub too (`local-cluster`), during and after a move |
+| Policy `argocd-access-model-chat` | On each candidate, the ManagedServiceAccount of Argo CD and its rights: read everything (the cache of Argo CD lists every kind of a cluster, with less it stops at the first kind it may not list), write only the kinds of the app |
+| ApplicationSet `model-chat` | The folder [chat-app](demos/model-serving/chat-app) on the decision of `model-chat`, an Application `model-chat-<cluster>` with the finalizer that deletes the app from a cluster the decision leaves |
+
+Two Placements because a move must not unregister the old cluster while Argo CD still deletes the app there. The
+CA of the Routes of the spoke is in Git (`spoke-ingress-ca.crt`, public certificates), so the same folder runs
+anywhere. The rights on the hub were a choice: read everything, Secrets of the hub included, for the service account
+that Argo CD uses through the cluster-proxy, or no Argo CD on the hub; `resource.respectRBAC: normal` of Argo CD was
+not enough (it stopped on `ResourceQuota`), the mode `strict` was not tried.
+
+```bash
+demos/model-serving/chat-app/move.sh spoke03          # or local-cluster: back to the hub
+```
+
+[move.sh](demos/model-serving/chat-app/move.sh) puts `model-chat=active` on the target and `standby` on the other
+candidates, then prints the timeline. Measured (2026-12-22), the app answering on each side (`/healthz`, every 2 s):
+
+| Move | Decision | New copy answers | Old copy stops | Without an answer | Old Application gone |
+| --- | --- | --- | --- | --- | --- |
+| hub to spoke03 | 1 s | 14 s | 10 s | ~4 s | 42 s |
+| spoke03 to hub | 0 s | 14 s | 10 s | ~4 s | 53 s |
+| hub to spoke03 (first, label by hand) | 1 s | 24 s | 18 s | ~6 s | 55 s |
+
+The ApplicationSet looks at the decisions every 30 s (`requeueAfterSeconds`), the delay of the first reaction. The
+address changes with the cluster (`model-chat-model-chat.apps.<cluster domain>`): a name in front of both (a global
+load balancer, a DNS record) hides it. On spoke03 the app is next to the model: its three deployments answer in 5 to
+6 ms.
+
+In the console of the hub (Fleet management > Applications > `model-chat`, Topology), the cluster under the
+Placement Decision changes from `local-cluster` to `spoke03`:
+
+[![ACM moves the app](../docs/images/openshift-ai/23-acm-move.png)](../docs/videos/23-acm-move.webm)
+
+*[23-acm-move.webm](../docs/videos/23-acm-move.webm) (`node record-wui.js login-hub`, then `acm-move`). The resources of
+spoke03 show no status: the search add-on of ACM is disabled on spoke03 (the banner of the topology).*
 
 ### How it works: one runtime, three ways to fill /mnt/models
 
@@ -4060,4 +4117,5 @@ The checks of `inspect-model` are the policy of the platform, written as code: w
 | `register-model` fails: `ConnectTimeoutError` to `model-registry.rhoai-model-registries.svc:8443` | The NetworkPolicy of the operator lets the ingress and the namespaces of OpenShift AI (`opendatahub.io/generated-namespace`) reach the registry, not a data science project | Through the Route of the registry (as the dashboard), the token of the service account and the Role `registry-user-<registry>` |
 | The model catalog shows nothing; `model-catalog-postgres` `Pending`: `Insufficient cpu` | The catalog comes with the registry, its database requests 0.25 CPU; the requests of spoke03 were at 96 % | More CPU for the node (spoke03 to 32 vCPU), or less requested elsewhere |
 | The chat app does not start on the hub: `ErrImagePull` of `ubi9/python-312`, `cdn01.quay.io ... i/o timeout` | The hub host resolves through the same router: the same lost Akamai edges as the spokes host (2026-12-22) | The same `/etc/dnsmasq.d/quay-cdn.conf` on the hub host, `systemctl restart dnsmasq` |
+| The Application of the hub stays `Unknown`: `failed to list resources: azureclusteridentities ... is forbidden` | The account of Argo CD on the hub could only use the kinds of the app; the cache of Argo CD lists every kind of a cluster | Read everything on the candidates, write the kinds of the app (`resource.respectRBAC: normal` stopped on `ResourceQuota`) |
 | `helm` not on the hosts | Not installed (and not to be downloaded on them) | Render with the Helm of the repo-server of Argo CD of the hub (`oc exec ... helm template`), as Argo CD does |

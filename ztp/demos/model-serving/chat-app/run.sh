@@ -6,7 +6,8 @@
 # Usage: demos/model-serving/chat-app/run.sh [spoke] [--stop]
 #   spoke     default spoke03 (kubeconfigs of the hub and the spoke: kube/config-hub-cluster, kube/config-<spoke>)
 #   --stop    delete the namespace model-chat on the hub
-# Placed by ACM instead (README Step 78): deployment/model-chat.yaml, label model-chat=active on a cluster.
+# Placed by ACM instead (README Step 78): deployment/model-chat.yaml, label model-chat=active on a cluster; then Argo CD
+# owns the app: move it with move.sh, do not run this script (Argo CD would undo it).
 # Elsewhere (a laptop): MODEL_CA=<ca file> python3 app.py, then http://localhost:8088
 set -euo pipefail
 SPOKE=spoke03; STOP=no
