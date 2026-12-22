@@ -23,6 +23,8 @@ runtime:
   version: v0.24.0
 # OpenMP cores of each deployment (VLLM_CPU_OMP_THREADS_BIND): side by side, they do not share cores
 cores: {hf: "4-7", s3: "8-11", oci: "12-15"}
+# Share of the container memory vLLM reserves on CPU (--gpu-memory-utilization), checked against what is free at startup
+memoryUtilization: 0.5
 resources:
   requests: {cpu: 500m, memory: 3Gi}
   limits: {cpu: "4", memory: 6Gi}

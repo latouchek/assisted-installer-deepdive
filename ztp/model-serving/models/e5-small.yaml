@@ -9,7 +9,8 @@ task: embeddings          # vLLM serves /v1/embeddings (BertModel); the PostSync
 maxModelLen: 512
 sources: [s3]
 cores: {s3: "0-3"}
-resources:                # an encoder of 118 M parameters: less than a chat model
+memoryUtilization: 0.25   # almost no cache to keep: 1.5 GiB of the 6 GiB (0.5 of 4 GiB did not fit at startup)
+resources:                # an encoder of 118 M parameters: less CPU than a chat model
   requests: {cpu: 250m, memory: 2Gi}
-  limits: {cpu: "2", memory: 4Gi}
+  limits: {cpu: "2", memory: 6Gi}
 question: "query: how does OpenShift AI serve a model?"   # E5 expects the prefix "query: " or "passage: "

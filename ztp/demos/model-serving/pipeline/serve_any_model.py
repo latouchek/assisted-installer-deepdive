@@ -299,8 +299,9 @@ def deploy_model(model_id: str, commit: str, name: str, source: str, location: s
     args = [f"--max-model-len={max_model_len}"]
     # bfloat16 on CPUs with AVX-512 BF16 (the node of the lab) for a generative model; float32 for an encoder
     args += ["--dtype=bfloat16"] if task == "chat" else ["--dtype=float32"]
-    # On CPU this is the share of the container memory vLLM takes for the weights and the KV cache
-    args += ["--gpu-memory-utilization=0.5"]
+    # On CPU this is the share of the container memory vLLM reserves for the KV cache, checked against what is free
+    # once the process runs: half of 6 GiB for a chat model; an embedding model has almost no cache to keep
+    args += ["--gpu-memory-utilization=0.5"] if task == "chat" else ["--gpu-memory-utilization=0.25"]
     labels = {"opendatahub.io/dashboard": "true",
               "opendatahub.io/genai-asset": "true",           # listed in Gen AI Studio > AI asset endpoints
               "networking.kserve.io/visibility": "exposed",   # a Route: reachable from outside the cluster
@@ -327,7 +328,7 @@ def deploy_model(model_id: str, commit: str, name: str, source: str, location: s
                       "resources": {"requests": {"cpu": "500m", "memory": "3Gi"},
                                     "limits": {"cpu": "4", "memory": "6Gi"}} if task == "chat" else
                                    {"requests": {"cpu": "250m", "memory": "2Gi"},
-                                    "limits": {"cpu": "2", "memory": "4Gi"}},
+                                    "limits": {"cpu": "2", "memory": "6Gi"}},
                       **storage}}}}
 
     # A new deployment for each run: the time until Ready is the one of a start from this source
