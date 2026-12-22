@@ -84,7 +84,13 @@ Model `HuggingFaceTB/SmolLM2-360M-Instruct` (not in the catalog), revision `a10c
   pipeline. Videos `docs/videos/23-*.webm`.
 - **ZTP** (`model-serving/models/<name>.yaml` + chart `model-serving/chart`, ApplicationSet `model-serving` of
   `deployment/model-serving.yaml`, label `ztp-model-serving: enabled`): project `model-<name>`, copy Job, modelcar
-  BuildConfig, 3 InferenceServices, PostSync test. Follows `main`: works after the merge and `oc apply -k deployment/`.
+  BuildConfig, 3 InferenceServices, PostSync test. Follows `main`: after a merge, wait until Argo CD shows the merge commit (`oc -n openshift-gitops get
+  applications.argoproj.io clusters -o jsonpath='{.status.sync.revision}'`) before `oc apply -k deployment/`, or the
+  generator reads the old `main` and deletes the Applications. A second model file: `models/e5-small.yaml` (embeddings).
+- **Model registry** (README Step 76): policy `sno-rhoai-model-registry` (DSC `modelregistry: Managed`, ModelRegistry with
+  `postgres.generateDeployment`), rolled out by the ClusterGroupUpgrade `spoke03-model-registry`. The pipeline step
+  `register-model` registers through the Route `model-registry-rest.apps.<spoke>.lab.test` (the operator's NetworkPolicy
+  blocks the Service from a project); the dashboard deploys a version (`record-wui.js registry`). The catalog comes with it.
 Pitfalls: vLLM 0.28 needs /dev/shm (emptyDir Memory); `requests` prefers the CA bundle of the KFP launcher to
 `session.verify` (`trust_env=False`); a request not set is the limit (steps, builds); `cdn01.quay.io` edges lost by the
 router (`/etc/dnsmasq.d/quay-cdn.conf`). spoke03 fits one version at a time (~1.5 CPU each): free with

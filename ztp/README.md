@@ -168,8 +168,8 @@ the LAN: that is how the lab runs now, `siteconfig/spoke03/` included (`192.168.
 previous one.
 
 Once a spoke is installed and configured, it does not need the hub to run: the hub can be powered off and
-the spoke made bigger, for heavier workloads. `lab/terraform/spoke/spoke03.tfvars` gives spoke03 28 vCPU /
-96 GiB for that (an in-place change of the VM, `terraform apply` while it is off). While the hub is off,
+the spoke made bigger, for heavier workloads. `lab/terraform/spoke/spoke03.tfvars` gives spoke03 32 vCPU /
+96 GiB for that (28 until part 23) (an in-place change of the VM, `terraform apply` while it is off). While the hub is off,
 ACM and Argo CD do not manage the spoke: the policies stay as they are, and changes in Git wait for the hub
 to come back. With the hub running, go back to 16 vCPU / 48 GiB.
 
@@ -2501,7 +2501,7 @@ open from any machine of the LAN, a laptop for example.
 | --- | --- |
 | LAN | `192.168.8.0/24`, router and DHCP server `192.168.8.1`. The VMs take fixed addresses in `192.168.8.40-44`, on no reservation of the router (`.45` and up are reserved for other devices): keep that range out of the DHCP pool, or reserve it, or a phone or laptop will take one of them sooner or later |
 | Hub host | `192.168.8.80`, 16 cores, 93 GiB, Fedora 45 Server: VM `sno-hub` = `hub-cluster.lab.test` `192.168.8.41`, its Assisted Installer, the deepdive repository |
-| Spokes host | `192.168.8.83`, 128 GiB: spoke VMs (`spoke03` `192.168.8.42`, 28 vCPU / 96 GiB), sushy-tools on `192.168.8.83:8100`, this repository, the credentials |
+| Spokes host | `192.168.8.83`, 128 GiB: spoke VMs (`spoke03` `192.168.8.42`, 32 vCPU / 96 GiB), sushy-tools on `192.168.8.83:8100`, this repository, the credentials |
 | lab-net | On each host, a libvirt network bridged on `br0`, the Linux bridge of the LAN interface: the VMs are on the LAN like their host |
 | DNS | dnsmasq of each host: the hub host answers for `hub-cluster.lab.test`, the spokes host for the spokes; each one asks the other for the rest of `lab.test` |
 | NTP | chronyd of each host, for `192.168.8.0/24` |
@@ -3961,6 +3961,35 @@ spec:
     timeout: 60
 ```
 
+Measured on spoke03 (2026-12-22, after the merge): the ClusterGroupUpgrade `Succeeded` in 79 s, the two policies
+`Compliant`; on the spoke, the DataScienceCluster `Ready`, the ModelRegistry `Available` (Kubeflow Model Registry
+0.3.16) with its PostgreSQL, a Route `model-registry-rest.apps.spoke03.lab.test` for the REST API. The component also
+brings the **model catalog** (AI hub > Models > Catalog: 142 models of three sources, the validated models of Red Hat
+AI among them), with a PostgreSQL of its own that stayed `Pending` (`Insufficient cpu`): the requests of spoke03
+were at 96 %. spoke03 went from 28 to 32 vCPU (`lab/terraform/spoke/spoke03.tfvars`; `virsh setvcpus --config`,
+then a stop and start of the VM: the node `Ready` 1.5 minutes after the start, its models back by themselves) and
+the catalog started. Neither model of this part is in the catalog: no SmolLM2, and of E5 only
+`RedHatAI/multilingual-e5-large`.
+
+**The pipeline registers what it serves.** A step `register-model` (after `copy-to-s3` and `package-oci`): a
+registered model per Hugging Face model, a version per revision, the copy in the bucket as its artifact, the image
+(by digest), the `hf://` URI and the manifest as properties of the version. `run.sh` passes the URL of the registry
+and binds the Role `registry-user-model-registry` to the service account of the steps
+([registry-access.yaml](demos/model-serving/registry-access.yaml)). The step calls the Route of the registry, not
+its Service: the NetworkPolicy the operator puts in front of the registry lets in the ingress and the namespaces
+of OpenShift AI, not a data science project. Measured: registered in 30 s, the run of 11 steps `SUCCEEDED`.
+
+**The dashboard deploys a registered version.** AI hub > Models > Registry > `smollm2-360m-instruct` > version
+`a10cc1512eab` (the properties written by the pipeline, the model location read from the artifact) > Deploy >
+project `model-serving`: the dashboard matches the artifact with the S3 connection of the project (same endpoint,
+bucket and region: the artifact URI is `s3://<bucket>/<path>?endpoint=...&defaultRegion=...`) and opens the wizard
+with the connection and the path filled in. The deployment carries the labels `modelregistry.opendatahub.io/
+registered-model-id` and `model-version-id`, and appears in the Deployments tab of the version. Ready in 113 s.
+
+[![Deploy a version of the model registry](../docs/images/openshift-ai/23-wui-4-registry.png)](../docs/videos/23-wui-4-registry.webm)
+
+*[23-wui-4-registry.webm](../docs/videos/23-wui-4-registry.webm) (`node record-wui.js registry`)*
+
 ### How it works: one runtime, three ways to fill /mnt/models
 
 vLLM reads the model from `/mnt/models`; KServe fills it before the runtime starts, and the runtime does not know from
@@ -3998,4 +4027,6 @@ The checks of `inspect-model` are the policy of the platform, written as code: w
 | An embedding model answers, but its vectors are not those of the model | The copy kept the files at the top of the repository only: `1_Pooling/config.json` (the pooling of a sentence-transformers model) was left out, and vLLM pools its own way | Keep `1_Pooling/config.json` (pipeline filter, chart patterns, copy Job walking the folders) |
 | vLLM exits at startup: `Available memory on node 0 (1.36/4.0 GiB) on startup is less than desired CPU memory utilization (0.5, 2.0 GiB)` | On CPU, `--gpu-memory-utilization` is the share of the container memory vLLM reserves, checked against what is free once it runs | A smaller share for an embedding model (0.25 of 6 GiB): `memoryUtilization` in the model file |
 | The switch of the ApplicationSet to `main` after the merge deleted the Application and its project | The repo-server still had `main` before the merge: the git generator found no model file | Wait until Argo CD shows the merge commit (Step 75); the Application came back by itself 3 minutes later |
+| `register-model` fails: `ConnectTimeoutError` to `model-registry.rhoai-model-registries.svc:8443` | The NetworkPolicy of the operator lets the ingress and the namespaces of OpenShift AI (`opendatahub.io/generated-namespace`) reach the registry, not a data science project | Through the Route of the registry (as the dashboard), the token of the service account and the Role `registry-user-<registry>` |
+| The model catalog shows nothing; `model-catalog-postgres` `Pending`: `Insufficient cpu` | The catalog comes with the registry, its database requests 0.25 CPU; the requests of spoke03 were at 96 % | More CPU for the node (spoke03 to 32 vCPU), or less requested elsewhere |
 | `helm` not on the hosts | Not installed (and not to be downloaded on them) | Render with the Helm of the repo-server of Argo CD of the hub (`oc exec ... helm template`), as Argo CD does |

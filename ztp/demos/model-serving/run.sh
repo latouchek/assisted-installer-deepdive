@@ -46,6 +46,12 @@ step() {
 step "1. Project $NS: bucket, S3 connection, vLLM CPU runtime, pipeline server, images"
 S3_ROUTE=$(oc -n openshift-storage get route s3 -o jsonpath='{.spec.host}')    # object store of the pipeline server
 oc kustomize "$HERE" | sed "s/S3_ROUTE_HOST/$S3_ROUTE/" | oc apply --server-side --force-conflicts -f -
+# The model registry (policy sno-rhoai-model-registry): the pipeline registers what it serves, if there is one
+REGISTRY=""
+if oc -n rhoai-model-registries get modelregistry model-registry >/dev/null 2>&1; then
+  oc apply --server-side --force-conflicts -f "$HERE/registry-access.yaml"
+  REGISTRY=https://$(oc -n rhoai-model-registries get route -l app=model-registry -o jsonpath='{.items[0].spec.host}')
+fi
 oc -n $NS wait job/s3-connection --for=condition=complete --timeout=10m
 echo "waiting for the image model-pipeline-base (OpenShift Builds)"
 until oc -n $NS get istag model-pipeline-base:latest >/dev/null 2>&1; do
@@ -56,6 +62,10 @@ done
 oc -n $NS wait dspa/dspa --for=condition=Ready --timeout=15m
 oc -n $NS get servingruntime,dspa,istag
 
+# The registry found above, unless the command line gives registry_url
+if [ -n "$REGISTRY" ] && ! printf '%s\n' "${PARAMS[@]}" | grep -q '^registry_url='; then
+  ARGS=$(python3 -c 'import json,sys; a=json.loads(sys.argv[1]); a["registry_url"]=sys.argv[2]; print(json.dumps(a))' "$ARGS" "$REGISTRY")
+fi
 step "2. Pipeline serve-any-model ($ARGS)"
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT; chmod 700 "$WORK"
 API=$(oc whoami --show-server)

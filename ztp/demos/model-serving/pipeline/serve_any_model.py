@@ -7,6 +7,7 @@ sources with the same runtime (vLLM CPU), then tests and compares the three endp
     inspect-model --+-----------------------------------> deploy (hf://)  --> test --+
                     +--> copy-to-s3 --+-----------------> deploy (s3://)  --> test --+--> compare
                                       +--> package-oci -> deploy (oci://) --> test --+
+                                                     +-> register-model (model registry of OpenShift AI)
 
 1. inspect-model  model card and files through the Hugging Face API; pins the revision (commit) used by every
                   later step; refuses what the platform should not run: gated or private model, no safetensors
@@ -26,6 +27,8 @@ sources with the same runtime (vLLM CPU), then tests and compares the three endp
 5. test (x3)      the OpenAI API of each endpoint: /v1/models, then a chat completion (or an embedding):
                   latency, tokens per second, the answer.
 6. compare        one table: source, URI, time to Ready, latency, tokens per second, answer.
+7. register-model the model registry of OpenShift AI (policy sno-rhoai-model-registry): the model, a version per
+                  revision, the copy in the bucket as its artifact; the dashboard deploys a version from there.
 
 Compile:  python3 serve_any_model.py   -> serve_any_model.yaml (run.sh uploads it; or "Import pipeline" in the
           dashboard). Needs pip install kfp==2.18.3 kfp-kubernetes.
@@ -265,6 +268,85 @@ The image can be signed, scanned, mirrored to a disconnected registry and is cac
 
 
 @dsl.component(base_image=BASE_IMAGE, install_kfp_package=False)
+def register_model(model_id: str, commit: str, name: str, task: str, path: str, oci_uri: str, registry_url: str,
+                   report: dsl.Output[dsl.Markdown]):
+    """The model in the model registry of OpenShift AI: a registered model per Hugging Face model, a version per
+    revision, the copy in the bucket as its artifact (the dashboard deploys it with the S3 connection of the project),
+    the image and the Hugging Face URI as properties. Idempotent: an existing model or version is reused. Skipped on a
+    cluster without a registry."""
+    import os
+    import urllib.parse
+
+    import requests
+
+    if not registry_url:
+        with open(report.path, "w") as f:
+            f.write("# Model registry\n\nNo registry (parameter registry_url empty): skipped.\n")
+        print("no model registry: skipped")
+        return
+    # Through the Route of the registry, as the dashboard: the NetworkPolicy of the operator lets the ingress and the
+    # namespaces of OpenShift AI reach its Service, not a data science project. The Route is signed by the ingress CA
+    # (in the ca.crt of the service account); kube-rbac-proxy checks the token (Role registry-user-<registry>).
+    api = registry_url.rstrip("/") + "/api/model_registry/v1alpha3"
+    reg = requests.Session()
+    reg.trust_env = False      # the CA bundle of the launcher would replace the one below
+    reg.verify = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+    reg.headers["Authorization"] = "Bearer " + open("/var/run/secrets/kubernetes.io/serviceaccount/token").read()
+
+    def props(**kv):
+        return {k: {"string_value": str(v), "metadataType": "MetadataStringValue"} for k, v in kv.items()}
+
+    def find(kind, **params):
+        r = reg.get(f"{api}/{kind}", params=params, timeout=30)
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+        return r.json()
+
+    def create(kind, body):
+        r = reg.post(f"{api}/{kind}", json=body, timeout=30)
+        if not r.ok:
+            raise SystemExit(f"POST {kind}: {r.status_code} {r.text[:500]}")
+        return r.json()
+
+    ns = open("/var/run/secrets/kubernetes.io/serviceaccount/namespace").read()
+    bucket = os.environ["AWS_S3_BUCKET"]
+    endpoint = os.environ["AWS_S3_ENDPOINT"]
+    model = find("registered_model", name=name) or create("registered_models", {
+        "name": name, "owner": f"pipeline serve-any-model ({ns})",
+        "description": f"{model_id} of Hugging Face, checked and copied by the pipeline serve-any-model",
+        "customProperties": props(source=f"https://huggingface.co/{model_id}", task=task)})
+    version_name = commit[:12]
+    version = find("model_version", name=version_name, parentResourceId=model["id"]) or create("model_versions", {
+        "name": version_name, "registeredModelId": model["id"], "author": f"pipeline serve-any-model ({ns})",
+        "description": f"Revision {commit} of {model_id}",
+        "customProperties": props(revision=commit, manifest=f"s3://{bucket}/{path}/manifest.json",
+                                  oci_image=oci_uri, huggingface_uri=f"hf://{model_id}:{commit}")})
+    # The URI form the dashboard maps to the S3 connection of the project (same endpoint, bucket and region)
+    uri = (f"s3://{bucket}/{path}?" +
+           urllib.parse.urlencode({"endpoint": endpoint, "defaultRegion": "us-east-1"}))
+    artifacts = reg.get(f"{api}/model_versions/{version['id']}/artifacts", timeout=30).json().get("items", [])
+    artifact = next((a for a in artifacts if a.get("uri") == uri), None) or create(
+        f"model_versions/{version['id']}/artifacts", {
+            "artifactType": "model-artifact", "name": f"{name}-{version_name}", "uri": uri,
+            "modelFormatName": "vLLM", "modelFormatVersion": "1", "storageKey": "s3-model-serving",
+            "storagePath": path, "description": "The copy in the bucket of the project (SHA-256 in manifest.json)"})
+    with open(report.path, "w") as f:
+        f.write(f"""# Model registry
+
+| | |
+| --- | --- |
+| Registered model | `{model['name']}` (id {model['id']}) |
+| Version | `{version['name']}` (id {version['id']}), revision `{commit}` |
+| Artifact | `{artifact['uri']}` |
+| Also | image `{oci_uri}`, `hf://{model_id}:{commit}` (properties of the version) |
+
+In the dashboard: AI hub > Models > Registry > `{model['name']}` > version `{version['name']}` > Deploy.
+""")
+    print(open(report.path).read())
+
+
+@dsl.component(base_image=BASE_IMAGE, install_kfp_package=False)
 def deploy_model(model_id: str, commit: str, name: str, source: str, location: str, task: str,
                  max_model_len: int, cores: str) -> NamedTuple("Deployment", isvc=str, uri=str, url=str,
                                                                ready_seconds=float):
@@ -439,7 +521,8 @@ def serve_any_model(model_id: str = "HuggingFaceTB/SmolLM2-360M-Instruct",
                     revision: str = "main",
                     name: str = "",
                     question: str = "In two sentences, what is Kubernetes?",
-                    max_size_gb: float = 4.0):
+                    max_size_gb: float = 4.0,
+                    registry_url: str = ""):
     model = inspect_model(model_id=model_id, revision=revision, name=name, max_size_gb=max_size_gb)
     model.set_display_name("inspect-model")
     commit, short, task = model.outputs["commit"], model.outputs["name"], model.outputs["task"]
@@ -449,13 +532,17 @@ def serve_any_model(model_id: str = "HuggingFaceTB/SmolLM2-360M-Instruct",
     copy.set_display_name("copy-to-s3")
     package = package_oci(model_id=model_id, commit=commit, name=short, path=copy.outputs["path"])
     package.set_display_name("package-oci")
+    register = register_model(model_id=model_id, commit=commit, name=short, task=task, path=copy.outputs["path"],
+                              oci_uri=package.outputs["uri"], registry_url=registry_url)
+    register.set_display_name("register-model")
+    kubernetes.use_secret_as_env(register, secret_name=S3_SECRET, secret_key_to_env=S3_ENV)
     for task_ in (copy, package):
         kubernetes.use_secret_as_env(task_, secret_name=S3_SECRET, secret_key_to_env=S3_ENV)
         # A request as small as the work is idle most of the time (waiting for the network or the build): without
         # it the request is the limit, and these steps keep 2 CPU from the deployments
         task_.set_cpu_request("250m").set_cpu_limit("2").set_memory_request("1Gi").set_memory_limit("4Gi")
 
-    results, steps = {}, [model, copy, package]
+    results, steps = {}, [model, copy, package, register]
     for source, location, cores in (("hf", "", "16-19"),
                                     ("s3", copy.outputs["path"], "20-23"),
                                     ("oci", package.outputs["uri"], "24-27")):

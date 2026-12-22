@@ -9,6 +9,7 @@
 //   deploy-s3    Deploy model, location Existing connection s3-model-serving + the path of the copy in the bucket
 //   deploy-oci   Deploy model, location URI oci://<internal registry>/model-serving/modelcar:<name>-<revision>
 //   playground   Gen AI studio: the deployments as AI asset endpoints, a question in the Playground
+//   registry     AI hub > Models > Registry: the version the pipeline registered, Deploy (needs Step 76)
 //   pipeline     Develop & train > Pipelines > Runs: the graph of the last run of serve-any-model, its reports
 // Needs the project model-serving (run.sh step 1) and, for s3 and oci, the copy and the image made by the pipeline
 // (run.sh step 2: models/smollm2-360m-instruct/<revision> in the bucket, modelcar:<name>-<revision> in the registry).
@@ -112,6 +113,64 @@ async function runtime(b) {
   await r.done();
 }
 
+// Pages 2 to 4 of the wizard "Deploy model", then the list of the deployments until the new one is started: the same
+// for every source (and for a version of the model registry)
+async function finishWizard(p, name, description, cores, source) {
+  // 2. Model deployment: name, KServe inference service, a small CPU profile, the runtime of the admin
+  await p.fill('#model-deployment-name', name);
+  await p.fill('#model-deployment-description', description);
+  await p.click('#deployment-method-legacy'); await pause(p, 800);
+  await choose(p, p.locator('[data-testid=hardware-profile-selection-toggle]'), 'CPU - small model');
+  // The profile sets the limits equal to the requests (half a CPU): raise the limits to 4 CPU and 6 GiB, as in the
+  // pipeline and Git versions. Fields in order: CPU requests, CPU limits, memory requests, memory limits.
+  await p.click('button:has-text("Customize resource requests and limits")'); await pause(p, 1000);
+  const amounts = p.locator('input[aria-label=Input]'), units = p.locator('[data-testid=value-unit-select]');
+  await choose(p, units.nth(1), 'Cores'); await amounts.nth(1).fill('4');      // the unit first: no 4 millicores
+  await amounts.nth(3).fill('6'); await pause(p, 1000);
+  await p.click('#horizontal-inline-radio-02'); await pause(p, 800);         // manual selection of the runtime
+  await choose(p, p.locator('[data-testid=serving-runtime-template-selection-toggle]'), RUNTIME);
+  await pause(p, 1500);
+  await p.click('button:has-text("Next")'); await pause(p, 3000);
+
+  // 3. Advanced settings: Playground, external route without token (lab), the arguments of vLLM, its cores
+  await p.check('#save-as-ai-asset-checkbox'); await pause(p, 600);
+  await p.fill('#use-case-input', `chat - ${MODEL} from ${source}`).catch(() => {});
+  await p.check('#alt-form-checkbox-route'); await pause(p, 600);
+  if (await p.isChecked('#alt-form-checkbox-auth')) await p.uncheck('#alt-form-checkbox-auth');
+  await p.fill('#runtime-args-textarea', '--max-model-len=4096\n--dtype=bfloat16\n--gpu-memory-utilization=0.5');
+  await p.check('#env-vars-checkbox'); await pause(p, 800);
+  await p.click('button:has-text("Add variable")'); await pause(p, 1000);
+  if (process.env.DEBUG) console.log('ENV INPUTS', await p.locator('input').evaluateAll(es => es.map(e => `id=${e.id} aria=${e.getAttribute('aria-label')} ph=${e.placeholder}`)));
+  const envName = p.locator('input[aria-label*="name" i], input[placeholder*="name" i], input[id*="env" i][id*="name" i]').last();
+  const envValue = p.locator('input[aria-label*="value" i], input[placeholder*="value" i], input[id*="env" i][id*="value" i]').last();
+  await envName.fill('VLLM_CPU_OMP_THREADS_BIND'); await envValue.fill(cores); await pause(p, 800);
+  await p.check('#deployment-strategy-recreate'); await pause(p, 1500);
+  if (process.env.DEBUG) await p.screenshot({ path: path.join(OUT, `debug-advanced-${source}.png`), fullPage: true });
+  await p.click('button:has-text("Next")'); await pause(p, 4000);
+
+  // 4. Review, deploy, then wait on the list of the deployments until it is started
+  if (process.env.DEBUG) await p.screenshot({ path: path.join(OUT, `debug-review-${source}.png`), fullPage: true });
+  await p.mouse.wheel(0, 800); await pause(p, 2000);
+  if (process.env.DEBUG) console.log('REVIEW BUTTONS', await p.locator('button:visible').evaluateAll(es => es.map(e => `${e.innerText.trim()}|${e.dataset.testid}|disabled=${e.disabled}`).filter(t => !t.startsWith('|'))));
+  if (process.env.STOP_BEFORE_DEPLOY) return;
+  await p.click('[data-testid=wizard-submit-button]');                // "Deploy model"; the list page has another one
+  await pause(p, 8000);
+  await p.goto(`${DASHBOARD}/projects/${PROJECT}?section=model-server`, { waitUntil: 'load' });
+  const row = p.locator('tr', { hasText: name });
+  for (let i = 0; ; i++) {                                             // up to 15 minutes (hf downloads 5 GB)
+    await pause(p, 10000);
+    if (i === 3 && !(await row.count())) throw new Error(`${name} is not in the list of the deployments`);
+    const text = (await row.first().innerText().catch(() => '')).replace(/\s+/g, ' ');
+    if (process.env.DEBUG && i % 6 === 0) console.log(`${name}: ${text.slice(0, 160)}`);
+    if (/Started|Running|Ready/.test(text) && !/Starting/.test(text)) break;
+    if (/Failed/.test(text) || i >= 90) throw new Error(`${name}: ${text.slice(0, 300)}`);
+    if (i % 6 === 5) await p.reload({ waitUntil: 'load' });
+  }
+  await pause(p, 3000);
+  const endpoint = row.first().locator('button:has-text("Internal and external endpoint"), button:has-text("endpoint")');
+  if (await endpoint.count()) { await endpoint.first().click(); await pause(p, 5000); }
+}
+
 // One deployment through the wizard "Deploy model", from one source
 async function deploy(b, source) {
   const s = SOURCES[source];
@@ -138,59 +197,35 @@ async function deploy(b, source) {
   await pause(p, 1500);
   await p.click('button:has-text("Next")'); await pause(p, 3000);
 
-  // 2. Model deployment: name, KServe inference service, a small CPU profile, the runtime of the admin
-  await p.fill('#model-deployment-name', name);
-  await p.fill('#model-deployment-description', s.description);
-  await p.click('#deployment-method-legacy'); await pause(p, 800);
-  await choose(p, p.locator('[data-testid=hardware-profile-selection-toggle]'), 'CPU - small model');
-  // The profile sets the limits equal to the requests (half a CPU): raise the limits to 4 CPU and 6 GiB, as in the
-  // pipeline and Git versions. Fields in order: CPU requests, CPU limits, memory requests, memory limits.
-  await p.click('button:has-text("Customize resource requests and limits")'); await pause(p, 1000);
-  const amounts = p.locator('input[aria-label=Input]'), units = p.locator('[data-testid=value-unit-select]');
-  await choose(p, units.nth(1), 'Cores'); await amounts.nth(1).fill('4');      // the unit first: no 4 millicores
-  await amounts.nth(3).fill('6'); await pause(p, 1000);
-  await p.click('#horizontal-inline-radio-02'); await pause(p, 800);         // manual selection of the runtime
-  await choose(p, p.locator('[data-testid=serving-runtime-template-selection-toggle]'), RUNTIME);
-  await pause(p, 1500);
+  await finishWizard(p, name, s.description, s.cores, source);
+  await r.done();
+}
+
+// The model registry (README part 23, Step 76): the model the pipeline registered, its version (revision, manifest,
+// image, Hugging Face URI), Deploy: the dashboard matches the artifact with the S3 connection of the project
+async function registry(b) {
+  const name = 'smollm2-ui-registry';
+  const r = await recorded(b, '23-wui-4-registry');
+  const p = r.page;
+  await p.goto(`${DASHBOARD}/ai-hub/models/registry/model-registry`, { waitUntil: 'load' }); await pause(p, 6000);
+  await p.getByText('smollm2-360m-instruct', { exact: true }).first().click(); await pause(p, 4000);
+  await p.getByText(REVISION.slice(0, 12), { exact: true }).first().click(); await pause(p, 4000);
+  await p.mouse.move(900, 600); await p.mouse.wheel(0, 500); await pause(p, 4000);   // properties, model location
+  await p.mouse.wheel(0, -500); await pause(p, 1500);
+  await p.locator('main button').filter({ hasText: /^Deploy$/ }).first().click(); await pause(p, 3000);
+  const dlg = p.locator('[role=dialog]');
+  await choose(p, dlg.locator('.pf-v6-c-menu-toggle:has-text("Select target project")'), PROJECT);
+  await pause(p, 3000);                                                      // the connection is matched by itself
+  await dlg.locator('button').filter({ hasText: /^Deploy$/ }).click(); await pause(p, 5000);
+  // The wizard opens on the model details: the connection and the path of the registered artifact are filled in
+  await choose(p, p.locator('.pf-v6-c-menu-toggle:has-text("Select model type")'), 'Generative'); await pause(p, 1500);
   await p.click('button:has-text("Next")'); await pause(p, 3000);
-
-  // 3. Advanced settings: Playground, external route without token (lab), the arguments of vLLM, its cores
-  await p.check('#save-as-ai-asset-checkbox'); await pause(p, 600);
-  await p.fill('#use-case-input', `chat - ${MODEL} from ${source}`).catch(() => {});
-  await p.check('#alt-form-checkbox-route'); await pause(p, 600);
-  if (await p.isChecked('#alt-form-checkbox-auth')) await p.uncheck('#alt-form-checkbox-auth');
-  await p.fill('#runtime-args-textarea', '--max-model-len=4096\n--dtype=bfloat16\n--gpu-memory-utilization=0.5');
-  await p.check('#env-vars-checkbox'); await pause(p, 800);
-  await p.click('button:has-text("Add variable")'); await pause(p, 1000);
-  if (process.env.DEBUG) console.log('ENV INPUTS', await p.locator('input').evaluateAll(es => es.map(e => `id=${e.id} aria=${e.getAttribute('aria-label')} ph=${e.placeholder}`)));
-  const envName = p.locator('input[aria-label*="name" i], input[placeholder*="name" i], input[id*="env" i][id*="name" i]').last();
-  const envValue = p.locator('input[aria-label*="value" i], input[placeholder*="value" i], input[id*="env" i][id*="value" i]').last();
-  await envName.fill('VLLM_CPU_OMP_THREADS_BIND'); await envValue.fill(s.cores); await pause(p, 800);
-  await p.check('#deployment-strategy-recreate'); await pause(p, 1500);
-  if (process.env.DEBUG) await p.screenshot({ path: path.join(OUT, `debug-advanced-${source}.png`), fullPage: true });
-  await p.click('button:has-text("Next")'); await pause(p, 4000);
-
-  // 4. Review, deploy, then wait on the list of the deployments until it is started
-  if (process.env.DEBUG) await p.screenshot({ path: path.join(OUT, `debug-review-${source}.png`), fullPage: true });
-  await p.mouse.wheel(0, 800); await pause(p, 2000);
-  if (process.env.DEBUG) console.log('REVIEW BUTTONS', await p.locator('button:visible').evaluateAll(es => es.map(e => `${e.innerText.trim()}|${e.dataset.testid}|disabled=${e.disabled}`).filter(t => !t.startsWith('|'))));
-  if (process.env.STOP_BEFORE_DEPLOY) return;
-  await p.click('[data-testid=wizard-submit-button]');                // "Deploy model"; the list page has another one
-  await pause(p, 8000);
-  await p.goto(`${DASHBOARD}/projects/${PROJECT}?section=model-server`, { waitUntil: 'load' });
-  const row = p.locator('tr', { hasText: name });
-  for (let i = 0; ; i++) {                                             // up to 15 minutes (hf downloads 5 GB)
-    await pause(p, 10000);
-    if (i === 3 && !(await row.count())) throw new Error(`${name} is not in the list of the deployments`);
-    const text = (await row.first().innerText().catch(() => '')).replace(/\s+/g, ' ');
-    if (process.env.DEBUG && i % 6 === 0) console.log(`${name}: ${text.slice(0, 160)}`);
-    if (/Started|Running|Ready/.test(text) && !/Starting/.test(text)) break;
-    if (/Failed/.test(text) || i >= 90) throw new Error(`${name}: ${text.slice(0, 300)}`);
-    if (i % 6 === 5) await p.reload({ waitUntil: 'load' });
-  }
-  await pause(p, 3000);
-  const endpoint = row.first().locator('button:has-text("Internal and external endpoint"), button:has-text("endpoint")');
-  if (await endpoint.count()) { await endpoint.first().click(); await pause(p, 5000); }
+  await finishWizard(p, name, `${MODEL} version ${REVISION.slice(0, 12)} of the model registry`, '28-31', 'registry');
+  // Back to the version: its Deployments tab lists the new one
+  await p.goto(`${DASHBOARD}/ai-hub/models/registry/model-registry`, { waitUntil: 'load' }); await pause(p, 5000);
+  await p.getByText('smollm2-360m-instruct', { exact: true }).first().click(); await pause(p, 3000);
+  await p.getByText(REVISION.slice(0, 12), { exact: true }).first().click(); await pause(p, 3000);
+  await p.locator('[role=tab]').filter({ hasText: /^Deployments$/ }).last().click(); await pause(p, 6000);
   await r.done();
 }
 
@@ -280,6 +315,7 @@ async function pipeline(b) {
     else if (step === 'runtime') await runtime(b);
     else if (step.startsWith('deploy-') && SOURCES[step.slice(7)]) await deploy(b, step.slice(7));
     else if (step === 'playground') await playground(b);
+    else if (step === 'registry') await registry(b);
     else if (step === 'pipeline') await pipeline(b);
     else throw new Error(`unknown step ${step}`);
   } finally { await b.close(); }

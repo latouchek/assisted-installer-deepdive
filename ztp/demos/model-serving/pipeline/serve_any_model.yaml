@@ -6,6 +6,7 @@
 #    model_id: str [Default: 'HuggingFaceTB/SmolLM2-360M-Instruct']
 #    name: str [Default: '']
 #    question: str [Default: 'In two sentences, what is Kubernetes?']
+#    registry_url: str [Default: '']
 #    revision: str [Default: 'main']
 components:
   comp-compare:
@@ -193,6 +194,30 @@ components:
       parameters:
         uri:
           parameterType: STRING
+  comp-register-model:
+    executorLabel: exec-register-model
+    inputDefinitions:
+      parameters:
+        commit:
+          parameterType: STRING
+        model_id:
+          parameterType: STRING
+        name:
+          parameterType: STRING
+        oci_uri:
+          parameterType: STRING
+        path:
+          parameterType: STRING
+        registry_url:
+          parameterType: STRING
+        task:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        report:
+          artifactType:
+            schemaTitle: system.Markdown
+            schemaVersion: 0.0.1
   comp-test-model:
     executorLabel: exec-test-model
     inputDefinitions:
@@ -847,6 +872,87 @@ deploymentSpec:
           resourceCpuRequest: 250m
           resourceMemoryLimit: 4Gi
           resourceMemoryRequest: 1Gi
+    exec-register-model:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - register_model
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef register_model(model_id: str, commit: str, name: str, task: str,\
+          \ path: str, oci_uri: str, registry_url: str,\n                   report:\
+          \ dsl.Output[dsl.Markdown]):\n    \"\"\"The model in the model registry\
+          \ of OpenShift AI: a registered model per Hugging Face model, a version\
+          \ per\n    revision, the copy in the bucket as its artifact (the dashboard\
+          \ deploys it with the S3 connection of the project),\n    the image and\
+          \ the Hugging Face URI as properties. Idempotent: an existing model or version\
+          \ is reused. Skipped on a\n    cluster without a registry.\"\"\"\n    import\
+          \ os\n    import urllib.parse\n\n    import requests\n\n    if not registry_url:\n\
+          \        with open(report.path, \"w\") as f:\n            f.write(\"# Model\
+          \ registry\\n\\nNo registry (parameter registry_url empty): skipped.\\n\"\
+          )\n        print(\"no model registry: skipped\")\n        return\n    #\
+          \ Through the Route of the registry, as the dashboard: the NetworkPolicy\
+          \ of the operator lets the ingress and the\n    # namespaces of OpenShift\
+          \ AI reach its Service, not a data science project. The Route is signed\
+          \ by the ingress CA\n    # (in the ca.crt of the service account); kube-rbac-proxy\
+          \ checks the token (Role registry-user-<registry>).\n    api = registry_url.rstrip(\"\
+          /\") + \"/api/model_registry/v1alpha3\"\n    reg = requests.Session()\n\
+          \    reg.trust_env = False      # the CA bundle of the launcher would replace\
+          \ the one below\n    reg.verify = \"/var/run/secrets/kubernetes.io/serviceaccount/ca.crt\"\
+          \n    reg.headers[\"Authorization\"] = \"Bearer \" + open(\"/var/run/secrets/kubernetes.io/serviceaccount/token\"\
+          ).read()\n\n    def props(**kv):\n        return {k: {\"string_value\":\
+          \ str(v), \"metadataType\": \"MetadataStringValue\"} for k, v in kv.items()}\n\
+          \n    def find(kind, **params):\n        r = reg.get(f\"{api}/{kind}\",\
+          \ params=params, timeout=30)\n        if r.status_code == 404:\n       \
+          \     return None\n        r.raise_for_status()\n        return r.json()\n\
+          \n    def create(kind, body):\n        r = reg.post(f\"{api}/{kind}\", json=body,\
+          \ timeout=30)\n        if not r.ok:\n            raise SystemExit(f\"POST\
+          \ {kind}: {r.status_code} {r.text[:500]}\")\n        return r.json()\n\n\
+          \    ns = open(\"/var/run/secrets/kubernetes.io/serviceaccount/namespace\"\
+          ).read()\n    bucket = os.environ[\"AWS_S3_BUCKET\"]\n    endpoint = os.environ[\"\
+          AWS_S3_ENDPOINT\"]\n    model = find(\"registered_model\", name=name) or\
+          \ create(\"registered_models\", {\n        \"name\": name, \"owner\": f\"\
+          pipeline serve-any-model ({ns})\",\n        \"description\": f\"{model_id}\
+          \ of Hugging Face, checked and copied by the pipeline serve-any-model\"\
+          ,\n        \"customProperties\": props(source=f\"https://huggingface.co/{model_id}\"\
+          , task=task)})\n    version_name = commit[:12]\n    version = find(\"model_version\"\
+          , name=version_name, parentResourceId=model[\"id\"]) or create(\"model_versions\"\
+          , {\n        \"name\": version_name, \"registeredModelId\": model[\"id\"\
+          ], \"author\": f\"pipeline serve-any-model ({ns})\",\n        \"description\"\
+          : f\"Revision {commit} of {model_id}\",\n        \"customProperties\": props(revision=commit,\
+          \ manifest=f\"s3://{bucket}/{path}/manifest.json\",\n                  \
+          \                oci_image=oci_uri, huggingface_uri=f\"hf://{model_id}:{commit}\"\
+          )})\n    # The URI form the dashboard maps to the S3 connection of the project\
+          \ (same endpoint, bucket and region)\n    uri = (f\"s3://{bucket}/{path}?\"\
+          \ +\n           urllib.parse.urlencode({\"endpoint\": endpoint, \"defaultRegion\"\
+          : \"us-east-1\"}))\n    artifacts = reg.get(f\"{api}/model_versions/{version['id']}/artifacts\"\
+          , timeout=30).json().get(\"items\", [])\n    artifact = next((a for a in\
+          \ artifacts if a.get(\"uri\") == uri), None) or create(\n        f\"model_versions/{version['id']}/artifacts\"\
+          , {\n            \"artifactType\": \"model-artifact\", \"name\": f\"{name}-{version_name}\"\
+          , \"uri\": uri,\n            \"modelFormatName\": \"vLLM\", \"modelFormatVersion\"\
+          : \"1\", \"storageKey\": \"s3-model-serving\",\n            \"storagePath\"\
+          : path, \"description\": \"The copy in the bucket of the project (SHA-256\
+          \ in manifest.json)\"})\n    with open(report.path, \"w\") as f:\n     \
+          \   f.write(f\"\"\"# Model registry\n\n| | |\n| --- | --- |\n| Registered\
+          \ model | `{model['name']}` (id {model['id']}) |\n| Version | `{version['name']}`\
+          \ (id {version['id']}), revision `{commit}` |\n| Artifact | `{artifact['uri']}`\
+          \ |\n| Also | image `{oci_uri}`, `hf://{model_id}:{commit}` (properties\
+          \ of the version) |\n\nIn the dashboard: AI hub > Models > Registry > `{model['name']}`\
+          \ > version `{version['name']}` > Deploy.\n\"\"\")\n    print(open(report.path).read())\n\
+          \n"
+        image: image-registry.openshift-image-registry.svc:5000/model-serving/model-pipeline-base:latest
     exec-test-model:
       container:
         args:
@@ -1218,6 +1324,42 @@ root:
                 producerTask: copy-to-s3
         taskInfo:
           name: package-oci
+      register-model:
+        cachingOptions: {}
+        componentRef:
+          name: comp-register-model
+        dependentTasks:
+        - copy-to-s3
+        - inspect-model
+        - package-oci
+        inputs:
+          parameters:
+            commit:
+              taskOutputParameter:
+                outputParameterKey: commit
+                producerTask: inspect-model
+            model_id:
+              componentInputParameter: model_id
+            name:
+              taskOutputParameter:
+                outputParameterKey: name
+                producerTask: inspect-model
+            oci_uri:
+              taskOutputParameter:
+                outputParameterKey: uri
+                producerTask: package-oci
+            path:
+              taskOutputParameter:
+                outputParameterKey: path
+                producerTask: copy-to-s3
+            registry_url:
+              componentInputParameter: registry_url
+            task:
+              taskOutputParameter:
+                outputParameterKey: task
+                producerTask: inspect-model
+        taskInfo:
+          name: register-model
       test-model:
         cachingOptions: {}
         componentRef:
@@ -1344,6 +1486,10 @@ root:
         defaultValue: In two sentences, what is Kubernetes?
         isOptional: true
         parameterType: STRING
+      registry_url:
+        defaultValue: ''
+        isOptional: true
+        parameterType: STRING
       revision:
         defaultValue: main
         isOptional: true
@@ -1372,6 +1518,22 @@ platforms:
               runtimeValue:
                 constant: s3-model-serving
         exec-package-oci:
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            - envVar: AWS_S3_ENDPOINT
+              secretKey: AWS_S3_ENDPOINT
+            - envVar: AWS_S3_BUCKET
+              secretKey: AWS_S3_BUCKET
+            optional: false
+            secretName: s3-model-serving
+            secretNameParameter:
+              runtimeValue:
+                constant: s3-model-serving
+        exec-register-model:
           secretAsEnv:
           - keyToEnv:
             - envVar: AWS_ACCESS_KEY_ID
