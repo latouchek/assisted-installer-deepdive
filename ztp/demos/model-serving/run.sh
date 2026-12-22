@@ -44,7 +44,8 @@ step() {
 }
 
 step "1. Project $NS: bucket, S3 connection, vLLM CPU runtime, pipeline server, images"
-oc kustomize "$HERE" | oc apply --server-side --force-conflicts -f -
+S3_ROUTE=$(oc -n openshift-storage get route s3 -o jsonpath='{.spec.host}')    # object store of the pipeline server
+oc kustomize "$HERE" | sed "s/S3_ROUTE_HOST/$S3_ROUTE/" | oc apply --server-side --force-conflicts -f -
 oc -n $NS wait job/s3-connection --for=condition=complete --timeout=10m
 echo "waiting for the image model-pipeline-base (OpenShift Builds)"
 until oc -n $NS get istag model-pipeline-base:latest >/dev/null 2>&1; do

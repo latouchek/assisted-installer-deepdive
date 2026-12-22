@@ -1,5 +1,10 @@
 # Pipeline server of the project: runs the pipeline pipeline/serve_any_model.py, stores its artifacts (model
 # cards, reports, metrics) in the bucket of the project.
+# The object store is the S3 Route of ODF (https), not the Service s3.openshift-storage.svc: the dashboard shows an
+# artifact (Visualization) through a presigned URL on this host, which the browser must reach over https (an http URL
+# in the https dashboard is blocked as mixed content, and the Service is not reachable from outside the cluster).
+# S3_ROUTE_HOST is replaced by run.sh (oc -n openshift-storage get route s3). The ingress certificate of the Route is
+# signed by the CA in kube-root-ca.crt, a ConfigMap of every namespace: the pipeline server and its steps trust it.
 apiVersion: datasciencepipelinesapplications.opendatahub.io/v1
 kind: DataSciencePipelinesApplication
 metadata:
@@ -9,10 +14,13 @@ spec:
   apiServer:
     deploy: true
     enableSamplePipeline: false
+    cABundle:
+      configMapName: kube-root-ca.crt
+      configMapKey: ca.crt
   objectStorage:
     externalStorage:
-      host: s3.openshift-storage.svc
-      scheme: http
+      host: S3_ROUTE_HOST
+      scheme: https
       bucket: model-serving
       region: us-east-1
       s3CredentialsSecret:
