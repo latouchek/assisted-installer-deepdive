@@ -9,7 +9,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "1"
 spec:
-  generateBucketName: model-{{ .Values.name }}
+  generateBucketName: model-{{ .Values.model }}
   storageClassName: openshift-storage.noobaa.io
 ---
 apiVersion: v1

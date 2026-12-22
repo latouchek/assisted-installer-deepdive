@@ -8,6 +8,6 @@ metadata:
     opendatahub.io/dashboard: "true"
     {{- include "model.labels" . | nindent 4 }}
   annotations:
-    openshift.io/display-name: {{ .Values.displayName | default .Values.name | quote }}
+    openshift.io/display-name: {{ .Values.displayName | default .Values.model | quote }}
     openshift.io/description: "{{ .Values.modelId }} at {{ substr 0 12 .Values.revision }}, served from Git (README part 23)"
     argocd.argoproj.io/sync-wave: "0"

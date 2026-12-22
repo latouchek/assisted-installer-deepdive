@@ -16,7 +16,7 @@ spec:
         - name: test
           image: registry.access.redhat.com/ubi9/python-312:latest
           env:
-            - {name: DEPLOYMENTS, value: "{{ range $i, $s := .Values.sources }}{{ if $i }},{{ end }}{{ $.Values.name }}-{{ $s }}{{ end }}"}
+            - {name: DEPLOYMENTS, value: "{{ range $i, $s := .Values.sources }}{{ if $i }},{{ end }}{{ $.Values.model }}-{{ $s }}{{ end }}"}
             - {name: TASK, value: {{ .Values.task }}}
             - {name: QUESTION, value: {{ .Values.question | quote }}}
           resources:

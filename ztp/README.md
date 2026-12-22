@@ -3861,7 +3861,7 @@ For the platform team, a model is a file in Git, like a cluster (part 7) or a wo
 
 ```yaml
 # model-serving/models/smollm2.yaml
-name: smollm2
+model: smollm2                                        # not "name": the cluster has one (Troubleshooting)
 displayName: SmolLM2 360M Instruct
 modelId: HuggingFaceTB/SmolLM2-360M-Instruct
 revision: a10cc1512eabd3dde888204e902eca88bddb4951    # a commit, not a branch: Git says what runs
@@ -3873,7 +3873,7 @@ sources: [hf, s3, oci]
 The ApplicationSet `model-serving` ([deployment/model-serving.yaml](deployment/model-serving.yaml)) crosses the
 clusters of the Placement `model-serving` (label `ztp-model-serving: enabled`, in the ClusterInstance of spoke03) with
 these files: one Application per model and cluster, the chart [model-serving/chart](model-serving/chart) rendered with
-the file, in the project `model-<name>`. Its project `ztp-model-serving` allows namespaces `model-*` and the kinds of a
+the file, in the project `model-<model>`. Its project `ztp-model-serving` allows namespaces `model-*` and the kinds of a
 served model only. What the chart creates, by sync wave:
 
 | Wave | Objects |
@@ -3928,4 +3928,5 @@ The checks of `inspect-model` are the policy of the platform, written as code: w
 | The hardware profile cannot be chosen (one profile, 2 CPU by default); three deployments do not fit | The profile of the cluster starts at 1 CPU, 2 by default | A profile in the project (`CPU - small model`, 0.5 CPU) |
 | A deployment of the dashboard is slow, its pod limited to half a CPU | The hardware profile sets the limits equal to the requests | Customize resource requests and limits: limits 4 CPU, 6 GiB |
 | Location "OCI compliant registry" of the wizard asks for a `.dockerconfigjson` | It builds a pull secret from what is pasted | Location URI with `oci://`: the internal registry is pulled with the pull secret of the project |
+| ApplicationSet `model-serving` generates nothing: `found duplicate key name with different value, a: spoke03 ,b: smollm2` | The git generator merges the keys of the model file with the parameters of the cluster (matrix); both had `name` | The short name of a model is `model:` (part 22 uses `user:` for the same reason) |
 | `helm` not on the hosts | Not installed (and not to be downloaded on them) | Render with the Helm of the repo-server of Argo CD of the hub (`oc exec ... helm template`), as Argo CD does |

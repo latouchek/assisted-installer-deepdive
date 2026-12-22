@@ -5,7 +5,7 @@
 apiVersion: serving.kserve.io/v1beta1
 kind: InferenceService
 metadata:
-  name: {{ $root.Values.name }}-{{ $source }}
+  name: {{ $root.Values.model }}-{{ $source }}
   labels:
     opendatahub.io/dashboard: "true"
     opendatahub.io/genai-asset: "true"            # Gen AI Studio > AI asset endpoints
@@ -14,7 +14,7 @@ metadata:
     {{- include "model.labels" $root | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-wave: "5"
-    openshift.io/display-name: "{{ $root.Values.displayName | default $root.Values.name }} ({{ $source }})"
+    openshift.io/display-name: "{{ $root.Values.displayName | default $root.Values.model }} ({{ $source }})"
     openshift.io/description: "{{ $root.Values.modelId }} at {{ substr 0 12 $root.Values.revision }}, from {{ $source }}"
     opendatahub.io/genai-use-case: "{{ $root.Values.task }} - {{ $root.Values.modelId }} served from {{ $source }} (Git)"
     serving.kserve.io/deploymentMode: RawDeployment

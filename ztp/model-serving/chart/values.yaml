@@ -1,7 +1,9 @@
 # Defaults of a served model (README part 23). A file of ztp/model-serving/models/ sets at least name, modelId and
 # revision; the ApplicationSet model-serving (deployment/model-serving.yaml) deploys it on the clusters labelled
-# ztp-model-serving=enabled, in the data science project model-<name>.
-name: ""                  # short name: project model-<name>, deployments <name>-<source>
+# ztp-model-serving=enabled, in the data science project model-<model>.
+# The short name is "model", not "name": the git generator of the ApplicationSet merges the keys of the file with the
+# parameters of the cluster, which has a "name" (matrix: "duplicate key name with different value")
+model: ""                 # short name: project model-<model>, deployments <model>-<source>
 displayName: ""
 modelId: ""               # <org>/<model> on Hugging Face
 revision: ""              # a commit of the repository of the model (not a branch: Git must say what runs)
