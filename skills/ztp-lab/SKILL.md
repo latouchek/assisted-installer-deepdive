@@ -128,7 +128,9 @@ then the `WARN` that matter. The script repairs nothing: ask the user before a r
 **After a reboot of the spokes host**, in this order, once the user agrees:
 1. `../terraform/network/setup-ovs.sh`: the VLAN ports lose their addresses (idempotent; `lab-ovs.service` does it at
    each boot when it is enabled);
-2. `virsh start <spoke>-node0`: the spoke VMs have no autostart. Check the free memory first (Lab constants, Memory);
+2. `virsh start <spoke>-node0` if it is off. `spoke03-node0` has autostart since 2026-12-26 (`virsh autostart`), other
+   spoke VMs do not: Terraform sets `autostart = false`, and its next apply on spoke03 would put it back. Check the free
+   memory first (Lab constants, Memory); `virsh autostart --disable spoke03-node0` before running another spoke instead;
 3. `scripts/lab-health.sh` until 0 `KO`. On 2026-12-26, spoke03 was back in ACM within 12 min of its start. A `KO` that
    no longer changes after ~15 min is a real problem. Two are known, with their fix in README part 14: Applications
    `Unknown` with `parseableType`, and DataScienceCluster `Not Ready` with `degraded: ogx`.

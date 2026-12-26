@@ -2177,7 +2177,8 @@ backing store of NooBaa (`source-crs/odf-mcg/backingstore-resources.yaml`), the 
 
 Start with the whole lab: `scripts/lab-health.sh` (read only) checks both hosts, the VLAN ports, the services, the hub,
 the GPU, the models, Argo CD and each spoke, and prints `OK`, `WARN` or `KO`; its exit code is the number of `KO`. Run it
-after each reboot of a host: the VLAN ports lose their addresses and the spoke VMs do not start alone.
+after each reboot of a host: the VLAN ports lose their addresses unless
+`lab-ovs.service` is enabled, and a spoke VM starts alone only after `virsh autostart <vm>` (Terraform sets it to false).
 
 A ZTP installation crosses six layers, and each one has its own objects, status and logs. When something
 stalls, find the first layer that is not done, from top to bottom: `scripts/status.sh <cluster>` prints
