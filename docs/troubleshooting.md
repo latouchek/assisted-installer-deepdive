@@ -250,3 +250,11 @@ forever (`pod nvidia-cuda-validator-<id> is curently in Failed phase`).
 `/var/lib/containers` full of unused images (84% of 130 GiB): the default image GC starts at 85% used, the hard
 eviction line too. Prune (`crictl --timeout 120s rmi --prune`), grow vdc online, or lower the GC thresholds
 ([16-gpu-passthrough](16-gpu-passthrough.md#5-storage-of-the-hub)).
+
+### GPU in the VM: the link stays at 2.5 GT/s under load (~0.8 GB/s)
+OCuLink GPU of the hub host: the BIOS trains the link at 8 GT/s, then in the VM it stays at 2.5 GT/s, with i440fx or
+q35; 0 replays, so not a bad link. Both ends targeted 16 GT/s.
+- **Fix**: cap the Target Link Speed of the root port at 8 GT/s: `PCI_PASSTHROUGH_LINK_SPEED=8` in `config/local.env`,
+  then `scripts/host-pci-passthrough.sh setup` (written into `gpu-aspm-off.service`, at each boot). At once, without
+  a reboot: `setpci -s <root port> CAP_EXP+30.w=0003:000f`. Then 8 GT/s under load, ~3.3 GB/s
+  ([16-gpu-passthrough](16-gpu-passthrough.md#4-q35-and-the-link-speed)).

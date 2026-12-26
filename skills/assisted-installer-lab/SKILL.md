@@ -1,7 +1,7 @@
 ---
 name: assisted-installer-lab
 description: "Deploy, check and destroy OpenShift clusters on a local KVM lab with a podman Assisted Installer and its REST API: Single Node OpenShift or a compact 3-node cluster, operators at install time or day 2, OpenShift AI with S3 object storage (ODF MCG on SNO, full ODF on the compact cluster), disconnected (air-gapped) installations from a mirror registry. Use when asked to deploy/redeploy/destroy an SNO or compact cluster, install an operator, set up OpenShift AI or S3, show or run the Assisted Installer API calls by hand, or debug an installation."
-version: 2.12.0
+version: 2.13.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -51,7 +51,7 @@ Run everything from `$REPO_DIR`, as root.
 | SNO | `hub-cluster.lab.test`, VM `sno-hub` = `10.17.3.10`, 24 vCPU / ~94 GiB, 4 NICs (`ens3` lab-net, `ens4`+`ens5` = `bond2` on the trunk, `ens6` rhoso-ctlplane; single NIC: `examples/sno-1nic`), default operators `lvm,nmstate` |
 | SNO AI (`sno-ai`) | same cluster and VM as SNO, `lvm,openshift-ai`, S3 on day 2 |
 | SNO hub (`sno-hub`) | same cluster and VM as SNO, OpenShift 5.0 (`HUB_OCP_VERSION`), 16 vCPU / 48 GiB, `lvm` only: the hub of the GitOps ZTP guide (`ztp/` of this repository, skill `ztp-lab`, `docs/12-sno-hub.md`) |
-| GPU (`docs/16-gpu-passthrough.md`) | hub host 192.168.8.80 only (OCuLink dock): GeForce RTX 3070 8 GB, `0000:01:00.0` + `.1` (IOMMU group 16) on `vfio-pci`, passed to `sno-hub` (`PCI_PASSTHROUGH` in `config/local.env` -> `terraform/sno` `pci_passthrough`); NFD + NVIDIA GPU Operator v26.7.3 on the hub, driver `615.71.10-rhel10` (`manifests/gpu/`). Host: `scripts/host-pci-passthrough.sh status`. No `libvirt-guests` on that host: `virsh shutdown sno-hub` before a reboot. Since 2026-12-26 `sno-hub` runs machine type **q35** (NICs `enp1s0`..`enp4s0`, rollback definition `/root/sno-hub-i440fx-20261226-084225.xml` on the hub host) and vdc is 250 GiB; the GPU link runs at gen 1 x4 (~0.8 GB/s), 8 GT/s (~3.3 GB/s) once the root port target is capped at 8 GT/s (cooling_device0 cur_state=1; not persistent yet, lost at a host reboot). OpenShift AI 3.6 on the hub serves `qwen3-4b` on the GPU for the spokes (ztp README part 24) |
+| GPU (`docs/16-gpu-passthrough.md`) | hub host 192.168.8.80 only (OCuLink dock): GeForce RTX 3070 8 GB, `0000:01:00.0` + `.1` (IOMMU group 16) on `vfio-pci`, passed to `sno-hub` (`PCI_PASSTHROUGH` in `config/local.env` -> `terraform/sno` `pci_passthrough`); NFD + NVIDIA GPU Operator v26.7.3 on the hub, driver `615.71.10-rhel10` (`manifests/gpu/`). Host: `scripts/host-pci-passthrough.sh status`. No `libvirt-guests` on that host: `virsh shutdown sno-hub` before a reboot. Since 2026-12-26 `sno-hub` runs machine type **q35** (NICs `enp1s0`..`enp4s0`, rollback definition `/root/sno-hub-i440fx-20261226-084225.xml` on the hub host) and vdc is 250 GiB; the GPU link runs at gen 1 x4 (~0.8 GB/s), 8 GT/s (~3.3 GB/s) with the root port target capped at 8 GT/s, set at each boot by `gpu-aspm-off.service` (`PCI_PASSTHROUGH_LINK_SPEED=8`). OpenShift AI 3.6 on the hub serves `qwen3-4b` on the GPU for the spokes (ztp README part 24) |
 | Compact | `compact.lab.test`, API VIP `.20`, Ingress VIP `.21`, `compact-master0..2` = `.22-.24`, 3 × 8 vCPU / 24 GiB |
 | Compact AI (`compact-ai`) | same cluster and VMs as Compact, 3 × 12 vCPU / 40 GiB (memory overcommit on this host), `odf` (+ `lso`), OpenShift AI on day 2, no CNV |
 | Disconnected lab (`docs/14-disconnected.md`) | On when `MIRROR_RESOURCES_DIR` is set in `config/local.env` (hub host 192.168.8.80 today): Quay `registry.lab.test:8443/mirror`, RHCOS ISOs `http://images.lab.test`, Gitea `http://git.lab.test:3000`, CA `/opt/airgap/ca/lab-ca.pem`, credentials `/opt/airgap/auth.json` (= `PULL_SECRET_FILE`), oc-mirror resources `/opt/airgap/cluster-resources/{hub,spoke}`. The VMs reach the LAN only (`airgap/airgap-boundary.sh status`): only mirrored releases install (`skopeo list-tags docker://registry.lab.test:8443/mirror/openshift/release-images`) |
@@ -169,7 +169,8 @@ Delete temporary JSON files that contain the pull secret.
 
 ### 9. GPU passthrough (`docs/16-gpu-passthrough.md`)
 - Host (once, root, then reboot after `virsh shutdown <vm>`): `scripts/host-pci-passthrough.sh setup --dry-run`, then
-  `setup`; `status` after the reboot: devices on `vfio-pci`, upstream port ASPM Disabled, 0 PCIe errors. It changes
+  `setup`; `status` after the reboot: devices on `vfio-pci`, upstream port ASPM Disabled, 0 PCIe errors (with
+  `PCI_PASSTHROUGH_LINK_SPEED=8`: Target Link Speed 8GT/s, the GPU link at 8 GT/s under load). It changes
   the boot settings of the host: ask first.
 - VM: `PCI_PASSTHROUGH="0000:01:00.0 0000:01:00.1"` in `config/local.env` before `deploy-sno*.sh` (preflight checks
   it), or `virsh attach-device <vm> <hostdev.xml> --live --config` on a running VM.
