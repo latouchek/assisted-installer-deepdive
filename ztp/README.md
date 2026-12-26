@@ -184,7 +184,7 @@ lab/          the fake bare metal: spoke VM (terraform), Redfish emulator, DNS r
 siteconfig/   day 1, read by Argo CD: which clusters exist (ClusterImageSet + one folder per cluster)
 policies/     day 2, read by Argo CD: the configuration of the clusters (PolicyGenerator)
 deployment/   the Argo CD objects that connect the hub to siteconfig/ and policies/
-scripts/      prepare-hub.sh, create-spoke-secrets.sh, bootstrap-gitops.sh, status.sh, spoke-credentials.sh,
+scripts/      prepare-hub.sh, create-spoke-secrets.sh, bootstrap-gitops.sh, status.sh, lab-health.sh, spoke-credentials.sh,
               rhoai-project.sh, llm-key-secret.sh, rag-ingest.sh, law-rag-demo.sh
 skills/       ztp-lab, a skill that lets an AI agent drive this lab
 docs/         rag-on-openshift-ai.md: how the RAG of OpenShift AI works (components, upstream projects, flows)
@@ -2174,6 +2174,10 @@ backing store of NooBaa (`source-crs/odf-mcg/backingstore-resources.yaml`), the 
 ---
 
 ## 12. Monitor and debug
+
+Start with the whole lab: `scripts/lab-health.sh` (read only) checks both hosts, the VLAN ports, the services, the hub,
+the GPU, the models, Argo CD and each spoke, and prints `OK`, `WARN` or `KO`; its exit code is the number of `KO`. Run it
+after each reboot of a host: the VLAN ports lose their addresses and the spoke VMs do not start alone.
 
 A ZTP installation crosses six layers, and each one has its own objects, status and logs. When something
 stalls, find the first layer that is not done, from top to bottom: `scripts/status.sh <cluster>` prints
