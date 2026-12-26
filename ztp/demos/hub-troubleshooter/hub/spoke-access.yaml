@@ -1,0 +1,94 @@
+# Read-only access of the troubleshooter to a managed cluster, through ACM (README part 24, Step 85). run.sh applies it
+# on the hub for each ManagedCluster but local-cluster, with @CLUSTER@ replaced by the name of the cluster.
+#   - ManagedServiceAccount: ACM creates the ServiceAccount hub-troubleshooter on the managed cluster (namespace
+#     open-cluster-management-agent-addon) and keeps its token in the Secret hub-troubleshooter of the namespace of the
+#     cluster on the hub, rotated every 7 days;
+#   - ManifestWork: ACM applies on the managed cluster a read-only ClusterRole and binds it to that ServiceAccount
+#     (no Secret, no ConfigMap, no write: the same rules as on the hub, without ACM and Argo CD);
+#   - Role on the hub: the ServiceAccount troubleshooter of the hub may read that token Secret, and only it.
+# The app reads the token at each call and reaches the API of the managed cluster through the cluster-proxy of ACM:
+# https://cluster-proxy-user.apps.hub-cluster.lab.test/@CLUSTER@ (Route of the hub, CA of its ingress).
+apiVersion: authentication.open-cluster-management.io/v1beta1
+kind: ManagedServiceAccount
+metadata:
+  name: hub-troubleshooter
+  namespace: @CLUSTER@
+spec:
+  rotation:
+    enabled: true
+    validity: 168h
+---
+apiVersion: work.open-cluster-management.io/v1
+kind: ManifestWork
+metadata:
+  name: hub-troubleshooter-read
+  namespace: @CLUSTER@
+spec:
+  workload:
+    manifests:
+      - apiVersion: rbac.authorization.k8s.io/v1
+        kind: ClusterRole
+        metadata:
+          name: hub-troubleshooter-read
+        rules:
+          - apiGroups: [""]
+            resources: [nodes, namespaces, pods, pods/log, events, services, persistentvolumeclaims]
+            verbs: [get, list, watch]
+          - apiGroups: [events.k8s.io]
+            resources: [events]
+            verbs: [get, list, watch]
+          - apiGroups: [apps]
+            resources: [deployments, statefulsets, daemonsets, replicasets]
+            verbs: [get, list, watch]
+          - apiGroups: [config.openshift.io]
+            resources: [clusterversions, clusteroperators, infrastructures]
+            verbs: [get, list, watch]
+          - apiGroups: [machineconfiguration.openshift.io]
+            resources: [machineconfigpools]
+            verbs: [get, list, watch]
+          - apiGroups: [operators.coreos.com]
+            resources: [clusterserviceversions, subscriptions, installplans]
+            verbs: [get, list, watch]
+          - apiGroups: [serving.kserve.io]
+            resources: [inferenceservices]
+            verbs: [get, list, watch]
+          - apiGroups: [datasciencecluster.opendatahub.io]
+            resources: [datascienceclusters]
+            verbs: [get, list, watch]
+      - apiVersion: rbac.authorization.k8s.io/v1
+        kind: ClusterRoleBinding
+        metadata:
+          name: hub-troubleshooter-read
+        roleRef:
+          apiGroup: rbac.authorization.k8s.io
+          kind: ClusterRole
+          name: hub-troubleshooter-read
+        subjects:
+          - kind: ServiceAccount
+            name: hub-troubleshooter
+            namespace: open-cluster-management-agent-addon
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hub-troubleshooter-token
+  namespace: @CLUSTER@
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [hub-troubleshooter]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hub-troubleshooter-token
+  namespace: @CLUSTER@
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: hub-troubleshooter-token
+subjects:
+  - kind: ServiceAccount
+    name: troubleshooter
+    namespace: hub-troubleshooter-access

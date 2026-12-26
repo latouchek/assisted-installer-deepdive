@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Hub troubleshooter (README part 24, Step 84): a web app on a spoke that helps troubleshoot the OpenShift platform of
-the hub. The model Qwen3 4B, served by OpenShift AI on the GPU of the hub, calls read-only tools on the API of the hub
+"""Hub troubleshooter (README part 24, Steps 84-85): a web app on a spoke that helps troubleshoot the OpenShift platform of
+the hub and of its managed clusters (through ACM), with a live view of the GPU of the hub. The model Qwen3 4B, served by OpenShift AI on the GPU of the hub, calls read-only tools on the API of the hub
 (cluster version, operators, nodes, pods, logs, events, MachineConfigPools, operators, ACM, Argo CD) and writes a
 diagnosis. Python standard library only: the image ubi9/python-312 runs this file, nothing to build.
 
@@ -11,13 +11,19 @@ Environment:
   HUB_API, HUB_TOKEN_FILE, HUB_CA_FILE    the API of the hub, the token of the ServiceAccount troubleshooter (read
                                       only, hub/access.yaml), the CA of the API of the hub
   HUB_NAME (hub-cluster), PORT (8088)
+  CLUSTER_PROXY                       the Route of the cluster-proxy of ACM on the hub: <url>/<cluster>/api/... reaches the API
+                                      of a managed cluster with the token of its ManagedServiceAccount hub-troubleshooter
+  THANOS_URL, MODEL_NAMESPACE         the Thanos querier of the hub (GPU panel, tool gpu_metrics), the project of the model
 """
+import base64
 import datetime
 import http.server
 import json
 import os
+import re
 import socketserver
 import ssl
+import threading
 import time
 import traceback
 import urllib.error
@@ -31,6 +37,9 @@ HUB_API = os.environ.get("HUB_API", "https://api.hub-cluster.lab.test:6443").rst
 HUB_TOKEN_FILE = os.environ.get("HUB_TOKEN_FILE", "/var/run/hub/token")
 HUB_CA_FILE = os.environ.get("HUB_CA_FILE", "/etc/hub-api-ca/hub-api-ca.crt")
 HUB_NAME = os.environ.get("HUB_NAME", "hub-cluster")
+CLUSTER_PROXY = os.environ.get("CLUSTER_PROXY", "https://cluster-proxy-user.apps.hub-cluster.lab.test").rstrip("/")
+THANOS_URL = os.environ.get("THANOS_URL", "https://thanos-querier-openshift-monitoring.apps.hub-cluster.lab.test").rstrip("/")
+MODEL_NAMESPACE = os.environ.get("MODEL_NAMESPACE", "gpu-models")
 MAX_ROUNDS = 6            # tool rounds of one question
 MAX_TOOL_CHARS = 6000     # each tool result (the model has 16,384 tokens of context)
 MAX_CONTEXT_CHARS = 36000 # whole conversation sent to the model (~10k tokens), older tool results trimmed first
@@ -54,9 +63,58 @@ def hub_get(path, params=None, raw=False, timeout=20):
     return data.decode(errors="replace") if raw else json.loads(data)
 
 
+# The cluster a tool reads: the hub, or a managed cluster through the cluster-proxy of ACM (set by run_tool, per thread)
+CTX = threading.local()
+HUB_ALIASES = {"", "hub", "local-cluster", HUB_NAME}
+_TOKENS = {}
+
+
+def target():
+    c = getattr(CTX, "cluster", "") or ""
+    return "" if c in HUB_ALIASES else c
+
+
+def spoke_token(cluster, fresh=False):
+    """The token of the ManagedServiceAccount hub-troubleshooter of a managed cluster, kept by ACM in a Secret of its
+    namespace on the hub (rotated every 7 days: read again after 5 min or after a 401)."""
+    cached = _TOKENS.get(cluster)
+    if cached and not fresh and time.time() - cached[1] < 300:
+        return cached[0]
+    try:
+        sec = hub_get(f"/api/v1/namespaces/{cluster}/secrets/hub-troubleshooter")
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"no read access to the cluster {cluster} through ACM ({e.code}): run demos/hub-troubleshooter/run.sh, "
+                           "which creates its ManagedServiceAccount hub-troubleshooter") from None
+    tok = base64.b64decode(sec["data"]["token"]).decode()
+    _TOKENS[cluster] = (tok, time.time())
+    return tok
+
+
+def kget(path, params=None, raw=False, timeout=20):
+    """GET on the API of the cluster of the current tool: the hub, or a managed cluster through the cluster-proxy."""
+    cluster = target()
+    if not cluster:
+        return hub_get(path, params, raw, timeout)
+    if not re.fullmatch(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?", cluster):
+        raise ValueError(f"invalid cluster name {cluster!r}")
+    url = f"{CLUSTER_PROXY}/{cluster}{path}" + ("?" + urllib.parse.urlencode(params) if params else "")
+    for attempt in (0, 1):
+        req = urllib.request.Request(url, headers={"Authorization": "Bearer " + spoke_token(cluster, fresh=attempt == 1),
+                                                   "Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, context=HUB_CTX, timeout=timeout) as r:
+                data = r.read()
+            break
+        except urllib.error.HTTPError as e:
+            if e.code == 401 and attempt == 0:       # token rotated by ACM
+                continue
+            raise
+    return data.decode(errors="replace") if raw else json.loads(data)
+
+
 def items(path, params=None):
     try:
-        return hub_get(path, params).get("items", [])
+        return kget(path, params).get("items", [])
     except urllib.error.HTTPError as e:
         if e.code == 404:                              # API not installed on this hub
             return []
@@ -96,17 +154,17 @@ def ns_path(namespace, plural, group=""):
 # ---------------------------------------------------------------- tools
 def cluster_overview():
     out = []
-    cv = hub_get("/apis/config.openshift.io/v1/clusterversions/version")
+    cv = kget("/apis/config.openshift.io/v1/clusterversions/version")
     st = cv.get("status") or {}
     hist = [f"{h.get('version')} {h.get('state')}" for h in (st.get("history") or [])[:2]]
-    out.append(f"Cluster {HUB_NAME}: OpenShift {(st.get('desired') or {}).get('version')}, channel "
+    out.append(f"Cluster {target() or HUB_NAME}: OpenShift {(st.get('desired') or {}).get('version')}, channel "
                f"{(cv.get('spec') or {}).get('channel', '-')}, history: {', '.join(hist)}")
     for t in ("Available", "Progressing", "Failing", "RetrievedUpdates"):
         s, m = cond(cv, t)
         bad = (t == "Available" and s != "True") or (t in ("Progressing", "Failing") and s == "True")
         out.append(f"  ClusterVersion {t}={s}" + (f": {short(m)}" if bad and m else ""))
     try:
-        infra = hub_get("/apis/config.openshift.io/v1/infrastructures/cluster").get("status") or {}
+        infra = kget("/apis/config.openshift.io/v1/infrastructures/cluster").get("status") or {}
         out.append(f"Topology: control plane {infra.get('controlPlaneTopology')}, platform {infra.get('platform')}")
     except Exception:
         pass
@@ -232,7 +290,7 @@ def warning_events(namespace="", limit=20, minutes=60):
 
 
 def pod_details(namespace, pod):
-    p = hub_get(f"/api/v1/namespaces/{namespace}/pods/{pod}")
+    p = kget(f"/api/v1/namespaces/{namespace}/pods/{pod}")
     st = p.get("status") or {}
     out = [f"Pod {namespace}/{pod}: phase {st.get('phase')}, node {p['spec'].get('nodeName', '-')}, age {age(p['metadata'].get('creationTimestamp'))}, "
            f"owner {', '.join(o['kind'] + '/' + o['name'] for o in p['metadata'].get('ownerReferences') or []) or '-'}"]
@@ -265,7 +323,7 @@ def pod_details(namespace, pod):
 
 def pod_logs(namespace, pod, container="", previous=False, tail=60):
     if not container:
-        p = hub_get(f"/api/v1/namespaces/{namespace}/pods/{pod}")
+        p = kget(f"/api/v1/namespaces/{namespace}/pods/{pod}")
         names = [c["name"] for c in p["spec"].get("containers", [])]
         if len(names) > 1:
             notready = [cs["name"] for cs in (p.get("status") or {}).get("containerStatuses") or [] if not cs.get("ready")]
@@ -276,11 +334,11 @@ def pod_logs(namespace, pod, container="", previous=False, tail=60):
     if previous:
         params["previous"] = "true"
     try:
-        text = hub_get(f"/api/v1/namespaces/{namespace}/pods/{pod}/log", params, raw=True)
+        text = kget(f"/api/v1/namespaces/{namespace}/pods/{pod}/log", params, raw=True)
     except urllib.error.HTTPError as e:
         return f"No log ({e.code}): {short(e.read().decode(errors='replace'), 300)}"
     text = text[-(MAX_TOOL_CHARS - 200):]
-    return f"Last lines of {namespace}/{pod} container {container}{' (previous run)' if previous else ''}:\n{text}"
+    return f"Last lines of {namespace}/{pod} on {target() or HUB_NAME}, container {container}{' (previous run)' if previous else ''}:\n{text}"
 
 
 def workloads(namespace):
@@ -382,6 +440,103 @@ def model_serving():
     return "\n".join(out) or "No InferenceService"
 
 
+def fleet():
+    """The managed clusters of ACM and, for each spoke, its health read through the cluster-proxy."""
+    out = []
+    for c in items("/apis/cluster.open-cluster-management.io/v1/managedclusters"):
+        name, labels = c["metadata"]["name"], c["metadata"].get("labels") or {}
+        avail, msg = cond(c, "ManagedClusterConditionAvailable")
+        is_hub = labels.get("local-cluster") == "true"
+        prof = ", ".join(f"{k}={v}" for k, v in sorted(labels.items()) if k.startswith("ztp-") and v)
+        line = (f"{name}{' (the hub itself: use cluster=' + HUB_NAME + ')' if is_hub else ''}: Available={avail}, "
+                f"OpenShift {labels.get('openshiftVersion', '?')}" + (f", labels {prof}" if prof else ""))
+        if avail != "True" and msg:
+            line += f" | {short(msg, 160)}"
+        if avail == "True":
+            CTX.cluster = "" if is_hub else name
+            try:
+                cos = items("/apis/config.openshift.io/v1/clusteroperators")
+                bad = [x["metadata"]["name"] for x in cos if co_unhealthy(x)]
+                nodes = items("/api/v1/nodes")
+                ready = sum(1 for n in nodes if cond(n, "Ready")[0] == "True")
+                pods = items("/api/v1/pods", {"limit": "1000"})
+                probs, leftovers, cache = 0, 0, {}
+                for p in pods:
+                    why = pod_problem(p)
+                    if why and why.startswith("Failed") and replaced(p, cache).startswith(" -> leftover"):
+                        leftovers += 1                # evicted long ago, replaced: to clean up, not a problem
+                    elif why:
+                        probs += 1
+                line += (f"; nodes {ready}/{len(nodes)} Ready; unhealthy ClusterOperators: {', '.join(bad) or 'none'}; "
+                         f"pods with a problem: {probs} of {len(pods)}" + (f" (plus {leftovers} evicted leftovers to delete)" if leftovers else ""))
+            except Exception as e:
+                line += f"; not readable through ACM: {short(e, 200)}"
+            finally:
+                CTX.cluster = ""
+        out.append(line)
+    return "\n".join(out) or "No ManagedCluster"
+
+
+def prom(query, minutes=None, points=90):
+    """A query (or a range query over the last minutes) on the Thanos querier of the hub."""
+    params = {"query": query}
+    path = "/api/v1/query"
+    if minutes:
+        end = time.time()
+        params.update(start=f"{end - minutes * 60:.0f}", end=f"{end:.0f}", step=str(max(15, int(minutes * 60 / points))))
+        path = "/api/v1/query_range"
+    token = open(HUB_TOKEN_FILE).read().strip()
+    req = urllib.request.Request(THANOS_URL + path + "?" + urllib.parse.urlencode(params),
+                                 headers={"Authorization": "Bearer " + token})
+    with urllib.request.urlopen(req, context=HUB_CTX, timeout=20) as r:
+        return json.load(r)["data"]["result"]
+
+
+VLLM = f'namespace="{MODEL_NAMESPACE}"'
+GPU_SERIES = {
+    "util": "avg(DCGM_FI_DEV_GPU_UTIL_RATIO) * 100",
+    "mem": "sum(DCGM_FI_DEV_FB_USED_BYTES) / 2^30",
+    "power": "sum(DCGM_FI_DEV_BOARD_POWER_WATTS)",
+    "temp": "max(DCGM_FI_DEV_GPU_TEMP_CELSIUS)",
+    "tokens": f"sum(rate(vllm:generation_tokens_total{{{VLLM}}}[1m]))",
+    "kv": f"max(vllm:kv_cache_usage_perc{{{VLLM}}}) * 100",
+}
+GPU_NOW = dict(GPU_SERIES, capacity="max(DCGM_FI_DEV_FB_CAPACITY_BYTES) / 2^30",
+               running=f"sum(vllm:num_requests_running{{{VLLM}}})", waiting=f"sum(vllm:num_requests_waiting{{{VLLM}}})",
+               sm="max(DCGM_FI_DEV_SM_CLOCK_HERTZ) / 1e6", replays="sum(DCGM_FI_DEV_PCIE_REPLAY_TOTAL)")
+
+
+def gpu_data(minutes=15):
+    out = {"series": {}, "now": {}, "gpu": ""}
+    for k, q in GPU_SERIES.items():
+        res = prom(q, minutes)
+        out["series"][k] = [[float(t), float(v)] for t, v in (res[0]["values"] if res else [])]
+    for k, q in GPU_NOW.items():
+        res = prom(q)
+        out["now"][k] = float(res[0]["value"][1]) if res else None
+    lab = prom("DCGM_FI_DEV_GPU_UTIL_RATIO")
+    if lab:
+        m = lab[0]["metric"]
+        out["gpu"] = f"{m.get('modelName', 'GPU')} - PCI {m.get('pci_bus_id', '?')[-7:]} - model {MODEL_NAMESPACE}"
+    return out
+
+
+def gpu_metrics():
+    g = gpu_data(15)
+    n = g["now"]
+    def f(v, dp=0):
+        return "?" if v is None else f"{v:.{dp}f}"
+    peak = {k: max((v for _, v in g["series"].get(k, [])), default=None) for k in ("util", "tokens", "kv", "power")}
+    return (f"GPU of the hub: {g['gpu']} (your own answers run on it: recent tokens/s and utilization peaks may be this conversation; "
+            f"samples come every 30 s, so 'now' can lag)\n"
+            f"Now: utilization {f(n['util'])} %, memory {f(n['mem'], 1)} of {f(n['capacity'], 1)} GiB (vLLM reserves ~95% at start), "
+            f"power {f(n['power'])} W, temperature {f(n['temp'])} C, SM clock {f(n['sm'])} MHz, PCIe replays {f(n['replays'])}\n"
+            f"vLLM: {f(n['running'])} request(s) running, {f(n['waiting'])} waiting, KV cache {f(n['kv'], 1)} %, "
+            f"{f(n['tokens'])} tokens/s generated (1 min rate)\n"
+            f"Peaks of the last 15 min: utilization {f(peak['util'])} %, {f(peak['tokens'])} tokens/s, KV cache {f(peak['kv'], 1)} %, "
+            f"power {f(peak['power'])} W")
+
+
 def fn(name, desc, props=None, required=None):
     return {"type": "function", "function": {"name": name, "description": desc,
             "parameters": {"type": "object", "properties": props or {}, "required": required or []}}}
@@ -406,34 +561,50 @@ TOOLS = [
     fn("operators", "Installed operators (ClusterServiceVersions) and their phase; problems first."),
     fn("acm_status", "Red Hat Advanced Cluster Management: MultiClusterHub, managed clusters, non-compliant policies."),
     fn("argocd_apps", "Argo CD Applications (OpenShift GitOps): sync and health status."),
-    fn("model_serving", "OpenShift AI InferenceServices of the hub, whether they are Ready, and their pods."),
+    fn("model_serving", "OpenShift AI InferenceServices, whether they are Ready, and their pods."),
+    fn("fleet", "The managed clusters of ACM (the spokes) with their availability and a health summary of each. Use it to know which clusters exist."),
+    fn("gpu_metrics", "Usage of the GPU of the hub now and over 15 min: utilization, memory, power, temperature, PCIe replays, and the vLLM requests, KV cache and tokens/s of the model."),
 ]
+# The tools that read one cluster take its name: the hub by default, or a managed cluster (through ACM)
+CLUSTER_TOOLS = {"cluster_overview", "cluster_operators", "problem_pods", "warning_events", "pod_details", "pod_logs",
+                 "workloads", "machine_config_pools", "operators", "model_serving"}
+for _t in TOOLS:
+    if _t["function"]["name"] in CLUSTER_TOOLS:
+        _t["function"]["parameters"]["properties"]["cluster"] = {
+            "type": "string", "description": f"the cluster: {HUB_NAME} (default, the hub) or a managed cluster such as spoke03 (see fleet)"}
 FUNCS = {"cluster_overview": cluster_overview, "cluster_operators": cluster_operators, "problem_pods": problem_pods,
          "warning_events": warning_events, "pod_details": pod_details, "pod_logs": pod_logs, "workloads": workloads,
          "machine_config_pools": machine_config_pools, "operators": operators, "acm_status": acm_status,
-         "argocd_apps": argocd_apps, "model_serving": model_serving}
+         "argocd_apps": argocd_apps, "model_serving": model_serving, "fleet": fleet, "gpu_metrics": gpu_metrics}
 
 
 def run_tool(name, args):
     f = FUNCS.get(name)
     if not f:
         return f"Unknown tool {name}"
+    args = dict(args or {})
+    CTX.cluster = str(args.pop("cluster", "") or "") if name in CLUSTER_TOOLS else ""
     try:
         allowed = f.__code__.co_varnames[:f.__code__.co_argcount]
-        res = f(**{k: v for k, v in (args or {}).items() if k in allowed and v not in (None, "")})
+        res = f(**{k: v for k, v in args.items() if k in allowed and v not in (None, "")})
     except urllib.error.HTTPError as e:
         res = f"Error {e.code} from the API of the hub: {short(e.read().decode(errors='replace'), 300)}"
     except Exception as e:  # a tool error goes back to the model, not to the user as a crash
         res = f"Error: {type(e).__name__}: {short(e, 300)}"
+    finally:
+        CTX.cluster = ""
     return res if len(res) <= MAX_TOOL_CHARS else res[:MAX_TOOL_CHARS] + "\n...(truncated)"
 
 
 # ---------------------------------------------------------------- the model
-SYSTEM = f"""You are the troubleshooting assistant of the OpenShift hub cluster "{HUB_NAME}": a Single Node OpenShift 5.0 that runs
-Red Hat Advanced Cluster Management (GitOps ZTP of the spokes), OpenShift GitOps (Argo CD), TALM, OpenShift AI (it serves you
-on its GPU) and the NVIDIA GPU Operator. You run on a spoke and you have read-only tools on the API of the hub.
+SYSTEM = f"""You are the troubleshooting assistant of the OpenShift hub cluster "{HUB_NAME}" and of its fleet. The hub is a Single Node
+OpenShift 5.0 that runs Red Hat Advanced Cluster Management (GitOps ZTP of the spokes), OpenShift GitOps (Argo CD), TALM,
+OpenShift AI (it serves you on its GPU) and the NVIDIA GPU Operator. You run on a spoke and you have read-only tools on the API
+of the hub and, through ACM, on the APIs of its managed clusters: the cluster tools take cluster=<name> ({HUB_NAME} by default);
+fleet lists the clusters and their health; gpu_metrics shows the GPU of the hub.
 Rules:
 - Call tools to get facts before you answer; never invent names, versions, numbers or messages.
+- Say which cluster each finding comes from. A question about a spoke means cluster=<spoke> on the cluster tools.
 - Name the resources you looked at (namespace/name).
 - You cannot change anything: suggest oc commands for the administrator, read-only ones first, then the fix, and say when a fix is risky.
 - Never suggest editing a resource that an operator owns (the Deployments of OpenShift and of the operators, their images):
@@ -446,8 +617,9 @@ Rules:
   request is too vague to choose a tool.
 - Be concise. Findings first, then the likely cause, then the next steps."""
 
-CHECK_PROMPT = """Here are facts collected from the hub just now. Write a short health report of the hub:
-1. Overall status in one line: Healthy, Degraded or Down.
+CHECK_PROMPT = """Here are facts collected from the hub just now (fleet gives the managed clusters, gpu_metrics the GPU of the
+hub). Write a short health report of the hub and of its fleet:
+1. Overall status in one line for the hub, and one line per managed cluster: Healthy, Degraded or Down.
 2. Problems, most serious first, each with its evidence (resource and message) and its likely cause.
 3. Next steps: oc commands to investigate or to fix (read-only first).
 Use only these facts. Rate from the current state (ClusterVersion, ClusterOperators, nodes, pods, ACM, Argo CD,
@@ -455,7 +627,8 @@ InferenceServices); warning events are history and alone do not make the hub Deg
 say so in two sentences, and mention the leftovers to clean up if any."""
 
 HEALTH_CHECK = [("cluster_overview", {}), ("cluster_operators", {}), ("problem_pods", {}), ("warning_events", {"limit": 12, "minutes": 30}),
-                ("machine_config_pools", {}), ("operators", {}), ("acm_status", {}), ("argocd_apps", {}), ("model_serving", {})]
+                ("machine_config_pools", {}), ("operators", {}), ("acm_status", {}), ("argocd_apps", {}), ("model_serving", {}),
+                ("fleet", {}), ("gpu_metrics", {})]
 
 
 def llm_stream(messages, tools=None):
@@ -551,11 +724,16 @@ def run(req, emit):
 PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>Hub troubleshooter</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
+:root{--surface:#ffffff;--text-primary:#191919;--text-secondary:#666666;--grid:#e6e6e6;--series-1:#257de0}
 html,body{height:100%;margin:0}
-body{display:flex;flex-direction:column;font-family:"Red Hat Text",system-ui,sans-serif;background:#f2f2f2;color:#151515}
+body{display:flex;flex-direction:column;font-family:"Red Hat Text",system-ui,sans-serif;background:#f2f2f2;color:var(--text-primary)}
 header{background:#151515;color:#fff;padding:12px 24px;display:flex;align-items:center;gap:14px;flex:none}
 header h1{font-size:20px;margin:0;font-weight:500} header .sub{color:#c7c7c7;font-size:13px}
-.pill{font-size:12px;padding:3px 10px;border-radius:12px;background:#444} .ok{background:#3e8635} .ko{background:#c9190b}
+.pill{font-size:12px;padding:3px 10px;border-radius:12px;background:#444;white-space:nowrap} .ok{background:#3e8635} .ko{background:#c9190b}
+header .sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis} header>div:first-child{min-width:0;flex:1}
+.hbtn{font:inherit;font-size:13px;background:transparent;color:#fff;border:1px solid #8a8d90;border-radius:6px;padding:5px 12px;cursor:pointer}
+#body{display:flex;flex:1;min-height:0}
+#chat{flex:1;display:flex;flex-direction:column;min-width:0}
 #thread{flex:1;overflow-y:auto}
 .wrap{max-width:1000px;margin:0 auto;padding:0 16px}
 .row{display:flex;margin:12px 0} .row.op{justify-content:flex-end}
@@ -575,29 +753,63 @@ footer{background:#fff;border-top:1px solid #d2d2d2;padding:10px 0;flex:none}
 textarea{flex:1;font:inherit;padding:10px;border:1px solid #8a8d90;border-radius:6px;height:46px;resize:vertical}
 button{font:inherit;border:0;border-radius:6px;padding:11px 16px;background:#0066cc;color:#fff;cursor:pointer;white-space:nowrap}
 button.check{background:#3e8635} button.ghost{background:#fff;color:#0066cc;border:1px solid #0066cc} button:disabled{opacity:.5;cursor:default}
+/* GPU panel */
+#gpu{width:460px;flex:none;overflow-y:auto;background:var(--surface);border-left:1px solid #d2d2d2;padding:14px 18px;transition:opacity .2s}
+#gpu.closed{display:none} #gpu.loading{opacity:.6}
+.gtitle{font-size:16px;font-weight:600} .gsub{font-size:12px;color:var(--text-secondary);margin:2px 0 10px}
+.controls{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+.seg{display:inline-flex;border:1px solid #8a8d90;border-radius:6px;overflow:hidden}
+.seg button{background:#fff;color:var(--text-primary);border-radius:0;padding:5px 12px;font-size:13px;border-right:1px solid #d2d2d2}
+.seg button:last-child{border-right:0} .seg button[aria-pressed=true]{background:#e7f1fa;font-weight:600}
+.lnk{background:none;color:#0066cc;padding:5px 4px;font-size:13px;margin-left:auto}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px}
+.tile{border:1px solid #e0e0e0;border-radius:8px;padding:8px}
+.tile .l{font-size:11.5px;color:var(--text-secondary)} .tile .v{font-size:19px;font-weight:600;margin-top:2px} .tile .u{font-size:12px;color:var(--text-secondary);font-weight:400}
+.card{position:relative;margin-bottom:12px} .ctitle{font-size:13px;font-weight:600} .ctitle span{font-weight:400;color:var(--text-secondary)}
+.card svg{display:block;width:100%;height:118px;overflow:visible}
+.card svg text{font-size:11px;fill:var(--text-secondary);font-family:inherit}
+.tip{position:absolute;pointer-events:none;background:#fff;border:1px solid #d2d2d2;border-radius:6px;padding:5px 8px;font-size:12px;box-shadow:0 2px 6px #0002;display:none;white-space:nowrap}
+.tip b{font-size:13px;color:var(--text-primary)} .tip .k{display:inline-block;width:12px;height:2px;background:var(--series-1);vertical-align:middle;margin-right:6px}
+table.data{border-collapse:collapse;width:100%;font-size:12px;margin-bottom:12px} table.data th,table.data td{text-align:right;padding:3px 4px;border-bottom:1px solid #eee} table.data th:first-child,table.data td:first-child{text-align:left}
+.gfoot{font-size:11.5px;color:var(--text-secondary)}
+@media (max-width:1100px){#gpu{display:none} #gpu.open{display:block;position:fixed;right:0;top:56px;bottom:0;z-index:5;box-shadow:-4px 0 12px #0003}}
 </style></head><body>
-<header><div><h1>Hub troubleshooter</h1><div class="sub">Chat with Qwen3 4B, served by OpenShift AI on the GPU of the hub &middot; read-only access to the API of HUBNAME &middot; running on this spoke</div></div>
-<span style="flex:1"></span><span id="api" class="pill">hub API</span><span id="llm" class="pill">model</span><span class="sub" id="user"></span></header>
+<header><div><h1>Hub troubleshooter</h1><div class="sub" title="Chat with Qwen3 4B, served by OpenShift AI on the GPU of the hub; read-only access to HUBNAME and its managed clusters through ACM; running on this spoke">Qwen3 4B on the GPU of the hub &middot; read only on HUBNAME and its spokes through ACM &middot; runs on this spoke</div></div><button class="hbtn" id="gpuToggle" aria-controls="gpu">GPU panel</button><span id="api" class="pill">hub API</span><span id="llm" class="pill">model</span><span class="sub" id="user" style="flex:none"></span></header>
+<div id="body">
+<section id="chat">
 <div id="thread"><div class="wrap" id="msgs"></div></div>
 <footer><div class="wrap">
 <div class="chips" id="chips">
-<span>Diagnose the pods that have a problem</span><span>Are all ClusterOperators healthy?</span>
-<span>Is ACM healthy and are the managed clusters available?</span><span>Diagnose Argo CD and the GitOps applications</span>
-<span>Is the GPU model of the hub ready? Check its pod</span><span>What happened on the hub in the last hour?</span></div>
-<div class="inputbar"><textarea id="q" placeholder="Ask for a diagnosis of the hub...  (Enter to send, Shift+Enter for a new line)"></textarea>
+<span>Diagnose the pods that have a problem</span><span>Which cluster of the fleet has a problem?</span>
+<span>Diagnose spoke03: operators, nodes and pods</span><span>Is ACM healthy and are the managed clusters available?</span>
+<span>How busy is the GPU of the hub?</span><span>What happened on the hub in the last hour?</span></div>
+<div class="inputbar"><textarea id="q" placeholder="Ask for a diagnosis of the hub or of a spoke...  (Enter to send, Shift+Enter for a new line)"></textarea>
 <button id="send">Send</button><button id="check" class="check">Health check</button><button id="new" class="ghost">New conversation</button></div>
 </div></footer>
+</section>
+<aside id="gpu" aria-label="GPU of the hub">
+<div class="gtitle">GPU of the hub</div><div class="gsub" id="gname">&hellip;</div>
+<div class="controls"><div class="seg" role="group" aria-label="Time range">
+<button data-m="15" aria-pressed="true">15 min</button><button data-m="60" aria-pressed="false">1 h</button><button data-m="360" aria-pressed="false">6 h</button></div>
+<button class="lnk" id="tableToggle" aria-pressed="false">Show data</button></div>
+<div class="tiles" id="tiles"></div>
+<div id="charts"></div>
+<div id="table" hidden></div>
+<div class="gfoot">Prometheus of the hub: DCGM exporter of the GPU Operator, metrics of vLLM. Refreshed every 15 s.</div>
+</aside>
+</div>
 <script>
 const msgs = document.getElementById('msgs'), thread = document.getElementById('thread'), q = document.getElementById('q');
 let history = [], busy = false, me = 'Operator';
-const WELCOME = 'Hello. I diagnose the OpenShift hub <b>HUBNAME</b> for you: I read its state through its API (read only) ' +
-  'and explain what I find. Ask a question, follow up on my answers, or start with a <b>health check</b>.';
-function esc(s) { return s.replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c])); }
+const WELCOME = 'Hello. I diagnose the OpenShift hub <b>HUBNAME</b> and its managed clusters for you: I read their state ' +
+  'through their APIs, read only (the spokes through ACM), and explain what I find. Ask a question, follow up on my ' +
+  'answers, or start with a <b>health check</b>. The GPU panel on the right shows the GPU that serves me.';
+function esc(s) { return String(s).replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c])); }
 function md(s) {
   const blocks = [];
   s = esc(s).replace(/```[a-zA-Z]*\n?([\s\S]*?)(```|$)/g, (m, c) => { blocks.push(c); return '\u0000' + (blocks.length - 1) + '\u0000'; });
   s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/^#{1,6} (.*)$/gm, '<b>$1</b>');
-  s = s.replace(/(^|\n)((?:[-*] .*(?:\n|$))+)/g, (m, p, list) => p + '<ul>' + list.trim().split('\n').map(l => '<li>' + l.replace(/^[-*] /, '') + '</li>').join('') + '</ul>');
+  s = s.replace(/(^|\n)((?:[ \t]*[-*] .*(?:\n|$))+)/g, (m, p, list) => p + '<ul>' + list.trim().split('\n').map(l => '<li>' + l.replace(/^[ \t]*[-*] /, '') + '</li>').join('') + '</ul>');
   s = s.replace(/^&gt; ?(.*)$/gm, '<div class="note">$1</div>');
   s = s.replace(/\n/g, '<br>').replace(/<\/(ul|div)><br>/g, '</$1>');
   s = s.replace(/(<br>)*(\u0000\d+\u0000)(<br>)*/g, '$2');
@@ -611,18 +823,17 @@ function bubble(cls, who, html) {
   r.append(b); msgs.append(r); scroll(); return b;
 }
 function reset() { history = []; msgs.innerHTML = ''; bubble('ai', 'Assistant', WELCOME); }
-function setBusy(v) { busy = v; document.querySelectorAll('button').forEach(b => b.disabled = v); }
+function setBusy(v) { busy = v; document.querySelectorAll('#chat button').forEach(b => b.disabled = v); }
 async function go(mode, question) {
   if (busy) return; setBusy(true);
-  const label = mode === 'check' ? 'Run a health check of the hub' : question;
+  const label = mode === 'check' ? 'Run a health check of the hub and of its managed clusters' : question;
   bubble('op', me, esc(label).replace(/\n/g, '<br>'));
   const b = bubble('ai', 'Assistant');
   const steps = document.createElement('div'), ans = document.createElement('div'), st = document.createElement('div');
   ans.className = 'answer typing'; st.className = 'stats'; b.append(steps, ans, st);
   let text = '';
   try {
-    const r = await fetch('api/run', {method: 'POST', headers: {'Content-Type': 'application/json'},
-                                      body: JSON.stringify({mode, question, history})});
+    const r = await fetch('api/run', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({mode, question, history})});
     const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
     for (;;) {
       const {done, value} = await rd.read(); if (done) break;
@@ -638,7 +849,7 @@ async function go(mode, question) {
         } else if (e.type === 'result') {
           const d = steps.lastElementChild;
           d.querySelector('summary').innerHTML = '&#10003; checked ' + d.dataset.label + ' <span style="color:#8a8d90">(' + e.seconds + ' s, click to see)</span>';
-          d.insertAdjacentHTML('beforeend', '<pre>' + esc(e.text) + '</pre>');
+          const pre = document.createElement('pre'); pre.textContent = e.text; d.append(pre);
         } else if (e.type === 'token') { text += e.text; ans.innerHTML = md(text); }
         else if (e.type === 'done') { st.textContent = e.stats; }
         else if (e.type === 'error') { ans.insertAdjacentHTML('beforeend', '<p style="color:#c9190b">' + esc(e.text) + '</p>'); }
@@ -663,6 +874,114 @@ fetch('healthz').then(r => r.json()).then(h => {
   }
   if (h.user) { me = h.user; document.getElementById('user').textContent = 'logged in as ' + h.user; }
 });
+
+/* ---------------- GPU panel: one measure per chart, one axis each, one series color */
+const gpu = document.getElementById('gpu'), NS = 'http://www.w3.org/2000/svg';
+let minutes = 15, last = null;
+const CHARTS = [
+  {k: 'util', title: 'GPU utilization', unit: '%', dp: 0, max: 100},
+  {k: 'tokens', title: 'Generated tokens', unit: 'tokens/s', dp: 0, min: 10},
+  {k: 'kv', title: 'KV cache used', unit: '%', dp: 1, max: 100},
+  {k: 'mem', title: 'GPU memory used', unit: 'GiB', dp: 1, ref: 'capacity'},
+  {k: 'power', title: 'Board power', unit: 'W', dp: 0, min: 50},
+  {k: 'temp', title: 'Temperature', unit: '\u00b0C', dp: 0, min: 60},
+];
+function fmt(v, dp) { return v == null || isNaN(v) ? '\u2013' : Number(v).toLocaleString(undefined, {minimumFractionDigits: dp, maximumFractionDigits: dp}); }
+function hhmm(t) { return new Date(t * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}); }
+function nice(v) { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))), f = v / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p; }
+function el(tag, attrs, parent) { const e = document.createElementNS(NS, tag); for (const a in attrs) e.setAttribute(a, attrs[a]); if (parent) parent.append(e); return e; }
+function draw(card, c, pts, ref) {
+  const svg = card.querySelector('svg'); svg.innerHTML = '';
+  const W = svg.clientWidth || 420, H = 118, m = {l: 34, r: 54, t: 10, b: 18}, w = W - m.l - m.r, h = H - m.t - m.b;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const t1 = Date.now() / 1000, t0 = t1 - minutes * 60;
+  const vals = pts.map(p => p[1]);
+  const top = c.max || nice(Math.max(c.min || 1, ref || 0, ...vals) * 1.1);
+  const x = t => m.l + (t - t0) / (t1 - t0) * w, y = v => m.t + h - Math.min(v, top) / top * h;
+  for (const tv of [0, top / 2, top]) {
+    el('line', {x1: m.l, x2: m.l + w, y1: y(tv), y2: y(tv), stroke: 'var(--grid)', 'stroke-width': 1}, svg);
+    el('text', {x: m.l - 6, y: y(tv) + 4, 'text-anchor': 'end'}, svg).textContent = fmt(tv, tv < 10 && top < 10 ? 1 : 0);
+  }
+  el('text', {x: m.l, y: H - 3}, svg).textContent = hhmm(t0);
+  el('text', {x: m.l + w, y: H - 3, 'text-anchor': 'end'}, svg).textContent = 'now';
+  if (ref) {
+    el('line', {x1: m.l, x2: m.l + w, y1: y(ref), y2: y(ref), stroke: 'var(--text-secondary)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4'}, svg);
+    el('text', {x: m.l + 4, y: y(ref) - 4}, svg).textContent = `capacity ${fmt(ref, 1)} ${c.unit}`;
+  }
+  if (!pts.length) { el('text', {x: m.l + w / 2, y: m.t + h / 2, 'text-anchor': 'middle'}, svg).textContent = 'no data in this range'; return; }
+  const d = pts.map((p, i) => (i ? 'L' : 'M') + x(p[0]).toFixed(1) + ',' + y(p[1]).toFixed(1)).join('');
+  el('path', {d: d + `L${x(pts[pts.length - 1][0]).toFixed(1)},${y(0)}L${x(pts[0][0]).toFixed(1)},${y(0)}Z`, fill: 'var(--series-1)', 'fill-opacity': 0.1, stroke: 'none'}, svg);
+  el('path', {d, fill: 'none', stroke: 'var(--series-1)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'}, svg);
+  const lp = pts[pts.length - 1];
+  el('circle', {cx: x(lp[0]), cy: y(lp[1]), r: 4, fill: 'var(--series-1)', stroke: 'var(--surface)', 'stroke-width': 2}, svg);
+  const lab = el('text', {x: x(lp[0]) + 8, y: y(lp[1]) + 4}, svg); lab.textContent = fmt(lp[1], c.dp); lab.style.fill = 'var(--text-primary)';
+  // hover: the crosshair snaps to the nearest sample, the tooltip gives the value then the time
+  const hair = el('line', {y1: m.t, y2: m.t + h, stroke: 'var(--text-secondary)', 'stroke-width': 1, visibility: 'hidden'}, svg);
+  const dot = el('circle', {r: 4, fill: 'var(--series-1)', stroke: 'var(--surface)', 'stroke-width': 2, visibility: 'hidden'}, svg);
+  const hit = el('rect', {x: m.l, y: 0, width: w, height: H, fill: 'transparent', tabindex: 0, 'aria-label': `${c.title}, ${fmt(lp[1], c.dp)} ${c.unit} now`}, svg);
+  const tip = card.querySelector('.tip');
+  const show = i => {
+    const p = pts[i]; hair.setAttribute('x1', x(p[0])); hair.setAttribute('x2', x(p[0])); hair.setAttribute('visibility', 'visible');
+    dot.setAttribute('cx', x(p[0])); dot.setAttribute('cy', y(p[1])); dot.setAttribute('visibility', 'visible');
+    tip.innerHTML = ''; const b = document.createElement('b'); b.textContent = `${fmt(p[1], c.dp)} ${c.unit}`;
+    const k = document.createElement('span'); k.className = 'k'; tip.append(k, b, document.createElement('br'), document.createTextNode(hhmm(p[0])));
+    tip.style.display = 'block'; tip.style.left = Math.min(x(p[0]) + 10, W - 110) + 'px'; tip.style.top = '24px';
+  };
+  hit.addEventListener('pointermove', e => {
+    const r = svg.getBoundingClientRect(), tx = t0 + ((e.clientX - r.left) * (W / r.width) - m.l) / w * (t1 - t0);
+    let bi = 0; pts.forEach((p, i) => { if (Math.abs(p[0] - tx) < Math.abs(pts[bi][0] - tx)) bi = i; }); show(bi);
+  });
+  hit.addEventListener('focus', () => show(pts.length - 1));
+  const hide = () => { hair.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); tip.style.display = 'none'; };
+  hit.addEventListener('pointerleave', hide); hit.addEventListener('blur', hide);
+}
+function render(g) {
+  document.getElementById('gname').textContent = g.gpu || 'GPU';
+  const n = g.now || {}, tiles = [
+    ['Utilization', fmt(n.util, 0), '%'], ['Memory', `${fmt(n.mem, 1)} / ${fmt(n.capacity, 0)}`, 'GiB'],
+    ['Power', fmt(n.power, 0), 'W'], ['Temperature', fmt(n.temp, 0), '\u00b0C'],
+    ['Tokens', fmt(n.tokens, 0), '/s'], ['Running / waiting', `${fmt(n.running, 0)} / ${fmt(n.waiting, 0)}`, ''],
+    ['KV cache', fmt(n.kv, 1), '%'], ['PCIe replays', fmt(n.replays, 0), 'total']];
+  const T = document.getElementById('tiles'); T.innerHTML = '';
+  for (const [l, v, u] of tiles) {
+    const d = document.createElement('div'); d.className = 'tile';
+    const a = document.createElement('div'); a.className = 'l'; a.textContent = l;
+    const b = document.createElement('div'); b.className = 'v'; b.textContent = v + ' ';
+    const s = document.createElement('span'); s.className = 'u'; s.textContent = u; b.append(s); d.append(a, b); T.append(d);
+  }
+  const C = document.getElementById('charts');
+  if (!C.children.length) for (const c of CHARTS) C.insertAdjacentHTML('beforeend',
+    `<div class="card" data-k="${c.k}"><div class="ctitle">${c.title} <span>${c.unit}</span></div><svg role="img" aria-label="${c.title}"></svg><div class="tip"></div></div>`);
+  for (const c of CHARTS) draw(C.querySelector(`[data-k="${c.k}"]`), c, (g.series || {})[c.k] || [], c.ref ? n[c.ref] : null);
+  const tb = document.getElementById('table');
+  if (!tb.hidden) {   // the table view: the last samples of every measure
+    const times = ((g.series || {}).util || []).map(p => p[0]).slice(-12).reverse();
+    const at = (k, t) => { const p = ((g.series || {})[k] || []).find(p => p[0] === t); return p ? p[1] : null; };
+    const tbl = document.createElement('table'); tbl.className = 'data';
+    const hr = tbl.insertRow(); for (const h of ['Time'].concat(CHARTS.map(c => `${c.title} (${c.unit})`))) { const th = document.createElement('th'); th.textContent = h; hr.append(th); }
+    for (const t of times) { const r = tbl.insertRow(); r.insertCell().textContent = hhmm(t); for (const c of CHARTS) r.insertCell().textContent = fmt(at(c.k, t), c.dp); }
+    tb.innerHTML = ''; tb.append(tbl);
+  }
+}
+async function load() {
+  if (gpu.classList.contains('closed')) return;
+  gpu.classList.add('loading');
+  try { const r = await fetch('api/gpu?minutes=' + minutes); last = await r.json(); render(last); }
+  catch (e) { document.getElementById('gname').textContent = 'metrics unavailable: ' + e; }
+  gpu.classList.remove('loading');
+}
+document.querySelectorAll('.seg button').forEach(b => b.onclick = () => {
+  minutes = +b.dataset.m; document.querySelectorAll('.seg button').forEach(x => x.setAttribute('aria-pressed', x === b)); load();
+});
+document.getElementById('tableToggle').onclick = e => {
+  const tb = document.getElementById('table'); tb.hidden = !tb.hidden;
+  e.target.setAttribute('aria-pressed', !tb.hidden); e.target.textContent = tb.hidden ? 'Show data' : 'Hide data'; if (last) render(last);
+};
+document.getElementById('gpuToggle').onclick = () => {
+  if (window.innerWidth <= 1100) gpu.classList.toggle('open'); else gpu.classList.toggle('closed'); load();
+};
+window.addEventListener('resize', () => { if (last) render(last); });
+load(); setInterval(load, 15000);
 </script></body></html>"""
 
 
@@ -684,6 +1003,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if path in ("/", "/index.html"):
             self.send(200, PAGE.replace("HUBNAME", HUB_NAME), "text/html; charset=utf-8")
+        elif path == "/api/gpu":
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            minutes = min(max(int((q.get("minutes") or ["15"])[0]), 5), 1440)
+            try:
+                self.send(200, json.dumps(gpu_data(minutes)), "application/json")
+            except Exception as e:
+                self.send(502, json.dumps({"error": short(e, 300)}), "application/json")
         elif path == "/healthz":
             h = {"user": self.headers.get("X-Forwarded-User", "")}
             try:

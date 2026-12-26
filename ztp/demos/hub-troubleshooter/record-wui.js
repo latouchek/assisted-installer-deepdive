@@ -1,7 +1,7 @@
 // README part 24, Step 84: the troubleshooter of the hub, on the spoke, recorded as a WebM video (Playwright).
 //
 //   node record-wui.js login    once: the OpenShift login of the spoke through the oauth-proxy of the app (STATE, not in Git)
-//   node record-wui.js chat     a health check, then follow-up questions in the same conversation
+//   node record-wui.js chat     a health check, then follow-up questions on the fleet and the GPU, the GPU panel open
 //
 // Environment: PLAYWRIGHT_CORE, CHROME, PASSWORD_FILE (credentials/pwd-<spoke>), APP (default the Route on spoke03),
 // OUT (videos, default ./videos), STATE (default ./.session.json), QUESTIONS (optional, separated by "|").
@@ -13,7 +13,7 @@ const APP = process.env.APP || 'https://hub-troubleshooter-hub-troubleshooter.ap
 const OUT = process.env.OUT || path.join(__dirname, 'videos');
 const STATE = process.env.STATE || path.join(__dirname, '.session.json');
 const SIZE = { width: 1440, height: 900 };
-const QUESTIONS = (process.env.QUESTIONS || 'Why was the nfd-master pod evicted? Check its details.|Is the GPU model of the hub ready? Check its pod').split('|');
+const QUESTIONS = (process.env.QUESTIONS || 'Which cluster of the fleet has a problem?|Diagnose spoke03: operators, nodes and pods|How busy is the GPU of the hub?').split('|');
 const pause = (p, ms) => p.waitForTimeout(ms);
 
 async function login(b) {
@@ -65,6 +65,8 @@ async function chat(b) {
     console.log('  answer:', (await p.locator('.answer').last().innerText()).replace(/\n+/g, ' | ').slice(0, 420));
     await pause(p, 3000);
   }
+  await pause(p, 16000);                                  // a refresh of the GPU panel after the answers
+  console.log('gpu panel:', await p.locator('#gname').innerText(), '|', (await p.locator('#tiles').innerText()).replace(/\n+/g, ' '));
   console.log('bubbles:', await p.locator('.bubble').count(), '| last stats:', await p.locator('.stats').last().innerText());
   const video = p.video();
   await p.screenshot({ path: path.join(OUT, '24-troubleshooter.png') });
