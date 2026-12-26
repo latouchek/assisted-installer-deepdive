@@ -43,7 +43,7 @@ cat /opt/assisted-installer-deepdive/credentials/pwd-hub-cluster
 | Fleet management (ACM, or stolostron on OKD) | the hub console, perspective switcher at the top left: **Fleet management** | `kubeadmin` |
 | Argo CD | `https://openshift-gitops-server-openshift-gitops.apps.hub-cluster.lab.test` | **LOG IN VIA OPENSHIFT**, then `kubeadmin` |
 | OpenShift AI of the hub (since ztp part 24) | `https://rh-ai.apps.hub-cluster.lab.test` | **Log in with OpenShift**, then `kubeadmin` of the hub |
-| Hub troubleshooter, on spoke03 (ztp Step 84) | `https://hub-troubleshooter-hub-troubleshooter.apps.spoke03.lab.test` | OpenShift login of spoke03 (`kubeadmin` or an admin of the namespace `hub-troubleshooter`) |
+| Hub troubleshooter, on spoke03 (ztp Step 84) | `https://hub-troubleshooter-hub-troubleshooter.apps.spoke03.lab.test` | OpenShift login of spoke03 (`kubeadmin` or an admin or editor of the namespace `hub-troubleshooter`; it can act on the clusters, on approval: Step 87) |
 | Assisted Installer (podman, installs the hub) | `http://192.168.8.80:8080` (API `http://192.168.8.80:8090`) | none |
 | **Spoke** console | `https://console-openshift-console.apps.<spoke>.lab.test` | `kubeadmin` of the spoke |
 | OpenShift AI (OpenShift lab) | `https://rh-ai.apps.<spoke>.lab.test` | OpenShift login of the spoke |

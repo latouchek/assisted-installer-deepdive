@@ -133,6 +133,13 @@ take `cluster=`; tool `fleet`). GPU panel and tool `gpu_metrics`: Thanos querier
 DCGM metrics with the new names (`DCGM_FI_DEV_GPU_UTIL_RATIO`, `..._FB_USED_BYTES`, `..._BOARD_POWER_WATTS`) and vLLM metrics
 (`vllm:generation_tokens_total`, `vllm:kv_cache_usage_perc`, `vllm:num_requests_*`, ServiceMonitor `qwen3-4b-metrics`).
 
+Actions of the troubleshooter (README Step 87): the app proposes, the operator approves in the page, the app runs and verifies.
+Actions: clean_leftover_pods, restart_pod, refresh_argocd_app, reload_argocd_schema. `run.sh <spoke> --read-only` removes
+them. **An agent never approves a proposal for the user** and never calls `/api/action` on a real workload. Second identity
+(`troubleshooter-actions`), limited by admission policies: `hub/actions.yaml` (hub), `hub/spoke-guard.yaml` (spoke, applied
+first by run.sh with `kube/config-<spoke>`; the ACM work agent may not write it). To add an action: `ACTION_HELP`, `prepare`,
+`execute` in `app.py`, its RBAC **and** its admission policy, `test_actions.py`; keep `PROTECTED` equal to the two policies.
+
 Live vLLM metrics (README Step 86): the app reads vLLM /metrics every 2 s through the relay (`/api/gpu/live`, last hour in
 memory): KV cache, requests, tokens/s; Prometheus scrapes every 30 s and misses requests of a few seconds. KV cache low is
 normal: a request is ~2k prompt tokens of 18,128, prefix caching shares identical prompts (79 % hits). After 8 tool rounds

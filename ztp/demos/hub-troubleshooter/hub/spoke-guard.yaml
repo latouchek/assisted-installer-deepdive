@@ -1,0 +1,39 @@
+# The limits of the write access of the troubleshooter on a managed cluster (README part 24, Step 87): only pods that a
+# controller puts back, outside the namespaces of the control plane, network and storage. Applied ON the managed cluster by
+# run.sh, with its kubeconfig and before the access (spoke-actions.yaml): the work agent of ACM may not write admission
+# policies, and a ManifestWork that held both applied the access alone.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: hub-troubleshooter-pods
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        resources: [pods]
+        operations: [DELETE]
+  matchConditions:
+    - name: only-the-troubleshooter
+      expression: request.userInfo.username == 'system:serviceaccount:open-cluster-management-agent-addon:hub-troubleshooter-actions'
+  validations:
+    - message: the troubleshooter does not touch the pods of this namespace
+      expression: >-
+        !(request.namespace in ['hub-troubleshooter', 'hub-troubleshooter-access', 'openshift-apiserver',
+        'openshift-authentication', 'openshift-cluster-version', 'openshift-dns',
+        'openshift-etcd', 'openshift-kube-apiserver', 'openshift-kube-controller-manager',
+        'openshift-kube-scheduler', 'openshift-machine-config-operator', 'openshift-multus',
+        'openshift-oauth-apiserver', 'openshift-ovn-kubernetes', 'openshift-storage'])
+    - message: only a pod that a ReplicaSet, a StatefulSet or a DaemonSet puts back
+      expression: >-
+        has(oldObject.metadata.ownerReferences) && oldObject.metadata.ownerReferences.exists(o,
+        has(o.controller) && o.controller && o.kind in ['ReplicaSet', 'StatefulSet', 'DaemonSet'])
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: hub-troubleshooter-pods
+spec:
+  policyName: hub-troubleshooter-pods
+  validationActions: [Deny]

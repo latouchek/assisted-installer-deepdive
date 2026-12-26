@@ -1,0 +1,68 @@
+# Write access of the troubleshooter to a managed cluster, for the actions that the operator approves (README part 24,
+# Step 87). run.sh applies it on the hub for each managed cluster, @CLUSTER@ replaced. The same way as spoke-access.yaml
+# with a second identity: a ManagedServiceAccount hub-troubleshooter-actions, its right to delete pods (ManifestWork), and
+# the right of the ServiceAccount troubleshooter-actions of the hub to read that one token. Never without the admission
+# policy of spoke-guard.yaml, which run.sh applies first.
+apiVersion: authentication.open-cluster-management.io/v1beta1
+kind: ManagedServiceAccount
+metadata:
+  name: hub-troubleshooter-actions
+  namespace: @CLUSTER@
+spec:
+  rotation:
+    enabled: true
+    validity: 168h
+---
+apiVersion: work.open-cluster-management.io/v1
+kind: ManifestWork
+metadata:
+  name: hub-troubleshooter-actions
+  namespace: @CLUSTER@
+spec:
+  workload:
+    manifests:
+      - apiVersion: rbac.authorization.k8s.io/v1
+        kind: ClusterRole
+        metadata:
+          name: hub-troubleshooter-actions
+        rules:
+          - apiGroups: [""]
+            resources: [pods]
+            verbs: [delete]
+      - apiVersion: rbac.authorization.k8s.io/v1
+        kind: ClusterRoleBinding
+        metadata:
+          name: hub-troubleshooter-actions
+        roleRef:
+          apiGroup: rbac.authorization.k8s.io
+          kind: ClusterRole
+          name: hub-troubleshooter-actions
+        subjects:
+          - kind: ServiceAccount
+            name: hub-troubleshooter-actions
+            namespace: open-cluster-management-agent-addon
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hub-troubleshooter-actions-token
+  namespace: @CLUSTER@
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [hub-troubleshooter-actions]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hub-troubleshooter-actions-token
+  namespace: @CLUSTER@
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: hub-troubleshooter-actions-token
+subjects:
+  - kind: ServiceAccount
+    name: troubleshooter-actions
+    namespace: hub-troubleshooter-access
