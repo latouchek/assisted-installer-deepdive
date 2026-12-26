@@ -129,8 +129,9 @@ then the `WARN` that matter. The script repairs nothing: ask the user before a r
 1. `../terraform/network/setup-ovs.sh`: the VLAN ports lose their addresses (idempotent; `lab-ovs.service` does it at
    each boot when it is enabled);
 2. `virsh start <spoke>-node0`: the spoke VMs have no autostart. Check the free memory first (Lab constants, Memory);
-3. `scripts/lab-health.sh` until 0 `KO`. On 2026-12-26, spoke03 was back in ACM within 12 min of
-   its start; policies and models take longer. A `KO` that no longer changes is a real problem: look into it.
+3. `scripts/lab-health.sh` until 0 `KO`. On 2026-12-26, spoke03 was back in ACM within 12 min of its start. A `KO` that
+   no longer changes after ~15 min is a real problem. Two are known, with their fix in README part 14: Applications
+   `Unknown` with `parseableType`, and DataScienceCluster `Not Ready` with `degraded: ogx`.
 
 If the hub is missing: deploy it on the hub host with the skill `assisted-installer-lab` (`ssh root@192.168.8.80`, `cd /opt/assisted-installer-deepdive && scripts/deploy-sno-hub.sh`, ~56 min), then copy `kube/config-hub-cluster` and `credentials/pwd-hub-cluster` to the same paths on the spokes host.
 
