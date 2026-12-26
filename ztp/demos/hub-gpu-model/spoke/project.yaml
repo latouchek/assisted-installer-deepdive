@@ -1,0 +1,10 @@
+# Data science project of the spoke that uses the model served on the GPU of the hub (README part 24).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hub-gpu-model
+  labels:
+    opendatahub.io/dashboard: "true"
+  annotations:
+    openshift.io/display-name: Model on the GPU of the hub
+    openshift.io/description: Qwen3 4B served by OpenShift AI on the GeForce RTX 3070 of the hub, used from this spoke

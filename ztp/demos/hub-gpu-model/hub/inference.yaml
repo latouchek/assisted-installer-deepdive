@@ -1,0 +1,43 @@
+# Qwen3-4B-Instruct-2507, quantized by Red Hat AI to 4-bit weights (w4a16, compressed-tensors, 3.4 GB), served on
+# the GeForce RTX 3070 (8 GB) of the hub. Chosen for 8 GB of an Ampere GPU (README part 24): small weights leave ~2.5 GB
+# of KV cache at 0.95 (36 layers x 8 KV heads x 128 x 2 x 2 bytes = 144 KiB per token: 16k tokens need 2.25 GiB), a text model with tool
+# calling, no thinking phase (fast answers), Apache 2.0; vLLM runs w4a16 on Ampere with its Marlin kernels.
+# Pinned to the commit of Hugging Face. Exposed by a Route, behind a token (security.opendatahub.io/enable-auth):
+# the spokes call it with the token of the ServiceAccount of client-access.yaml.
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: qwen3-4b
+  labels:
+    opendatahub.io/dashboard: "true"
+    opendatahub.io/genai-asset: "true"            # Gen AI Studio > AI asset endpoints
+    networking.kserve.io/visibility: exposed       # a Route, reachable from the spokes
+  annotations:
+    openshift.io/display-name: Qwen3 4B Instruct (GPU of the hub)
+    openshift.io/description: RedHatAI/Qwen3-4B-Instruct-2507-quantized.w4a16 at abb4f892bae5, vLLM on the GeForce RTX 3070 of the hub
+    opendatahub.io/genai-use-case: chat - Qwen3-4B-Instruct-2507 w4a16 on the GPU of the hub
+    serving.kserve.io/deploymentMode: Standard       # RawDeployment, its name since OpenShift AI 3.x
+    security.opendatahub.io/enable-auth: "true"       # token required
+    opendatahub.io/hardware-profile-name: nvidia-gpu-small
+    opendatahub.io/hardware-profile-namespace: gpu-models
+spec:
+  predictor:
+    minReplicas: 1
+    maxReplicas: 1
+    deploymentStrategy:
+      type: Recreate                                 # one GPU: the new pod waits for the old one to free it
+    model:
+      runtime: vllm-cuda
+      modelFormat:
+        name: vLLM
+      storageUri: hf://RedHatAI/Qwen3-4B-Instruct-2507-quantized.w4a16:abb4f892bae507ec508a8caf45a3b0f64b7c473f
+      args:
+        - --max-model-len=16384
+        # 0.90 left 2.1 GiB of KV cache, 2.25 GiB needed for 16384 tokens (CUDA graphs take their share): the GPU
+        # serves this model only (no display), 0.95 leaves ~0.4 GiB to the driver
+        - --gpu-memory-utilization=0.95
+        - --enable-auto-tool-choice
+        - --tool-call-parser=hermes
+      resources:
+        requests: {cpu: "1", memory: 6Gi, nvidia.com/gpu: "1"}
+        limits: {cpu: "4", memory: 12Gi, nvidia.com/gpu: "1"}

@@ -42,6 +42,7 @@ cat /opt/assisted-installer-deepdive/credentials/pwd-hub-cluster
 | **Hub** console | `https://console-openshift-console.apps.hub-cluster.lab.test` | `kubeadmin` |
 | Fleet management (ACM, or stolostron on OKD) | the hub console, perspective switcher at the top left: **Fleet management** | `kubeadmin` |
 | Argo CD | `https://openshift-gitops-server-openshift-gitops.apps.hub-cluster.lab.test` | **LOG IN VIA OPENSHIFT**, then `kubeadmin` |
+| OpenShift AI of the hub (since ztp part 24) | `https://rh-ai.apps.hub-cluster.lab.test` | **Log in with OpenShift**, then `kubeadmin` of the hub |
 | Assisted Installer (podman, installs the hub) | `http://192.168.8.80:8080` (API `http://192.168.8.80:8090`) | none |
 | **Spoke** console | `https://console-openshift-console.apps.<spoke>.lab.test` | `kubeadmin` of the spoke |
 | OpenShift AI (OpenShift lab) | `https://rh-ai.apps.<spoke>.lab.test` | OpenShift login of the spoke |

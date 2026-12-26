@@ -1,0 +1,80 @@
+# TLS relay to the model of the hub, inside the project (README part 24). The Route of the hub has a certificate of the
+# ingress CA of the hub, which the spoke does not trust: its OpenShift AI trusts only the cluster CAs
+# (DSCInitialization trustedCABundle.customCABundle is empty, policy sno-rhoai). The workbench could load the CA
+# itself, but the playground of Gen AI Studio calls the model from components of OpenShift AI (the Gen AI module of
+# the dashboard, the OGX server of the playground). This nginx takes plain HTTP inside the cluster and calls the hub
+# over HTTPS, verifying its certificate with the CA of hub-ingress-ca.crt (written by run.sh).
+# Authentication stays end to end: the relay adds no credential, the client sends the token of the hub in its
+# Authorization header and the proxy of the hub checks it. Streaming answers pass through (no buffering).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hub-qwen3-4b-relay
+data:
+  relay.conf: |
+    server {
+      listen 8081;                   # the default server of the image already listens on 8080
+      location / {
+        proxy_pass https://qwen3-4b-gpu-models.apps.hub-cluster.lab.test;
+        proxy_http_version 1.1;
+        proxy_set_header Host qwen3-4b-gpu-models.apps.hub-cluster.lab.test;
+        proxy_ssl_server_name on;
+        proxy_ssl_name qwen3-4b-gpu-models.apps.hub-cluster.lab.test;
+        proxy_ssl_verify on;
+        proxy_ssl_verify_depth 3;
+        proxy_ssl_trusted_certificate /etc/hub-ca/hub-ingress-ca.crt;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+        client_max_body_size 20m;
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hub-qwen3-4b-relay
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: hub-qwen3-4b-relay}
+  template:
+    metadata:
+      labels: {app: hub-qwen3-4b-relay}
+    spec:
+      containers:
+        - name: nginx
+          image: registry.redhat.io/ubi9/nginx-126:latest
+          command: ["nginx", "-g", "daemon off;"]
+          ports:
+            - containerPort: 8081
+          volumeMounts:
+            - name: conf
+              mountPath: /opt/app-root/etc/nginx.d
+            - name: hub-ca
+              mountPath: /etc/hub-ca
+              readOnly: true
+          readinessProbe:
+            tcpSocket: {port: 8081}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+      volumes:
+        - name: conf
+          configMap:
+            name: hub-qwen3-4b-relay
+        - name: hub-ca
+          configMap:
+            name: hub-ingress-ca
+---
+# The endpoint of the model inside the spoke: http://hub-qwen3-4b.hub-gpu-model.svc.cluster.local:8080/v1
+apiVersion: v1
+kind: Service
+metadata:
+  name: hub-qwen3-4b
+spec:
+  selector: {app: hub-qwen3-4b-relay}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8081

@@ -49,6 +49,8 @@ your own fork of this repository and give its URL to the bootstrap script (`GIT_
 | [20. Change the role of a cluster](#20-change-the-role-of-a-cluster-from-virtual-machines-to-openshift-ai) | [59](#step-59-a-profile-that-also-removes) A profile that removes · [60](#step-60-change-the-labels-in-git) Labels in Git · [61](#step-61-apply-it-a-clustergroupupgrade) ClusterGroupUpgrade · [62](#step-62-check) Check | hci01 from OpenShift Virtualization to OpenShift AI, without reinstalling |
 | [21. OpenShift AI workbenches in action](#21-openshift-ai-workbenches-in-action) | [63](#step-63-spoke03-back-without-workloads) spoke03 back · [64](#step-64-prepare-the-projects) Prepare · [65](#step-65-data-exploration-in-jupyterlab) JupyterLab · [66](#step-66-code-against-the-llm-in-code-server) code-server and the LLM · [67](#step-67-a-pipeline-from-a-notebook) Pipeline · [68](#step-68-record-it-yourself) Record | Three projects and workbenches, recorded in the dashboard |
 | [22. Workspace as a Service](#22-workspace-as-a-service) | [69](#step-69-users) Users · [70](#step-70-the-workspaces-in-git) Workspaces in Git · [71](#step-71-the-same-through-the-api) API · [72](#step-72-the-users-side) The user's side | A workspace per user, by Git or by the API, with quotas and isolation |
+| [23. Any model, any source](#23-any-model-any-source-serving-a-model-of-hugging-face) | [73](#step-73-the-pipeline-from-hugging-face-to-three-endpoints) Pipeline · [74](#step-74-the-same-in-the-dashboard-wui) Dashboard · [75](#step-75-the-same-from-git-ztp) Git · [76](#step-76-a-model-registry-by-policy) Model registry · [77](#step-77-an-app-that-uses-the-model-on-the-hub) App on the hub · [78](#step-78-move-the-app-from-the-hub-to-the-spoke-with-acm) Move it with ACM | A model of Hugging Face served from hf://, S3 and oci://, three ways |
+| [24. A model on the GPU of the hub](#24-a-model-on-the-gpu-of-the-hub-used-by-the-spokes) | [79](#step-79-openshift-ai-on-the-hub) OpenShift AI on the hub · [80](#step-80-a-model-for-8-gb) A model for 8 GB · [81](#step-81-serve-it-on-the-gpu) Serve it on the GPU · [82](#step-82-the-spoke-a-relay-a-connection-a-workbench) The spoke · [83](#step-83-gen-ai-studio-on-the-spoke) Gen AI Studio | Qwen3 4B on the RTX 3070 of the hub, used from the workbench and the playground of spoke03 |
 
 ---
 
@@ -72,6 +74,7 @@ The guide is also a log: each scenario was run on this lab, and each part keeps 
 | OpenShift AI workbenches in action | 21 | Projects, workbenches, connections (a custom connection type for an LLM), code in JupyterLab and code-server, a pipeline from a notebook; recorded as videos |
 | Workspace as a Service | 22 | A workspace per user (project, quota, storage, bucket, workbench) from Git or from the API; users, isolation, lifecycle, timings |
 | Any model, any source | 23 | A model of Hugging Face outside the catalog, checked, copied, packaged and served from `hf://`, S3 and `oci://` by one runtime; three ways: a pipeline, the dashboard (videos), Git |
+| A model on the GPU of the hub | 24 | OpenShift AI on the hub serves a 4-bit model on its GPU behind a token; the OpenShift AI of a spoke uses it from a workbench and Gen AI Studio; choosing a model for 8 GB, the KV cache, a TLS relay; recorded |
 
 ## 1. What ZTP does
 
@@ -4119,3 +4122,232 @@ The checks of `inspect-model` are the policy of the platform, written as code: w
 | The chat app does not start on the hub: `ErrImagePull` of `ubi9/python-312`, `cdn01.quay.io ... i/o timeout` | The hub host resolves through the same router: the same lost Akamai edges as the spokes host (2026-12-22) | The same `/etc/dnsmasq.d/quay-cdn.conf` on the hub host, `systemctl restart dnsmasq` |
 | The Application of the hub stays `Unknown`: `failed to list resources: azureclusteridentities ... is forbidden` | The account of Argo CD on the hub could only use the kinds of the app; the cache of Argo CD lists every kind of a cluster | Read everything on the candidates, write the kinds of the app (`resource.respectRBAC: normal` stopped on `ResourceQuota`) |
 | `helm` not on the hosts | Not installed (and not to be downloaded on them) | Render with the Helm of the repo-server of Argo CD of the hub (`oc exec ... helm template`), as Argo CD does |
+
+## 24. A model on the GPU of the hub, used by the spokes
+
+Part 23 served models on the CPU of spoke03 and called them from the hub. This part turns it around. The hub got a
+GPU: a **GeForce RTX 3070** (8 GB) in an OCuLink dock of the hub host, passed to the VM `sno-hub` (deepdive
+[docs/16-gpu-passthrough.md](../docs/16-gpu-passthrough.md): vfio-pci, PCIe ASPM, q35, the link at 8 GT/s). The
+hub serves a model on it with **OpenShift AI**, and the OpenShift AI of the spoke uses it: a workbench, and the
+playground of Gen AI Studio. The spokes keep their CPU for their own work; one GPU serves the fleet.
+
+```
+ spoke03 (OpenShift AI 3.6, no GPU)                          hub-cluster (OpenShift AI 3.6, RTX 3070)
+ project hub-gpu-model                                        project gpu-models
+   workbench (Jupyter) ─┐                                       Route qwen3-4b-gpu-models.apps.hub-cluster.lab.test
+   Gen AI studio:       ├─ http ─> relay hub-qwen3-4b ─ https ─>  proxy (token of spoke-clients) ─> vLLM ─> GPU
+     playground (OGX) ──┘          (CA of the hub)
+```
+
+Everything is OpenShift AI on both sides: KServe and the vLLM runtime of OpenShift AI on the hub, a connection, a
+workbench and Gen AI Studio on the spoke. Outside OpenShift AI: Node Feature Discovery and the NVIDIA GPU Operator
+on the hub (OpenShift AI needs them to see the GPU, [docs/16](../docs/16-gpu-passthrough.md)), and the relay (an
+nginx, below).
+
+| Folder | What |
+| --- | --- |
+| [hub/openshift-ai-operator.yaml](hub/openshift-ai-operator.yaml), [hub/openshift-ai.yaml](hub/openshift-ai.yaml) | OpenShift AI on the hub: dashboard and KServe only |
+| [demos/hub-gpu-model/hub](demos/hub-gpu-model/hub) | project `gpu-models`: runtime vLLM CUDA, GPU hardware profile, InferenceService `qwen3-4b`, ServiceAccount `spoke-clients` |
+| [demos/hub-gpu-model/spoke](demos/hub-gpu-model/spoke) | project `hub-gpu-model` of the spoke: relay, workbench, notebook |
+| [demos/hub-gpu-model/run.sh](demos/hub-gpu-model/run.sh) | both sides, the connection with the token, a test from the workbench |
+| [demos/hub-gpu-model/record-wui.js](demos/hub-gpu-model/record-wui.js) | Gen AI Studio on the spoke, the deployment on the hub, recorded |
+
+### Step 79. OpenShift AI on the hub
+
+The hub only serves: the dashboard (deploy, endpoints, tokens) and KServe. Workbenches, pipelines, OGX, TrustyAI,
+the model registry are on the spokes (policy `sno-rhoai`); on the hub they are `Removed`.
+
+```bash
+export KUBECONFIG=/opt/assisted-installer-deepdive/kube/config-hub-cluster
+oc apply -f hub/openshift-ai-operator.yaml       # channel stable-3.x: OpenShift AI 3.6.0 on OpenShift 5.0
+oc get csv -n redhat-ods-operator                # Succeeded after ~50 s; the operator creates default-dsci itself
+oc apply -f hub/openshift-ai.yaml                # DSCInitialization, DataScienceCluster (dashboard, kserve)
+oc get datasciencecluster default-dsc -o jsonpath='{.status.phase}'    # Ready after ~100 s
+```
+
+Measured (2026-12-26): the CSV in 50 s, the DSC `Ready` in 100 s. The cost on the hub is CPU: its requests went from
+54% to **81%** (12.6 of 15.5 CPU; the dashboard runs two replicas and a dozen UI pods), memory from 58% to 71%. What
+is left (~2.9 CPU, ~13 GiB) is enough for a model server whose work is on the GPU. OpenShift AI 3.6 warns that the
+`DataScienceCluster` v2 API is deprecated (v3); v2 still works, the file keeps it like the spokes.
+
+### Step 80. A model for 8 GB
+
+An RTX 3070 is Ampere (compute 8.6) with 8 GB: room for the weights, the KV cache (the context of the requests in
+flight), CUDA graphs and the driver. FP8 needs Ada or Hopper; 4-bit weights (w4a16) run on Ampere with the Marlin
+kernels of vLLM. The quantized models of Red Hat AI on Hugging Face (`RedHatAI/*-quantized.w4a16`), weights measured
+from the API (`/api/models/<id>?blobs=true`, sum of the safetensors):
+
+| Model | Weights | Verdict |
+| --- | --- | --- |
+| **Qwen3-4B-Instruct-2507 w4a16** | **3.43 GB** | **chosen**: text only, `Qwen3ForCausalLM`, instruct without a thinking phase (fast answers), tool calling, Apache 2.0, room for the KV cache |
+| granite-3.1-8b-instruct w4a16 | 4.92 GB | fits, ~2 GB of cache left; older (2024), behind Qwen3-4B-2507 on the public benchmarks |
+| Llama-3.1-8B-Instruct w4a16 | 5.74 GB | too little cache left; Llama licence |
+| Qwen3-8B w4a16 | 6.10 GB | too little cache left |
+| Qwen3.5-4B w4a16 | 5.52 GB | multimodal: weights of a vision tower the demo does not use |
+| gemma-3-4b-it, phi-4 w4a16 | 9.36, 9.08 GB | do not fit |
+
+The KV cache of Qwen3-4B: 36 layers x 8 KV heads x 128 x 2 (K and V) x 2 bytes = 144 KiB per token, so 2.25 GiB for
+one request of 16,384 tokens. The model is pinned to its commit (`abb4f892bae5`).
+
+### Step 81. Serve it on the GPU
+
+```bash
+oc apply -f demos/hub-gpu-model/hub/project.yaml && oc apply -k demos/hub-gpu-model/hub
+oc -n gpu-models get inferenceservice qwen3-4b      # Ready, URL https://qwen3-4b-gpu-models.apps.hub-cluster.lab.test
+```
+
+[hub/](demos/hub-gpu-model/hub): the runtime `vllm-cuda` is the template `vllm-cuda-runtime-template` of OpenShift AI
+3.6 (vLLM 0.31.0, same image by digest, same arguments, a 2 GiB `/dev/shm`); the hardware profile `nvidia-gpu-small`
+asks for 1 GPU, 1 CPU and 6 GiB (up to 4 CPU and 12 GiB); the InferenceService runs Standard (RawDeployment),
+`Recreate` (one GPU: the new pod waits for the old one), from `hf://` at the pinned commit, with
+`--max-model-len=16384 --gpu-memory-utilization=0.95 --enable-auto-tool-choice --tool-call-parser=hermes`, exposed
+(`networking.kserve.io/visibility: exposed`) and **behind a token** (`security.opendatahub.io/enable-auth`): a proxy
+in front of vLLM lets a request through when its token may `get` this InferenceService. The ServiceAccount
+`spoke-clients` has that Role only; its long-lived token is what the spokes send.
+
+What it took, in order:
+
+1. **A server-side dry run fails on a new project**: `namespaces "gpu-models" not found`, then
+   `hardware profile "nvidia-gpu-small" not found` (the webhook of the InferenceService checks the profile, which a dry
+   run does not create). Create the project first, then apply for real.
+2. **vLLM stops at startup**, `CrashLoopBackOff`: the weights take 3.27 GiB (loaded in 4 s, Marlin kernels), and with
+   `--gpu-memory-utilization=0.90` the KV cache gets **2.1 GiB**, less than the **2.25 GiB** of one request of 16,384
+   tokens: `ValueError: To serve at least one request with the model's max seq len (16384), (2.25 GiB KV cache is
+   needed ...`. My estimate (~3 GB of cache) forgot the CUDA graphs (0.4 GiB) and the activations. The GPU serves this
+   model only (no display): **0.95** gives 2.49 GiB, 18,128 tokens. The other way out was a shorter context
+   (`--max-model-len=12288`).
+3. **The new value was not applied**: `oc apply -f inference.yaml` alone created a second InferenceService in the
+   namespace of the kubeconfig (`default`), the file has no namespace (kustomize sets it). Nothing started there (no
+   runtime, no profile in that namespace); deleted. Always `oc apply -k` the folder.
+4. The first start took ~7 min, most of it pulling the vLLM CUDA image; the model itself downloads in 13 s.
+   With the image there: **Ready 111 s** after the apply.
+
+Tested from the spokes host, with the CA of the ingress of the hub and the token (never printed):
+
+```bash
+CA=/tmp/hub-ingress-ca.crt; U=https://qwen3-4b-gpu-models.apps.hub-cluster.lab.test
+oc -n openshift-config-managed get configmap default-ingress-cert -o jsonpath='{.data.ca-bundle\.crt}' > $CA
+TOKEN=$(oc -n gpu-models get secret spoke-clients-token -o jsonpath='{.data.token}' | base64 -d)
+curl -s -o /dev/null -w '%{http_code}\n' --cacert $CA $U/v1/models                                  # 401
+curl -s --cacert $CA -H "Authorization: Bearer $TOKEN" $U/v1/models | jq -c '[.data[] | {id, max_model_len}]'
+curl -s --cacert $CA -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' $U/v1/chat/completions \
+  -d '{"model": "qwen3-4b", "messages": [{"role": "user", "content": "In two sentences: what does a hub cluster do in GitOps ZTP?"}]}' \
+  | jq -r '.choices[0].message.content'
+unset TOKEN
+```
+
+401 without a token or with a wrong one, 200 with it; 64 tokens in 0.65 s (98 tokens/s with the prompt), 800 tokens in
+6.7 s (**119 tokens/s**), the link of the GPU at 8 GT/s during the answer; a tool call comes back as
+`get_cluster_nodes({"cluster": "spoke03"})` with `finish_reason: tool_calls`.
+
+[![The deployment on the dashboard of the hub](../docs/images/openshift-ai/24-hub-deployment.png)](../docs/videos/24-hub-deployment.webm)
+
+*The dashboard of the hub (`https://rh-ai.apps.hub-cluster.lab.test`), project gpu-models: the deployment, its
+runtime, the hardware profile, token authentication, available in Gen AI Studio ([24-hub-deployment.webm](../docs/videos/24-hub-deployment.webm))*
+
+### Step 82. The spoke: a relay, a connection, a workbench
+
+```bash
+demos/hub-gpu-model/run.sh spoke03          # --stop: delete the project hub-gpu-model of the spoke
+```
+
+`run.sh` applies the hub side (unchanged when it is there), writes the CA of the Routes of the hub into
+`spoke/hub-ingress-ca.crt` (public data, in Git like `spoke-ingress-ca.crt` of part 23), creates the project
+`hub-gpu-model` on the spoke, the connection, then the rest of [spoke/](demos/hub-gpu-model/spoke), and asks the model
+a question from the workbench.
+
+- **The relay.** The certificate of the hub is signed by the ingress CA of the hub, which the spoke does not trust:
+  its OpenShift AI trusts the cluster CAs only (`trustedCABundle.customCABundle` is empty in the policy `sno-rhoai`).
+  The workbench can load a CA itself, but the playground of Gen AI Studio calls the model from components of OpenShift
+  AI. `hub-qwen3-4b` (an nginx) takes plain HTTP inside the project and calls the hub over HTTPS, verifying the
+  certificate with the CA of the hub. It adds **no credential**: the client sends the token, the proxy of the hub
+  checks it, end to end. (Part 11 had a relay for another reason, a port the playground could not reach.)
+- **The connection** `hub-qwen3-4b`, type *OpenAI-compatible API* (the connection type of part 21): `OPENAI_BASE_URL`
+  = the relay, `OPENAI_MODEL` = `qwen3-4b`, `OPENAI_API_KEY` = the token of `spoke-clients`. The token goes from the
+  API of the hub to the API of the spoke through a pipe (server-side apply of a generated manifest), never in a file,
+  an argument or the output.
+- **The workbench** (Jupyter, Data Science 3.6) gets the connection as environment variables, the notebook
+  [hub-gpu-model.ipynb](demos/hub-gpu-model/spoke/notebooks/hub-gpu-model.ipynb) read only in `hub-gpu-model/`, and
+  the CA of the hub in `/etc/hub-ca`.
+
+What it took: the first run stopped at the workbench, `admission webhook "connection-notebook.opendatahub.io" denied
+the request: the following connection secret(s) are invalid`: OpenShift AI checks the connections of a Notebook when
+it is created, so `run.sh` creates the connection before the workbench. The test of `run.sh` printed nothing at first:
+`oc exec` without `-i` does not pass the script on stdin; it fails now when the answer is empty.
+
+The notebook, run whole in the workbench (`jupyter nbconvert --execute`), measured on 2026-12-26:
+
+| Cell | Result |
+| --- | --- |
+| Models | `qwen3-4b`, 16,384 tokens of context, through the relay |
+| A question | answered in ~0.5 s |
+| Streaming | first token after **0.03 s**, **125 tokens/s** |
+| Tool calling | two calls of the Python function `lab_cluster` (hub-cluster, spoke03), then the right answer: the hub has the GPU, 5.0.4 and 4.22.25 |
+| Direct HTTPS to the hub | works with the CA of `/etc/hub-ca`; without it `CERTIFICATE_VERIFY_FAILED`; without the token 401 |
+| Several at once | 1 request 120 tokens/s; **4 at once 403 tokens/s** in total (vLLM batches them), 0.71 s instead of 0.53 s |
+
+### Step 83. Gen AI Studio on the spoke
+
+The playground of Gen AI Studio, on the spoke, with the model of the hub: an AI asset endpoint, then a playground.
+
+```bash
+cd demos/hub-gpu-model
+export PLAYWRIGHT_CORE=<path of the playwright-core module> CHROME=<chromium binary> \
+       KUBECONFIG=/opt/assisted-installer-deepdive/kube/config-spoke03 \
+       PASSWORD_FILE=/opt/assisted-installer-deepdive/credentials/pwd-spoke03 OUT=../../../docs/videos
+node record-wui.js login          # once: the session of kubeadmin (.session.json, not in Git)
+node record-wui.js endpoint       # Gen AI studio > AI asset endpoints > Create endpoint
+node record-wui.js playground     # Add to playground, Create, two questions
+```
+
+**Create endpoint** (OpenShift AI 3.6; *Add endpoint* in 3.5): model ID `qwen3-4b`, a display name, the URL of the
+relay `http://hub-qwen3-4b.hub-gpu-model.svc.cluster.local:8080/v1`, the token of the hub (the script reads it from
+the connection of the spoke, into a password field). The dashboard keeps the token in the Secret `endpoint-api-key-1`
+and the endpoint in the ConfigMap `gen-ai-aa-custom-model-endpoints` of the project (a provider `remote::openai`).
+**Verify model** answers *Verification failed*, and the status of the endpoint stays *Unknown*, but the playground
+uses it: the button is not a test of the endpoint (the Gen AI module logs nothing for it; its NetworkPolicy lets it
+reach every namespace). Then **Add to playground**: the dashboard creates its OGX server `lsd-genai-playground` and its
+PostgreSQL `genai-pgvector` in the project (~2 min), and the answers come from the GPU of the hub: first token in
+~450 ms (the path through OGX and the module of the dashboard), 113 tokens/s.
+
+[![The endpoint in Gen AI studio](../docs/images/openshift-ai/24-genai-endpoint.png)](../docs/videos/24-genai-endpoint.webm)
+
+*Gen AI studio of spoke03, AI asset endpoints: the model of the hub ([24-genai-endpoint.webm](../docs/videos/24-genai-endpoint.webm))*
+
+[![The playground](../docs/images/openshift-ai/24-genai-playground.png)](../docs/videos/24-genai-playground.webm)
+
+*The playground of spoke03 answering with Qwen3 4B on the GPU of the hub ([24-genai-playground.webm](../docs/videos/24-genai-playground.webm))*
+
+The other side, on the dashboard of the hub: `DASHBOARD=https://rh-ai.apps.hub-cluster.lab.test`, the session and the
+password file of the hub (`STATE=.session-hub.json PASSWORD_FILE=.../pwd-hub-cluster`), `node record-wui.js login`,
+then `node record-wui.js hub`. Its first visit shows a *Welcome to OpenShift AI 3.6* dialog over the page: the script
+closes it.
+
+### How it works: who talks to whom
+
+| From | To | How | Trust |
+| --- | --- | --- | --- |
+| Workbench, OGX server of the playground (spoke) | relay `hub-qwen3-4b:8080` (same project) | HTTP inside the spoke | none needed |
+| Relay (spoke) | Route of the hub, 443 | HTTPS, SNI `qwen3-4b-gpu-models.apps.hub-cluster.lab.test` | CA of the ingress of the hub (ConfigMap `hub-ingress-ca`) |
+| Router of the hub | proxy + vLLM (pod of `qwen3-4b`) | reencrypt | cluster CA of the hub |
+| Proxy (hub) | API of the hub | TokenReview, SubjectAccessReview: may the token `get` the InferenceService? | Role `qwen3-4b-view` of `spoke-clients` |
+
+Revoke the access of the spokes: delete the Secret `spoke-clients-token` on the hub (a new token comes on the next
+apply, then `run.sh` for each spoke). The relay is not the only way: putting the CA of the hub into
+`trustedCABundle.customCABundle` of the DSCInitialization of the spokes (policy `sno-rhoai`, through Git) makes every
+component of their OpenShift AI trust the hub, the workbench, OGX and the dashboard included, and the relay
+disappears. It needs a change of the policy and its rollout; the relay needs nothing outside the project.
+
+### Troubleshooting the model of the hub
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `qwen3-4b` in `CrashLoopBackOff`: `2.25 GiB KV cache is needed, which is larger than the available KV cache memory (2.1 GiB)` | `--gpu-memory-utilization=0.90` leaves too little for 16,384 tokens on 8 GB | `0.95` (the GPU serves this model only), or a smaller `--max-model-len` |
+| Dry run of `hub/`: `hardware profile "nvidia-gpu-small" not found` | The webhook of the InferenceService checks the profile; a dry run creates nothing | Apply for real, project first |
+| A second `qwen3-4b` in `default` | `oc apply -f inference.yaml` alone: the file has no namespace | `oc apply -k demos/hub-gpu-model/hub` |
+| Workbench refused: `connection-notebook.opendatahub.io denied the request` | The connection Secret does not exist yet | Create the connection first (`run.sh` does) |
+| 401 from the hub | No token, an old one (Secret recreated), or the workbench started before the connection changed | `run.sh` again, then restart the workbench |
+| `CERTIFICATE_VERIFY_FAILED` from the spoke | The spoke does not trust the ingress CA of the hub | Through the relay, or with `/etc/hub-ca/hub-ingress-ca.crt` |
+| Gen AI Studio: *Verification failed*, status *Unknown* | The check of the dashboard, not the endpoint | Use the playground; the answers come |
+| The pages of the hub dashboard covered by *Welcome to OpenShift AI 3.6* | First visit | Close (the script does) |
+| No more than ~2.9 CPU of requests left on the hub | ACM, MCE, GitOps and OpenShift AI on 16 vCPU | Keep the requests of the model server small (the GPU does the work) |

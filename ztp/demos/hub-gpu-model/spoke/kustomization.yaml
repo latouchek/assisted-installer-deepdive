@@ -1,0 +1,19 @@
+# The spoke side of README part 24: applied by ../run.sh <spoke> (KUBECONFIG = the spoke), after hub-ingress-ca.crt
+# is written and before the connection Secret hub-qwen3-4b (the token of the hub stays out of Git).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: hub-gpu-model
+resources:
+  - project.yaml
+  - relay.yaml
+  - workbench.yaml
+configMapGenerator:
+  - name: hub-ingress-ca              # the CA of the Routes of the hub: public data, written by run.sh
+    files:
+      - hub-ingress-ca.crt
+  - name: hub-gpu-model-notebooks
+    files:
+      - notebooks/hub-gpu-model.ipynb
+generatorOptions:
+  # The Deployment and the Notebook mount them by name; a Notebook is a custom resource that kustomize does not rewrite
+  disableNameSuffixHash: true
