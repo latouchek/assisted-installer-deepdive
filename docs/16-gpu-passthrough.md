@@ -32,6 +32,7 @@ Put the addresses in `config/local.env` of that host (host-specific, never commi
 
 ```bash
 PCI_PASSTHROUGH="0000:01:00.0 0000:01:00.1"
+PCI_PASSTHROUGH_LINK_SPEED=8          # optional: cap the link at 8 GT/s ([section 4](#4-q35-and-the-link-speed))
 ```
 
 ### Boot settings
@@ -51,7 +52,8 @@ scripts/host-pci-passthrough.sh status
 | `/etc/modprobe.d/vfio-gpu.conf` | `options vfio-pci ids=10de:2484,10de:228b` and `softdep nvidia/nvidia_drm/snd_hda_intel pre: vfio-pci`: `vfio-pci` takes the devices before the host drivers |
 | `/etc/dracut.conf.d/vfio-gpu.conf` | `vfio-pci` in the initramfs: the `nvidia.ko` of `akmod-nvidia` is in it too and would win otherwise |
 | kernel arguments | `pcie_aspm=off vfio-pci.ids=... rd.driver.pre=vfio-pci`, on every boot entry (grubby), in `/etc/default/grub` and `/etc/kernel/cmdline` for the next kernels (backups `*.bak-<date>`) |
-| `gpu-aspm-off.service` | clears ASPM L0s/L1 (`setpci ... CAP_EXP+10.w=0000:0003`) on the devices and their upstream port before libvirt starts the VMs |
+| `gpu-vm-start.service` | starts the VM (`PCI_PASSTHROUGH_VM`, default `sno-hub`) after libvirt: with the GPU when it is there and answers, without it otherwise ([below](#without-the-gpu-dock-powered-off-cable-unplugged)); the autostart of libvirt for that VM is disabled |
+| `gpu-aspm-off.service` | with `PCI_PASSTHROUGH_LINK_SPEED`, also sets the Target Link Speed of the upstream port (`setpci ... CAP_EXP+30.w=0003:000f` for 8 GT/s); clears ASPM L0s/L1 (`setpci ... CAP_EXP+10.w=0000:0003`) on the devices and their upstream port before libvirt starts the VMs |
 
 Expected `status` after the reboot:
 
@@ -81,6 +83,44 @@ address; for a bridge made before:
 `nmcli con mod br0-port-<nic> 802-3-ethernet.mac-address <mac> connection.interface-name ""`
 (`docs/troubleshooting.md`).
 
+### Without the GPU: dock powered off, cable unplugged
+
+Nothing of the host depends on the GPU, and the VM starts without it:
+
+| At boot, without the GPU | What happens |
+| --- | --- |
+| Kernel, initramfs | `vfio-pci.ids=...` binds nothing, `pcie_aspm=off` changes nothing |
+| LAN | the NIC takes its old name (`enp46s0` instead of `enp47s0`, one PCIe bus less); the port of `br0` matches it by MAC address ([troubleshooting](troubleshooting.md)) |
+| `gpu-aspm-off.service` | finds no device: `no passthrough device found: nothing to do`, exit 0 (it always exits 0, 60 s at most) |
+| `gpu-vm-start.service` | `0000:01:00.0 absent (dock off or unplugged?)`, takes the two hostdevs out of the definition of `sno-hub`, starts it without them, exit 0 |
+| The hub | starts as usual; no `nvidia.com/gpu` on the node (NFD removes the label, the GPU Operator stops its pods), the model of README part 24 stays `Pending`; ACM, GitOps and the rest are not affected |
+
+libvirt cannot start a domain whose PCI hostdev is missing, or whose device is there but dead (a failed link reads
+`ffff`): with the autostart of libvirt, the hub stayed down. So `gpu-vm-start.service` starts the VM instead. A device
+counts when it is present, owned by `vfio-pci` and its config space answers (`setpci -s <dev> VENDOR_ID` is not
+`ffff`); then the hostdevs go back into the definition and the VM starts with them. If that start fails anyway, it
+starts again without them. It never fails the boot and nothing depends on it. `GPU_VM_START_DRY=1
+/usr/local/sbin/gpu-vm-start.sh` prints the decisions without acting. `status` shows its last decisions:
+
+```
+gpu-vm-start.service: enabled, active; autostart of sno-hub by libvirt: disable
+   gpu-vm-start: devices usable: sno-hub starts with them
+```
+
+**The GPU comes back** at the next boot with the dock on (OCuLink here is not hot-pluggable: `SltCap: HotPlug-` on the
+root port). Without rebooting the host: `virsh shutdown sno-hub`, wait for `shut off`, `systemctl restart
+gpu-vm-start` (only if the device shows in `lspci` again, which needs a reboot of the host after a dock powered off).
+
+**Not tested, avoid:** unplugging the cable or powering the dock off while the VM runs. The device disappears under
+the NVIDIA driver of the guest (`Xid` errors, the GPU Operator and the model fail) and the host gets PCIe errors on a
+port without hot plug. Shut the hub down first, or at least stop the model (`oc -n gpu-models delete inferenceservice
+qwen3-4b`, after asking).
+
+Tested on the lab hub (2026-12-26) on a throwaway VM, the hub untouched: a hostdev of an absent address in its
+definition (the dock off) -> taken out, the VM started without it; the real GPU, held by `sno-hub` (a device that
+cannot be used at start) -> hostdevs added, `PCI device 0000:01:00.0 is in use by driver QEMU, domain sno-hub`, the
+VM started again without them. A boot of the hub host with the dock really off was not done.
+
 ## 2. The VM
 
 **At deployment.** With `PCI_PASSTHROUGH` set, `scripts/deploy-cluster.sh` passes it to Terraform
@@ -103,7 +143,8 @@ oc debug node/sno-hub -- chroot /host lspci -nn | grep -i nvidia     # 00:0c.0 G
 With machine type `pc` (i440fx, the default of `terraform/sno`) the guest sees a plain PCI device: the NVIDIA
 driver and CUDA work, with `NVRM: Failed to read PCI extended capability header at offset 0x100` at load
 (harmless). With `q35` the GPU sits behind a PCIe root port and the guest sees its link capabilities. The lab hub
-runs q35 since 2026-12-26 ([section 4](#4-q35-and-the-link-speed)). Either way the link stays at gen 1.
+runs q35 since 2026-12-26 ([section 4](#4-q35-and-the-link-speed)). Neither raises the link above gen 1 by itself:
+the cap of section 4 does.
 
 **Memory.** VFIO pins all the memory of the VM on the host (48 GiB for the hub): no ballooning, no KSM on it.
 The hub host (93 GiB) had 39 GiB available afterwards.
@@ -181,14 +222,34 @@ oc delete namespace gpu-test
 | --- | --- | --- | --- | --- |
 | `pc` (i440fx) | 0.82 GB/s | 0.84 GB/s | 2.5 GT/s x4 | 0 |
 | `q35` | 0.79 GB/s | 0.84 GB/s | 2.5 GT/s x4 | 0 |
+| `q35`, root port capped at 8 GT/s | **3.24 GB/s** | **3.34 GB/s** | **8 GT/s x4** | 0 |
 
 Gen 1 x4 is real, not a reporting artefact of i440fx: about 10 s to load 8 GB of weights, against ~2.5 s at
 8 GT/s. Compute on what is already in VRAM is not affected. q35 does not change it: both ends target 16 GT/s
 (`LnkCtl2`) and have completed equalization, the link trained at 8 GT/s at host boot, then stays at 2.5 GT/s once
-the GPU is in the VM. Assumption, not verified: a speed change is retrained from the upstream port, and the guest
-driver only reaches the emulated root port of QEMU, not the real one (`00:06.0` on the host). No thermal zone of
-the host throttles the link (`/sys/class/thermal/cooling_device0` = `PCIe_Port_Link_Speed_0000:00:06.0`, bound
-to no zone). Not tried yet: a retrain from the host through that cooling device (`cur_state`, 0 = fastest).
+the GPU is in the VM. No thermal zone of the host throttles it (`/sys/class/thermal/cooling_device0` =
+`PCIe_Port_Link_Speed_0000:00:06.0`, the PCIe bandwidth controller of the kernel, bound to no zone).
+
+**The cap at 8 GT/s.** That cooling device also sets the speed of the link: `echo 1 > cur_state` asks the kernel for
+8 GT/s (0 = 16 GT/s, 3 = 2.5 GT/s). With the GPU idle (P8) it failed, `write error: Resource temporarily unavailable`:
+the kernel retrained the link, which came back at 2.5 GT/s. But it left the **Target Link Speed of the root port at
+8 GT/s**, and since then the GPU raises the link by itself under load and lowers it when idle: 2.5 GT/s in P8,
+**8 GT/s** under load, **3.24 GB/s** host -> device and **3.34 GB/s** device -> host, four times the bandwidth, 0
+replays, no `Xid` in the guest, no PCIe error on the host. Assumption, not verified: with a target of 16 GT/s the GPU
+asks for gen 4 when it speeds up, the OCuLink cable or dock cannot hold it, and the link falls back to gen 1; capped
+at 8 GT/s, the speed-up succeeds (the BIOS too trains this link at 8 GT/s, not 16).
+
+The BIOS sets the target back to 16 GT/s at each boot. `PCI_PASSTHROUGH_LINK_SPEED=8` in `config/local.env` makes
+`scripts/host-pci-passthrough.sh setup` write it into the helper of `gpu-aspm-off.service`, which runs before libvirt
+starts the VM: `setpci -s <upstream port> CAP_EXP+30.w=0003:000f` (Link Control 2, Target Link Speed 3 = 8 GT/s;
+1 = 2.5, 2 = 5, 4 = 16, 5 = 32). Writing the target does not retrain the link: nothing happens to a running GPU, the
+next speed-up uses it. Checked on the lab hub without a reboot (2026-12-26): target put back to 16 GT/s as the BIOS
+does, `systemctl restart gpu-aspm-off`, target 8 GT/s again, then 900 tokens generated by the model of the hub with
+the link at 8 GT/s; `status` shows the target:
+
+```
+   upstream port 0000:00:06.0: ASPM Disabled, Target Link Speed: 8GT/s (PCI_PASSTHROUGH_LINK_SPEED=8)
+```
 
 **q35 and the NICs.** The old bug (q35 + RHCOS 9.6: virtio NICs in D3cold) is gone: two transient q35 VMs booted
 the live ISOs of RHCOS 9.8 (`5.14.0-687.66.1.el9_8`, the discovery ISO of OpenShift 5.0) and RHCOS 10.2
