@@ -91,7 +91,10 @@ fi
 nmcli connection delete "$PORT" "$BR" >/dev/null 2>&1 || true
 nmcli connection add type bridge ifname "$BR" con-name "$BR" bridge.stp no bridge.forward-delay 0 \
   bridge.mac-address "$MAC" connection.autoconnect yes "${ARGS[@]}" >/dev/null
-nmcli connection add type ethernet ifname "$NIC" con-name "$PORT" master "$BR" slave-type bridge \
+# The port matches the NIC by MAC address, not by name: a PCIe device added to the host (a GPU dock) shifts
+# the bus numbers and renames the NIC (enp46s0 -> enp47s0), and a port bound to the old name leaves the
+# bridge without uplink and the VMs off the LAN (docs/troubleshooting.md).
+nmcli connection add type ethernet con-name "$PORT" ethernet.mac-address "$MAC" master "$BR" slave-type bridge \
   connection.autoconnect yes >/dev/null
 log "profiles $BR and $PORT created (former profile: '$OLD', $ADDR via $GW)"
 

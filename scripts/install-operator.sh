@@ -115,7 +115,7 @@ echo "$YAML" | oc apply -f - || die "oc apply failed"
 
 csv_ok() {
   local c
-  c=$(oc get subscription "$PKG" -n "$NS" -o jsonpath='{.status.installedCSV}')
+  c=$(oc get subscriptions.operators.coreos.com "$PKG" -n "$NS" -o jsonpath='{.status.installedCSV}')
   [ -n "$c" ] && [ "$(oc get csv "$c" -n "$NS" -o jsonpath='{.status.phase}')" = Succeeded ]
 }
 wait_for 900 "CSV of $PKG Succeeded in $NS" csv_ok \

@@ -773,6 +773,7 @@ In the order of this guide:
 | [13-lab-subnet](docs/13-lab-subnet.md) | Another lab subnet, or lab-net bridged on the LAN: VMs with LAN addresses, clusters spread over several hosts |
 | [14-disconnected](docs/14-disconnected.md) | A disconnected lab: mirror registry, RHCOS image server, Git mirror, the VMs kept on the LAN, the hub installed from the mirror |
 | [15-web-consoles](docs/15-web-consoles.md) | The web consoles of the lab: every address and login (hub, Fleet management, Argo CD, spokes, OpenShift AI, Quay, Gitea), with screenshots |
+| [16-gpu-passthrough](docs/16-gpu-passthrough.md) | A GPU for the SNO: PCI passthrough of an OCuLink GeForce RTX 3070 (vfio-pci, PCIe ASPM), NVIDIA GPU Operator on OpenShift 5.0 |
 | [troubleshooting](docs/troubleshooting.md) | Problems met and their fixes |
 
 Repository layout:
@@ -784,8 +785,8 @@ Repository layout:
 | `config/` | Lab and topology variables, DNS and NTP snippets for the host |
 | `nmstate/` | Network configuration of each node |
 | `terraform/` | `network`: libvirt networks, pools, Open vSwitch. `sno`, `compact`: the VMs |
-| `manifests/` | Extra installation manifests, day-2 manifests, OKD operators (`okd/`) |
-| `scripts/` | Deploy, day 2, destroy, preflight, status, operators, registry, S3, versions |
+| `manifests/` | Extra installation manifests, day-2 manifests, OKD operators (`okd/`), GPU Operator (`gpu/`) |
+| `scripts/` | Deploy, day 2, destroy, preflight, status, operators, registry, S3, versions, host setup for GPU passthrough |
 | `docs/` | The guides above |
 | `examples/` | Variants: SNO with a single NIC |
 | `skills/` | Agent skill |

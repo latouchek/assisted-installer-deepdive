@@ -77,6 +77,18 @@ pool_free=$(virsh -c "$LIBVIRT_URI" pool-info "$LIBVIRT_POOL" --bytes 2>/dev/nul
 [ "${pool_free:-0}" -ge "${POOL_MIN_FREE_GIB:-150}" ] && ok "pool $LIBVIRT_POOL: ${pool_free} GiB free (needs ~${POOL_MIN_FREE_GIB:-150})" \
   || ko "pool $LIBVIRT_POOL: ${pool_free:-?} GiB free, needs ~${POOL_MIN_FREE_GIB:-150} GiB (free space, or LIBVIRT_POOL=<pool on another disk>, docs/00-lab-setup.md)"
 
+# PCI passthrough (docs/16-gpu-passthrough.md): every device bound to vfio-pci, its whole IOMMU group given
+for dev in ${PCI_PASSTHROUGH:-}; do
+  if [ ! -e "/sys/bus/pci/devices/$dev" ]; then ko "PCI passthrough: no device $dev (lspci -D)"; continue; fi
+  drv=$(basename "$(readlink "/sys/bus/pci/devices/$dev/driver" 2>/dev/null)" 2>/dev/null)
+  [ "$drv" = vfio-pci ] && ok "PCI passthrough: $dev bound to vfio-pci" \
+    || ko "PCI passthrough: $dev bound to '${drv:-none}', not vfio-pci (scripts/host-pci-passthrough.sh setup)"
+  for g in /sys/bus/pci/devices/$dev/iommu_group/devices/*; do
+    [[ " $PCI_PASSTHROUGH " == *" $(basename "$g") "* ]] \
+      || ko "PCI passthrough: $(basename "$g") is in the IOMMU group of $dev but not in PCI_PASSTHROUGH"
+  done
+done
+
 # Assisted Installer
 if ai_ready; then
   ok "assisted-service /ready"

@@ -45,6 +45,17 @@ curl -s "$API/events?cluster_id=$CLUSTER_ID" | jq -r '.[-15:][] | "\(.event_time
   (added with `coreos-installer iso kargs modify` **after** the download).
 - Console login on the discovery ISO: `core` / `coreos` (`DISCOVERY_PASSWORD`). SSH: `ssh core@<node-ip>`.
 
+### After a PCIe device was added to the host: the VMs are off the LAN, `no route to host`
+Seen on 2026-12-26 when an OCuLink GPU dock was plugged into the hub host: the new PCIe bus shifted the bus
+numbers and the LAN NIC was renamed (`enp46s0` -> `enp47s0`, `journalctl -b | grep renamed`). The bridge port
+`br0-port-enp46s0` was bound to the old name: `br0` stayed `activating` without uplink, NetworkManager put the
+host address on the NIC directly, and `vnet0` of the VM had no bridge (`bridge link`).
+- **Fix**: bind the port by MAC address, then bring it up and put the VM NIC back on the bridge:
+  `nmcli con mod br0-port-<old> 802-3-ethernet.mac-address <mac> connection.interface-name ""`,
+  `nmcli con up br0-port-<old>`, `ip link set vnet0 master br0` (or restart the VM). Turn off the profile that
+  took the address (`nmcli con mod "Wired connection N" connection.autoconnect no`).
+  `terraform/network/lan-bridge.sh` now creates the port by MAC address.
+
 ## Host validations
 
 ### `ntp-synced: Host couldn't synchronize with any NTP server`
@@ -194,6 +205,11 @@ now takes a lock per cluster (`.deploy-<cluster>.lock`): a second run stops at o
   `pgrep -af 'deploy-cluster|mcg-s3-install|terraform apply'` and kill them by PID.
 - An interrupted deployment leaves a partial cluster and running VMs: `scripts/destroy-cluster.sh <topology> -y`.
 
+### `install-operator.sh` on an ACM hub: the CSV is `Succeeded` but the script waits 15 min and fails
+On a cluster with Red Hat Advanced Cluster Management, `oc get subscription` means the ACM
+`subscriptions.apps.open-cluster-management.io`, not the OLM one: `.status.installedCSV` was always empty.
+`install-operator.sh` and `mcg-s3-install.sh` now name `subscriptions.operators.coreos.com`.
+
 ## metal3-ironic in CrashLoopBackOff on a hub: "Kernel command line did not parse"
 
 The SSH key file of the cluster held two keys. The Assisted Installer keeps it as one string (install-config
@@ -208,3 +224,23 @@ oc -n kube-system edit cm cluster-config-v1          # install-config: sshKey, o
 oc -n openshift-machine-api delete pod -l k8s-app=cluster-baremetal-operator
 ```
 
+## GPU passthrough ([16-gpu-passthrough](16-gpu-passthrough.md))
+
+### Host: `NVRM: GPU 0000:01:00.0: PCIe link reported as permanently failed; GPU remains inaccessible`
+OCuLink GPU dock on the hub host: the link trains at 8 GT/s x4, then AER `CmpltTO` / `UnxCmplt` errors as soon
+as a driver starts the GPU, and the link falls to 2.5 GT/s; `nvidia-smi`: `No devices were found`. Reseating the
+cable did not help. ASPM L0s/L1 was on at both ends, set by the BIOS, which keeps PCIe control (`_OSC`), so
+`pcie_aspm=off` alone changes nothing (`lspci -vv -s 00:06.0 | grep LnkCtl:` still `ASPM L0s L1 Enabled`).
+- **Fix**: `scripts/host-pci-passthrough.sh setup` (kernel arguments, `vfio-pci` at boot, `gpu-aspm-off.service`
+  that clears ASPM with `setpci` before libvirt), then reboot. Or turn ASPM off in the BIOS.
+
+### NVIDIA driver pod in CrashLoopBackOff: `modprobe: WARNING: Module i2c_core not found in directory /lib/modules/...el10_2...`
+GPU Operator v26.7.3 on OpenShift 5.0 (RHCOS 10.2): the driver images of its CSV are RHEL 9.8 (kmod 28).
+- **Fix**: a RHEL 10 driver image: `spec.driver` `repository: nvcr.io/nvidia`, `image: driver`,
+  `version: 615.71.10` (`manifests/gpu/clusterpolicy.yaml`). `595.91.07` gives `driver:595.91.07-rhel10`, which
+  stops at `cp: cannot stat '/usr/bin/unzboot'`.
+
+### `nvidia-cuda-validator` Evicted (`DiskPressure`), ClusterPolicy stays `notReady`
+The driver images filled `/var/lib/containers` of the hub (84%); the operator validator waits on the Failed pod
+forever (`pod nvidia-cuda-validator-<id> is curently in Failed phase`).
+- **Fix**: `oc delete pod -n nvidia-gpu-operator nvidia-cuda-validator-<id>`: it comes back and passes.

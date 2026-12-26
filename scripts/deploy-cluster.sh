@@ -196,6 +196,13 @@ if command -v coreos-installer >/dev/null; then
 fi
 virsh -c "$LIBVIRT_URI" pool-refresh "$LIBVIRT_POOL" >/dev/null 2>&1
 
+# PCI passthrough (GPU): terraform/sno variable pci_passthrough, from PCI_PASSTHROUGH (config/local.env)
+if [ -n "${PCI_PASSTHROUGH:-}" ]; then
+  grep -q 'variable "pci_passthrough"' "$TF_DIR"/*.tf || die "PCI_PASSTHROUGH is set but $TF_DIR has no pci_passthrough variable (SNO only)"
+  TF_VAR_pci_passthrough=$(printf '%s\n' $PCI_PASSTHROUGH | jq -R . | jq -sc .)
+  export TF_VAR_pci_passthrough
+  log "PCI passthrough to the VM: $PCI_PASSTHROUGH"
+fi
 log "terraform apply ($TF_DIR)"
 terraform -chdir="$TF_DIR" init -input=false -no-color >/dev/null || die "terraform init failed"
 terraform -chdir="$TF_DIR" apply -auto-approve -input=false -no-color -var "iso_path=$ISO_PATH" -var "pool=$LIBVIRT_POOL" \

@@ -76,8 +76,25 @@ variable "iso_path" {
   default = "/var/lib/libvirt/images/discovery-hub-cluster.iso"
 }
 
+variable "pci_passthrough" {
+  description = "Host PCI devices given to the VM (VFIO), full addresses as lspci -D prints them, every function of the IOMMU group, e.g. [\"0000:01:00.0\", \"0000:01:00.1\"] for a GPU and its audio. Set by deploy-cluster.sh from PCI_PASSTHROUGH (config/local.env). The host must bind them to vfio-pci first: scripts/host-pci-passthrough.sh, docs/16-gpu-passthrough.md"
+  type        = list(string)
+  default     = []
+  validation {
+    condition     = alltrue([for a in var.pci_passthrough : can(regex("^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\\.[0-7]$", a))])
+    error_message = "pci_passthrough: full PCI addresses, domain:bus:slot.function in hex, e.g. 0000:01:00.0."
+  }
+}
+
 locals {
   disks = ["os", "data", "containers"]
+  # "0000:01:00.0" -> { domain = 0, bus = 1, slot = 0, function = 0 }
+  pci_devices = [for a in var.pci_passthrough : {
+    domain   = parseint(split(":", a)[0], 16)
+    bus      = parseint(split(":", a)[1], 16)
+    slot     = parseint(split(".", split(":", a)[2])[0], 16)
+    function = parseint(split(".", a)[1], 16)
+  }]
 }
 
 resource "libvirt_volume" "disk" {
@@ -158,6 +175,14 @@ resource "libvirt_domain" "sno" {
         source = { network = { network = n.network, port_group = n.port_group } }
       }]
     )
+
+    # PCI passthrough (GPU): managed = libvirt detaches the device from its host driver at start. With machine
+    # type "pc" (i440fx) the guest sees a plain PCI device; that is enough for the NVIDIA driver.
+    # null (not []) without passthrough: no change for the VMs created before this variable.
+    hostdevs = length(local.pci_devices) == 0 ? null : [for d in local.pci_devices : {
+      managed    = true
+      subsys_pci = { source = { address = d } }
+    }]
 
     graphics = [{ vnc = { listen = "0.0.0.0", auto_port = true } }]
     serials  = [{ target = { type = "isa-serial", port = 0 } }]

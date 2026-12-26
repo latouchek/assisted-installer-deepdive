@@ -80,7 +80,7 @@ EOF
 
 csv_ok() {
   local csv
-  csv=$(oc get subscription odf-operator -n $NS -o jsonpath='{.status.installedCSV}')
+  csv=$(oc get subscriptions.operators.coreos.com odf-operator -n $NS -o jsonpath='{.status.installedCSV}')
   [ -n "$csv" ] && [ "$(oc get csv "$csv" -n $NS -o jsonpath='{.status.phase}')" = Succeeded ]
 }
 wait_or_die 900 "CSV odf-operator Succeeded" csv_ok
