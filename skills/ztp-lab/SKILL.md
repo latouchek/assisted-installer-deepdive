@@ -1,7 +1,7 @@
 ---
 name: ztp-lab
 description: "GitOps ZTP lab: install, configure, debug and remove OpenShift spokes from a SNO hub (ACM, SiteConfig, TALM, Argo CD), and use OpenShift AI on them."
-version: 3.2.0
+version: 3.3.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -90,7 +90,7 @@ The procedures are in `references/`: open the one of the task before acting, wit
 | Item | Value |
 | --- | --- |
 | Hosts | two, on the LAN `192.168.8.0/24` (router `192.168.8.1`), `lab-net` bridged on `br0` on both (README part 16): **hub host** `192.168.8.80` (VM `sno-hub`, its Assisted Installer, `/opt/assisted-installer-deepdive` with `config/local.env`, reached with `ssh root@192.168.8.80`); **spokes host** `192.168.8.83` (spoke VMs, sushy-tools, this repo, the credentials). Run this skill on the spokes host |
-| Hub | SNO `hub-cluster.lab.test`, VM `sno-hub` on the hub host, `192.168.8.41`, OpenShift 5.0.4, 16 vCPU / 48 GiB, ACM 5.0 (`release-5.0`), GitOps `gitops-1.22`, TALM `stable`; GPU GeForce RTX 3070 8 GB passed from the hub host (OCuLink), NFD + NVIDIA GPU Operator, `nvidia.com/gpu: 1` (deepdive `docs/16-gpu-passthrough.md`) |
+| Hub | SNO `hub-cluster.lab.test`, VM `sno-hub` on the hub host, `192.168.8.41`, OpenShift 5.0.4, 16 vCPU / 48 GiB, ACM 5.0 (`release-5.0`), GitOps `gitops-1.22`, TALM `stable`; GPU GeForce RTX 3070 8 GB passed from the hub host (OCuLink), NFD + NVIDIA GPU Operator, `nvidia.com/gpu: 1` (deepdive `docs/16-gpu-passthrough.md`); machine type q35 (NICs `enp1s0`..`enp4s0`), `/var/lib/containers` 250 GiB |
 | Spokes | one at a time. `spoke01` = `10.17.3.30`, OpenShift 5.0.1, profile `sno-odh` (removed, folder kept, line commented); `spoke02` = `10.17.3.31`, OpenShift 4.22.22, `sno-rhoai` (removed, folder kept); `spoke03` = the network of the hub: `ens3` `192.168.8.42` (lab-net bridged on the LAN, MAC `ba:bb:cc:11:92:20`, gateway the router, DNS and NTP `192.168.8.83`), `bond2` = `ens4`+`ens5` active-backup on the trunk `osp-trunk-network`/`vlan-all` with VLAN 21 `10.21.0.42` (added by policy), `ens6` `192.168.122.32` (rhoso-ctlplane); labels `ztp-profile=sno-rhoai` + `ztp-network=bond2-trunk` + `ztp-waas=enabled`, OpenShift 4.22.25, OpenShift AI 3.6 Early Access (channel `beta`); workloads `rhoai-demo` and `rag-demo` in parts 10-11, none since part 21 (label `ztp-workloads` commented out; demo projects of README part 21 instead). VMs `<spoke>-node0` on the spokes host, 16 vCPU / 48 GiB (spoke03: 32 vCPU / 96 GiB since 2026-12-22), disks vda 120 GiB + vdb 100 GiB (LVM) |
 | BMC | sushy-tools on the spokes host (service `sushy-tools`, Quadlet), `http://192.168.8.83:8100` (`SUSHY_LISTEN_IP=192.168.8.83 lab/setup-sushy.sh <vm>`), user `admin`, password `/etc/sushy/bmc-password` (never print it). Address in Git: `redfish-virtualmedia+http://192.168.8.83:8100/redfish/v1/Systems/<vm-name>` |
 | DNS | dnsmasq on each host (`lab/two-hosts/`): the hub host answers for `hub-cluster.lab.test`, the spokes host for the spokes (`/etc/dnsmasq.d/ztp-<spoke>.conf`) and forwards `hub-cluster` to the hub host. Laptop: `lab/two-hosts/dnsmasq-laptop.conf` |

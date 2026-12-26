@@ -100,10 +100,10 @@ virsh attach-device sno-hub /root/gpu-fn$f.xml --live --config; done
 oc debug node/sno-hub -- chroot /host lspci -nn | grep -i nvidia     # 00:0c.0 GA104 [GeForce RTX 3070]
 ```
 
-Machine type `pc` (i440fx, kept for the virtio NICs, `terraform/sno/main.tf`): the guest sees a plain PCI
-device. The NVIDIA driver and CUDA work with it, with two side effects: `NVRM: Failed to read PCI extended
-capability header at offset 0x100` at load (harmless), and the link reported at gen 1 (`pcie.link.gen.current`
-1, max 4) even in P0: fine for compute, slow for loading a large model into the 8 GB.
+With machine type `pc` (i440fx, the default of `terraform/sno`) the guest sees a plain PCI device: the NVIDIA
+driver and CUDA work, with `NVRM: Failed to read PCI extended capability header at offset 0x100` at load
+(harmless). With `q35` the GPU sits behind a PCIe root port and the guest sees its link capabilities. The lab hub
+runs q35 since 2026-12-26 ([section 4](#4-q35-and-the-link-speed)). Either way the link stays at gen 1.
 
 **Memory.** VFIO pins all the memory of the VM on the host (48 GiB for the hub): no ballooning, no KSM on it.
 The hub host (93 GiB) had 39 GiB available afterwards.
@@ -172,6 +172,87 @@ EOF
 oc logs -n gpu-test cuda-vectoradd        # Test PASSED, GPU 0: NVIDIA GeForce RTX 3070 (UUID: GPU-...)
 oc delete namespace gpu-test
 ```
+
+## 4. q35 and the link speed
+
+**Measured** (2026-12-26, pinned memory, 256 MiB copies for 10 s, a `cuda:12.9.1-devel-ubi9` pod):
+
+| Machine type | host -> device | device -> host | Link (host `lspci`, under load) | Replays |
+| --- | --- | --- | --- | --- |
+| `pc` (i440fx) | 0.82 GB/s | 0.84 GB/s | 2.5 GT/s x4 | 0 |
+| `q35` | 0.79 GB/s | 0.84 GB/s | 2.5 GT/s x4 | 0 |
+
+Gen 1 x4 is real, not a reporting artefact of i440fx: about 10 s to load 8 GB of weights, against ~2.5 s at
+8 GT/s. Compute on what is already in VRAM is not affected. q35 does not change it: both ends target 16 GT/s
+(`LnkCtl2`) and have completed equalization, the link trained at 8 GT/s at host boot, then stays at 2.5 GT/s once
+the GPU is in the VM. Assumption, not verified: a speed change is retrained from the upstream port, and the guest
+driver only reaches the emulated root port of QEMU, not the real one (`00:06.0` on the host). No thermal zone of
+the host throttles the link (`/sys/class/thermal/cooling_device0` = `PCIe_Port_Link_Speed_0000:00:06.0`, bound
+to no zone). Not tried yet: a retrain from the host through that cooling device (`cur_state`, 0 = fastest).
+
+**q35 and the NICs.** The old bug (q35 + RHCOS 9.6: virtio NICs in D3cold) is gone: two transient q35 VMs booted
+the live ISOs of RHCOS 9.8 (`5.14.0-687.66.1.el9_8`, the discovery ISO of OpenShift 5.0) and RHCOS 10.2
+(`6.12.0-211.74.1.el10_2`, the installed hub), and both NICs of each got a DHCP lease. The NICs are named
+`enp1s0`, `enp2s0`... instead of `ens3`, `ens4`...
+
+**Switching an installed SNO** (done on the lab hub: ~3 min to shut down, API ready 41 s after the start).
+The NetworkManager profiles written by the installation match the NICs by MAC address (`ens3.nmconnection`:
+`mac-address=`), so the renamed NICs keep their configuration: `ens3` -> `enp1s0` (under `br-ex`), `ens4`/`ens5`
+-> `enp2s0`/`enp3s0` (`bond2`), `ens6` -> `enp4s0`. `/var/lib/containers` is mounted by partition label and LVM
+Storage finds its disk itself. On the VM host, with `sno-hub-to-q35.py` holding the Python below:
+
+```bash
+virsh dumpxml --inactive sno-hub > /root/sno-hub-i440fx.xml        # the rollback: virsh define it
+python3 sno-hub-to-q35.py /root/sno-hub-i440fx.xml /root/sno-hub-q35.xml
+virt-xml-validate /root/sno-hub-q35.xml domain && virsh domxml-to-native qemu-argv /root/sno-hub-q35.xml >/dev/null
+virsh shutdown sno-hub                                               # wait for "shut off" (~3 min)
+virsh define /root/sno-hub-q35.xml && virsh start sno-hub
+oc debug node/sno-hub -- chroot /host ip -br link                    # enp1s0..enp4s0, bond2, br-ex
+```
+
+```python
+# sno-hub-to-q35.py <i440fx.xml> <q35.xml>
+import sys, xml.etree.ElementTree as ET
+t = ET.parse(sys.argv[1]); r = t.getroot(); dev = r.find("devices")
+r.find("os/type").set("machine", "q35")
+for parent in r.iter():                       # drop the PCI addresses of i440fx; keep the hostdev sources
+    for a in list(parent):
+        if a.tag == "address" and a.get("type") == "pci":
+            parent.remove(a)
+for c in list(dev.findall("controller")):
+    if (c.get("type"), c.get("model")) in (("pci", "pci-root"), ("usb", "piix3-uhci")):
+        dev.remove(c)
+dev.append(ET.Element("controller", {"type": "pci", "index": "0", "model": "pcie-root"}))
+for _ in range(2):                            # spare root ports: hot plug needs a free one on q35
+    dev.append(ET.Element("controller", {"type": "pci", "model": "pcie-root-port"}))
+ET.indent(t); t.write(sys.argv[2])
+```
+
+The GPU Operator then reloads the driver by itself (`ready` 92 s after the API). For a new deployment,
+`machine_type = "q35"` exists in `terraform/sno` but is not validated: the nmstate files of the repository name
+`ens3`..`ens6`.
+
+## 5. Storage of the hub
+
+The hub's `/var/lib/containers` (vdc) reached 84% of 130 GiB: 412 images, 253 of them unused, among them the
+images of the previous release (5.0.1) and 85 catalog index images (~1.3 GiB each; a catalog pulls a new one
+when its content changes). The kubelet has no image GC settings, so its defaults apply: image GC starts at 85%
+used, which is also the hard eviction line (`imagefs.available<15%`). Three driver images pulled at once crossed
+it: DiskPressure, and pods of ACM, MCE, GitOps and NFD were Evicted (all recreated by their controllers).
+
+```bash
+# Prune the unused images (a pruned image is pulled again when a pod needs it; connected lab)
+oc debug node/sno-hub -- chroot /host crictl --timeout 120s rmi --prune      # 84% -> 39%, 412 -> 160 images
+# Grow vdc online (no restart): the qcow2 on the VM host, then the partition and XFS in the node
+virsh blockresize sno-hub vdc 250G
+oc debug node/sno-hub -- chroot /host sh -c 'growpart /dev/vdc 1 && xfs_growfs /var/lib/containers'
+```
+
+The first `crictl rmi --prune` hit `DeadlineExceeded` on many images (default timeout); the removals finished in
+the background, `--timeout 120s` avoids the errors. New hubs get vdc at 250 GiB (`containers_disk_gib` in
+`terraform/sno/hub.tfvars`). Not done: lower thresholds with a `KubeletConfig`
+(`imageGCHighThresholdPercent`, `imageGCLowThresholdPercent`; a node reboot on SNO), turning off the unused
+`community-operators` catalog.
 
 ## Checks
 

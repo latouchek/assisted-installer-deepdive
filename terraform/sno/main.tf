@@ -1,7 +1,9 @@
 # Single Node OpenShift VM on libvirt (provider dmacvicar/libvirt v0.9.x, 100% HCL schema).
 #
 # Lessons learned (see docs/troubleshooting.md):
-# - machine type "pc" (i440fx): q35 + RHCOS 9.6 leaves the virtio NICs in D3cold (no network in the guest)
+# - machine type "pc" (i440fx) by default: q35 + RHCOS 9.6 left the virtio NICs in D3cold (no network in the
+#   guest). Not seen again with RHCOS 9.8 and 10.2 (2026-12-26): machine_type = "q35" works, the NICs are then
+#   enp1s0.. instead of ens3.. (docs/16-gpu-passthrough.md)
 # - `running = true` is required with v0.9.x, otherwise the domain is defined but stays off
 # - serials + consoles are both needed for `virsh console`
 
@@ -71,6 +73,22 @@ variable "disk_gib" {
   default     = 130
 }
 
+variable "containers_disk_gib" {
+  description = "Size of vdc (/var/lib/containers) if it must differ from disk_gib: images of the hub operators, catalogs and GPU drivers (docs/16-gpu-passthrough.md). null = disk_gib"
+  type        = number
+  default     = null
+}
+
+variable "machine_type" {
+  description = "QEMU machine type: pc (i440fx, default) or q35 (PCIe root ports: a passed GPU sees a PCIe port). q35 renames the NICs (ens3 -> enp1s0...): the nmstate files of this repository name ens3..ens6, so a deployment with q35 is not validated yet; an installed SNO switches by hand (docs/16-gpu-passthrough.md)"
+  type        = string
+  default     = "pc"
+  validation {
+    condition     = contains(["pc", "q35"], var.machine_type)
+    error_message = "machine_type: pc or q35."
+  }
+}
+
 variable "iso_path" {
   type    = string
   default = "/var/lib/libvirt/images/discovery-hub-cluster.iso"
@@ -101,7 +119,7 @@ resource "libvirt_volume" "disk" {
   for_each      = toset(local.disks)
   name          = "${var.name}-${each.key}.qcow2"
   pool          = var.pool
-  capacity      = var.disk_gib
+  capacity      = each.key == "containers" && var.containers_disk_gib != null ? var.containers_disk_gib : var.disk_gib
   capacity_unit = "GiB"
   target = {
     format = { type = "qcow2" }
@@ -129,7 +147,7 @@ resource "libvirt_domain" "sno" {
   os = {
     type         = "hvm"
     type_arch    = "x86_64"
-    type_machine = "pc"
+    type_machine = var.machine_type
     # Empty disk at first boot -> boots the ISO. After the install writes vda -> boots vda.
     boot_devices = [{ dev = "hd" }, { dev = "cdrom" }]
   }
