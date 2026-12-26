@@ -119,3 +119,10 @@ HTTPS to the hub with the hub CA, no credential added: the token goes end to end
 relay URL + token; Verify fails, status Unknown, the playground works anyway; stored in ConfigMap
 `gen-ai-aa-custom-model-endpoints` + Secret `endpoint-api-key-1`); `hub` step with DASHBOARD/STATE/PASSWORD_FILE of the
 hub. Measured 2026-12-26: ~119 tokens/s, TTFT 0.03 s from the workbench, 4 parallel = 403 tokens/s, playground TTFT ~450 ms.
+Troubleshooter app (README Step 84): `demos/hub-troubleshooter/run.sh <spoke>` (`--stop` deletes its namespace, after
+asking; needs `demos/hub-gpu-model/run.sh` first). Hub: `hub/access.yaml` (SA `hub-troubleshooter-access/troubleshooter`,
+ClusterRole `hub-troubleshooter-read`, read only, no secrets/configmaps). Spoke: namespace `hub-troubleshooter`, `app/app.py`
+(stdlib, 12 tools, streaming tool loop, health check, chat page) behind oauth-proxy (SAR get services in the namespace),
+Route `https://hub-troubleshooter-hub-troubleshooter.apps.<spoke>.lab.test` timeout 300s. Wrong diagnoses come from missing
+facts: fix the tool (events window, leftover evicted pods, pod status reason, pods of the InferenceServices), not only the
+prompt. Record: `demos/hub-troubleshooter/record-wui.js login|chat`.
