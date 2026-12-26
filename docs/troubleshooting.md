@@ -33,7 +33,8 @@ curl -s "$API/events?cluster_id=$CLUSTER_ID" | jq -r '.[-15:][] | "\(.event_time
 
 ### No network in the guest (only `lo`), nmstate applies nothing
 - **Cause**: machine type `q35` + RHCOS 9.6 kernel: the virtio NICs stay in D3cold and never initialise.
-- **Fix**: `type_machine = "pc"` (i440fx).
+- **Fix**: `machine_type = "pc"` (i440fx, the default). Not reproduced with RHCOS 9.8 and 10.2 (2026-12-26):
+  q35 works there, the NICs are named `enp1s0`... ([16-gpu-passthrough](16-gpu-passthrough.md#4-q35-and-the-link-speed)).
 
 ### With machine type `pc`: 1 CPU and disks of 195 KiB in the guest (`Minimum CPU cores: found only 1`)
 - **Cause**: `pc` does not enable ACPI implicitly (q35 does). Without ACPI: no MADT (one CPU) and
@@ -244,3 +245,8 @@ GPU Operator v26.7.3 on OpenShift 5.0 (RHCOS 10.2): the driver images of its CSV
 The driver images filled `/var/lib/containers` of the hub (84%); the operator validator waits on the Failed pod
 forever (`pod nvidia-cuda-validator-<id> is curently in Failed phase`).
 - **Fix**: `oc delete pod -n nvidia-gpu-operator nvidia-cuda-validator-<id>`: it comes back and passes.
+
+### SNO hub: pods Evicted, `The node was low on resource: ephemeral-storage`
+`/var/lib/containers` full of unused images (84% of 130 GiB): the default image GC starts at 85% used, the hard
+eviction line too. Prune (`crictl --timeout 120s rmi --prune`), grow vdc online, or lower the GC thresholds
+([16-gpu-passthrough](16-gpu-passthrough.md#5-storage-of-the-hub)).
