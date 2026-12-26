@@ -50,7 +50,7 @@ your own fork of this repository and give its URL to the bootstrap script (`GIT_
 | [21. OpenShift AI workbenches in action](#21-openshift-ai-workbenches-in-action) | [63](#step-63-spoke03-back-without-workloads) spoke03 back · [64](#step-64-prepare-the-projects) Prepare · [65](#step-65-data-exploration-in-jupyterlab) JupyterLab · [66](#step-66-code-against-the-llm-in-code-server) code-server and the LLM · [67](#step-67-a-pipeline-from-a-notebook) Pipeline · [68](#step-68-record-it-yourself) Record | Three projects and workbenches, recorded in the dashboard |
 | [22. Workspace as a Service](#22-workspace-as-a-service) | [69](#step-69-users) Users · [70](#step-70-the-workspaces-in-git) Workspaces in Git · [71](#step-71-the-same-through-the-api) API · [72](#step-72-the-users-side) The user's side | A workspace per user, by Git or by the API, with quotas and isolation |
 | [23. Any model, any source](#23-any-model-any-source-serving-a-model-of-hugging-face) | [73](#step-73-the-pipeline-from-hugging-face-to-three-endpoints) Pipeline · [74](#step-74-the-same-in-the-dashboard-wui) Dashboard · [75](#step-75-the-same-from-git-ztp) Git · [76](#step-76-a-model-registry-by-policy) Model registry · [77](#step-77-an-app-that-uses-the-model-on-the-hub) App on the hub · [78](#step-78-move-the-app-from-the-hub-to-the-spoke-with-acm) Move it with ACM | A model of Hugging Face served from hf://, S3 and oci://, three ways |
-| [24. A model on the GPU of the hub](#24-a-model-on-the-gpu-of-the-hub-used-by-the-spokes) | [79](#step-79-openshift-ai-on-the-hub) OpenShift AI on the hub · [80](#step-80-a-model-for-8-gb) A model for 8 GB · [81](#step-81-serve-it-on-the-gpu) Serve it on the GPU · [82](#step-82-the-spoke-a-relay-a-connection-a-workbench) The spoke · [83](#step-83-gen-ai-studio-on-the-spoke) Gen AI Studio · [84](#step-84-an-app-on-the-spoke-that-troubleshoots-the-hub) Troubleshooter app · [85](#step-85-the-troubleshooter-reads-the-spokes-through-acm-and-shows-the-gpu) Fleet and GPU panel | Qwen3 4B on the RTX 3070 of the hub, used from the workbench, the playground and a troubleshooting chat on spoke03 |
+| [24. A model on the GPU of the hub](#24-a-model-on-the-gpu-of-the-hub-used-by-the-spokes) | [79](#step-79-openshift-ai-on-the-hub) OpenShift AI on the hub · [80](#step-80-a-model-for-8-gb) A model for 8 GB · [81](#step-81-serve-it-on-the-gpu) Serve it on the GPU · [82](#step-82-the-spoke-a-relay-a-connection-a-workbench) The spoke · [83](#step-83-gen-ai-studio-on-the-spoke) Gen AI Studio · [84](#step-84-an-app-on-the-spoke-that-troubleshoots-the-hub) Troubleshooter app · [85](#step-85-the-troubleshooter-reads-the-spokes-through-acm-and-shows-the-gpu) Fleet and GPU panel · [86](#step-86-why-the-kv-cache-stays-low-and-the-metrics-of-vllm-every-2-s) KV cache, vLLM every 2 s | Qwen3 4B on the RTX 3070 of the hub, used from the workbench, the playground and a troubleshooting chat on spoke03 |
 
 ---
 
@@ -4462,6 +4462,47 @@ while the chat answers, up to 59 tokens/s.
 hub?", the GPU panel open ([25-troubleshooter-fleet-gpu.webm](../docs/videos/25-troubleshooter-fleet-gpu.webm),
 `node record-wui.js chat`)*
 
+### Step 86. Why the KV cache stays low, and the metrics of vLLM every 2 s
+
+The panel of Step 85 showed the KV cache near 0 %, with rare peaks around 12 %. Measured on 2026-12-26, nothing is
+wrong:
+
+| Fact | Number | How it was measured |
+| --- | --- | --- |
+| Size of the KV cache | 1,133 blocks of 16 tokens = **18,128 tokens** | `vllm:cache_config_info` (`num_gpu_blocks`, `block_size`) |
+| A question of the chat, first round (system prompt + 14 tools) | 1,946 prompt tokens | `usage.prompt_tokens` of a request with `max_tokens: 1` |
+| A health check (system prompt + 11 facts) | 2,024 prompt tokens | same |
+| One health check, 600 tokens out | peak **14.5 %** (2,626 tokens), 5.5 s | `/metrics` of vLLM read every 0.3 s during the request |
+| Four health checks at once | peak **24.6 %** (4,452 tokens), not 58 % | same: prefix caching shares the 2,024 tokens of the identical prompt; each request adds its own ~600 |
+| Prompt tokens served from the prefix cache | **79 %** (99,248 of 125,734) | `vllm:prefix_cache_hits_total` / `vllm:prefix_cache_queries_total` |
+| Scrape of vLLM by Prometheus | every **30 s** (user workload monitoring; the ServiceMonitor `qwen3-4b-metrics` sets none) | `prometheus/user-workload` `scrapeInterval` |
+
+A request of the troubleshooter takes a seventh of the cache for 2 to 7 s; a scrape every 30 s catches it about one
+time in five and seldom at its peak; the blocks of a finished request stay cached for reuse but count as free, so the
+gauge falls back to 0 between requests. The cache fills with many users at once or long contexts (a conversation sends
+up to 10 messages plus tool results, ~10k tokens): four to six of those would fill 18k tokens, then requests wait.
+
+**The metrics of vLLM every 2 s.** The interval of the ServiceMonitor belongs to OpenShift AI (a change would be put
+back), so the app reads `/metrics` of vLLM itself, every 2 s, through the relay of the spoke with the token of the
+model (55 KiB in 0.04 s): KV cache, requests running and waiting, and tokens/s from the difference of
+`vllm:generation_tokens_total` between two samples. The last hour stays in memory; `/api/gpu/live` gives it to the page,
+which polls it every 2 s. For 15 min and 1 h, **Generated tokens**, **KV cache used** and the new **Requests running**
+come from these samples (titled "every 2 s, from vLLM"), with the tiles; beyond 1 h, from Prometheus (titled so); a chart
+under the pointer is not redrawn, so its tooltip stays. `gpu_metrics` gives the chat the 2 s peaks too.
+
+What it shows: every answer of the chat as its own spike, up to **111 tokens/s** (Prometheus said 59) and **23.3 %** of
+KV cache for one request. The GPU utilization of the DCGM exporter stays at Prometheus every 30 s (the exporter is not
+reachable from the spoke): it misses the short answers the same way, side by side with the 2 s charts.
+
+One more try: a question ended empty, `(stopped after 6 rounds of tool calls)`: the model called one tool per round and
+reached the limit before answering (two later runs of the same question needed five). After the last round (8 now)
+the app asks for the answer without tools, with the facts collected: an answer always comes.
+
+[![The live charts of vLLM](../docs/images/openshift-ai/26-troubleshooter-live-vllm.png)](../docs/videos/26-troubleshooter-live-vllm.webm)
+
+*Tokens/s, KV cache and requests every 2 s, one spike per answer; GPU utilization from Prometheus every 30 s, flat
+([26-troubleshooter-live-vllm.webm](../docs/videos/26-troubleshooter-live-vllm.webm))*
+
 ### How it works: who talks to whom
 
 | From | To | How | Trust |
@@ -4497,3 +4538,5 @@ disappears. It needs a change of the policy and its rollout; the relay needs not
 | Troubleshooter: `no read access to the cluster <name> through ACM` | No ManagedServiceAccount `hub-troubleshooter` for that cluster yet (a new spoke) | `demos/hub-troubleshooter/run.sh <spoke>` again: it prepares every managed cluster |
 | Troubleshooter: a spoke answers 403 through the cluster-proxy | The ManifestWork `hub-troubleshooter-read` is not applied on it | `oc -n <cluster> get manifestwork hub-troubleshooter-read -o yaml` (conditions Applied, Available) |
 | GPU panel: `metrics unavailable`, or empty charts | No `cluster-monitoring-view` for the ServiceAccount, or the DCGM metrics under other names | `oc apply -f demos/hub-troubleshooter/hub/access.yaml`; `count by (__name__)({__name__=~"DCGM.*"})` in the console of the hub |
+| GPU panel: KV cache and tokens/s near 0, rare small peaks | Short requests and a scrape every 30 s (Step 86) | The 2 s charts of the panel (15 min, 1 h); `/api/gpu/live` in the app |
+| GPU panel: the 2 s charts say "Prometheus" | No sample of vLLM yet, or `/metrics` of vLLM not readable through the relay | `curl` `/api/gpu/live` in the pod: its `error` field |

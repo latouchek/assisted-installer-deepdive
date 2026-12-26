@@ -132,3 +132,8 @@ reaches a spoke through the cluster-proxy Route `https://cluster-proxy-user.apps
 take `cluster=`; tool `fleet`). GPU panel and tool `gpu_metrics`: Thanos querier of the hub (SA has cluster-monitoring-view),
 DCGM metrics with the new names (`DCGM_FI_DEV_GPU_UTIL_RATIO`, `..._FB_USED_BYTES`, `..._BOARD_POWER_WATTS`) and vLLM metrics
 (`vllm:generation_tokens_total`, `vllm:kv_cache_usage_perc`, `vllm:num_requests_*`, ServiceMonitor `qwen3-4b-metrics`).
+
+Live vLLM metrics (README Step 86): the app reads vLLM /metrics every 2 s through the relay (`/api/gpu/live`, last hour in
+memory): KV cache, requests, tokens/s; Prometheus scrapes every 30 s and misses requests of a few seconds. KV cache low is
+normal: a request is ~2k prompt tokens of 18,128, prefix caching shares identical prompts (79 % hits). After 8 tool rounds
+the app asks for an answer without tools.

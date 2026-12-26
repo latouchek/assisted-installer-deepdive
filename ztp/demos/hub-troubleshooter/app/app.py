@@ -14,8 +14,11 @@ Environment:
   CLUSTER_PROXY                       the Route of the cluster-proxy of ACM on the hub: <url>/<cluster>/api/... reaches the API
                                       of a managed cluster with the token of its ManagedServiceAccount hub-troubleshooter
   THANOS_URL, MODEL_NAMESPACE         the Thanos querier of the hub (GPU panel, tool gpu_metrics), the project of the model
+  VLLM_METRICS_URL                    /metrics of vLLM (default: OPENAI_BASE_URL without /v1, through the relay), read every
+                                      2 s by the app: Prometheus scrapes it every 30 s and misses requests of a few seconds
 """
 import base64
+import collections
 import datetime
 import http.server
 import json
@@ -40,7 +43,9 @@ HUB_NAME = os.environ.get("HUB_NAME", "hub-cluster")
 CLUSTER_PROXY = os.environ.get("CLUSTER_PROXY", "https://cluster-proxy-user.apps.hub-cluster.lab.test").rstrip("/")
 THANOS_URL = os.environ.get("THANOS_URL", "https://thanos-querier-openshift-monitoring.apps.hub-cluster.lab.test").rstrip("/")
 MODEL_NAMESPACE = os.environ.get("MODEL_NAMESPACE", "gpu-models")
-MAX_ROUNDS = 6            # tool rounds of one question
+VLLM_METRICS_URL = os.environ.get("VLLM_METRICS_URL") or (LLM_URL.rsplit("/v1", 1)[0] + "/metrics")
+LIVE_PERIOD = 2           # seconds between two samples of the metrics of vLLM
+MAX_ROUNDS = 8            # tool rounds of one question; then one more call without tools, to answer
 MAX_TOOL_CHARS = 6000     # each tool result (the model has 16,384 tokens of context)
 MAX_CONTEXT_CHARS = 36000 # whole conversation sent to the model (~10k tokens), older tool results trimmed first
 
@@ -440,6 +445,53 @@ def model_serving():
     return "\n".join(out) or "No InferenceService"
 
 
+# The metrics of vLLM every 2 s, the last hour in memory: a request lasts 2 to 7 s, a scrape every 30 s catches it about
+# one time in five and underestimates its peak (README Step 86)
+LIVE = collections.deque(maxlen=3600 // LIVE_PERIOD)
+LIVE_LOCK = threading.Lock()
+LIVE_STATE = {"error": ""}
+
+
+def vllm_value(text, name):
+    """Sum of the series of a metric in the text format of Prometheus (one model: one series)."""
+    vals = re.findall(rf"^{re.escape(name)}(?:{{[^}}]*}})? (\S+)$", text, re.M)
+    return sum(float(v) for v in vals) if vals else None
+
+
+def live_sampler():
+    prev = None
+    while True:
+        t0 = time.time()
+        try:
+            req = urllib.request.Request(VLLM_METRICS_URL, headers={"Authorization": "Bearer " + llm_key()})
+            with urllib.request.urlopen(req, context=LLM_CTX, timeout=LIVE_PERIOD + 1) as r:
+                text = r.read().decode(errors="replace")
+            gen = vllm_value(text, "vllm:generation_tokens_total")
+            kv = vllm_value(text, "vllm:kv_cache_usage_perc")
+            row = {"t": t0, "kv": None if kv is None else kv * 100,
+                   "running": vllm_value(text, "vllm:num_requests_running"),
+                   "waiting": vllm_value(text, "vllm:num_requests_waiting"), "tokens": None}
+            if prev and gen is not None and gen >= prev[1]:        # a restart of vLLM resets the counter
+                row["tokens"] = (gen - prev[1]) / (t0 - prev[0])
+            prev = (t0, gen)
+            with LIVE_LOCK:
+                LIVE.append(row)
+            LIVE_STATE["error"] = ""
+        except Exception as e:
+            LIVE_STATE["error"] = short(f"{type(e).__name__}: {e}", 200)
+            prev = None
+        time.sleep(max(0.2, LIVE_PERIOD - (time.time() - t0)))
+
+
+def live_data(minutes=15):
+    since = time.time() - minutes * 60
+    with LIVE_LOCK:
+        rows = [r for r in LIVE if r["t"] >= since]
+    series = {k: [[r["t"], r[k]] for r in rows if r[k] is not None] for k in ("kv", "running", "waiting", "tokens")}
+    return {"period": LIVE_PERIOD, "series": series, "now": rows[-1] if rows else {}, "error": LIVE_STATE["error"],
+            "since": rows[0]["t"] if rows else None}
+
+
 def fleet():
     """The managed clusters of ACM and, for each spoke, its health read through the cluster-proxy."""
     out = []
@@ -500,6 +552,7 @@ GPU_SERIES = {
     "temp": "max(DCGM_FI_DEV_GPU_TEMP_CELSIUS)",
     "tokens": f"sum(rate(vllm:generation_tokens_total{{{VLLM}}}[1m]))",
     "kv": f"max(vllm:kv_cache_usage_perc{{{VLLM}}}) * 100",
+    "running": f"sum(vllm:num_requests_running{{{VLLM}}})",
 }
 GPU_NOW = dict(GPU_SERIES, capacity="max(DCGM_FI_DEV_FB_CAPACITY_BYTES) / 2^30",
                running=f"sum(vllm:num_requests_running{{{VLLM}}})", waiting=f"sum(vllm:num_requests_waiting{{{VLLM}}})",
@@ -533,8 +586,18 @@ def gpu_metrics():
             f"power {f(n['power'])} W, temperature {f(n['temp'])} C, SM clock {f(n['sm'])} MHz, PCIe replays {f(n['replays'])}\n"
             f"vLLM: {f(n['running'])} request(s) running, {f(n['waiting'])} waiting, KV cache {f(n['kv'], 1)} %, "
             f"{f(n['tokens'])} tokens/s generated (1 min rate)\n"
-            f"Peaks of the last 15 min: utilization {f(peak['util'])} %, {f(peak['tokens'])} tokens/s, KV cache {f(peak['kv'], 1)} %, "
-            f"power {f(peak['power'])} W")
+            f"Peaks of the last 15 min (Prometheus, every 30 s): utilization {f(peak['util'])} %, {f(peak['tokens'])} tokens/s, "
+            f"KV cache {f(peak['kv'], 1)} %, power {f(peak['power'])} W\n" + live_peaks())
+
+
+def live_peaks():
+    L = live_data(15)["series"]
+    if not L["kv"]:
+        return "vLLM sampled every 2 s by this app: no sample yet"
+    top = {k: max(v for _, v in L[k]) for k in ("kv", "running", "waiting", "tokens") if L[k]}
+    return (f"Peaks of the last 15 min (vLLM sampled every 2 s, exact for short requests): KV cache {top.get('kv', 0):.1f} % "
+            f"of 18,128 tokens, {top.get('running', 0):.0f} request(s) running at once, {top.get('waiting', 0):.0f} waiting, "
+            f"{top.get('tokens', 0):.0f} tokens/s")
 
 
 def fn(name, desc, props=None, required=None):
@@ -698,7 +761,17 @@ def answer(messages, emit, use_tools=True):
             emit({"type": "result", "tool": tc["function"]["name"], "text": res, "seconds": round(time.time() - t, 2)})
             messages.append({"role": "tool", "tool_call_id": tc["id"], "content": res})
         trim(messages)
-    emit({"type": "token", "text": f"\n\n(stopped after {MAX_ROUNDS} rounds of tool calls)"})
+    # The rounds are used up (a small model may explore one tool per round): answer with the facts collected so far
+    messages.append({"role": "user", "content": "That is enough tool calls: answer now, with the facts you have collected."})
+    for chunk in llm_stream(messages, None):
+        if chunk.get("usage"):
+            stats["tokens"] += chunk["usage"].get("completion_tokens", 0)
+        for ch in chunk.get("choices") or []:
+            d = ch.get("delta") or {}
+            if d.get("content"):
+                if stats["first"] is None:
+                    stats["first"] = time.time() - stats["start"]
+                emit({"type": "token", "text": d["content"]})
     return stats
 
 
@@ -795,7 +868,7 @@ table.data{border-collapse:collapse;width:100%;font-size:12px;margin-bottom:12px
 <div class="tiles" id="tiles"></div>
 <div id="charts"></div>
 <div id="table" hidden></div>
-<div class="gfoot">Prometheus of the hub: DCGM exporter of the GPU Operator, metrics of vLLM. Refreshed every 15 s.</div>
+<div class="gfoot">GPU: DCGM exporter of the GPU Operator, Prometheus of the hub (every 30 s, refreshed every 15 s). Requests, KV cache and tokens/s: /metrics of vLLM read by this app every 2 s (the last hour; Prometheus beyond).</div>
 </aside>
 </div>
 <script>
@@ -877,11 +950,13 @@ fetch('healthz').then(r => r.json()).then(h => {
 
 /* ---------------- GPU panel: one measure per chart, one axis each, one series color */
 const gpu = document.getElementById('gpu'), NS = 'http://www.w3.org/2000/svg';
-let minutes = 15, last = null;
+let minutes = 15, last = null, live = null;
+const liveOn = () => minutes <= 60 && live && !live.error && (live.series.kv || []).length > 1;
 const CHARTS = [
   {k: 'util', title: 'GPU utilization', unit: '%', dp: 0, max: 100},
-  {k: 'tokens', title: 'Generated tokens', unit: 'tokens/s', dp: 0, min: 10},
-  {k: 'kv', title: 'KV cache used', unit: '%', dp: 1, max: 100},
+  {k: 'tokens', title: 'Generated tokens', unit: 'tokens/s', dp: 0, min: 10, live: true},
+  {k: 'kv', title: 'KV cache used', unit: '%', dp: 1, max: 100, live: true},
+  {k: 'running', title: 'Requests running', unit: 'requests', dp: 0, min: 4, live: true},
   {k: 'mem', title: 'GPU memory used', unit: 'GiB', dp: 1, ref: 'capacity'},
   {k: 'power', title: 'Board power', unit: 'W', dp: 0, min: 50},
   {k: 'temp', title: 'Temperature', unit: '\u00b0C', dp: 0, min: 60},
@@ -935,9 +1010,36 @@ function draw(card, c, pts, ref) {
   const hide = () => { hair.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); tip.style.display = 'none'; };
   hit.addEventListener('pointerleave', hide); hit.addEventListener('blur', hide);
 }
+function source(c) {   // the honest label of where a chart comes from
+  return c.live && liveOn() ? 'every 2 s, from vLLM' : 'Prometheus, every 30 s';
+}
 function render(g) {
   document.getElementById('gname').textContent = g.gpu || 'GPU';
-  const n = g.now || {}, tiles = [
+  const n = Object.assign({}, g.now || {}, liveOn() ? live.now : {});
+  renderTiles(n);
+  const C = document.getElementById('charts');
+  if (!C.children.length) for (const c of CHARTS) C.insertAdjacentHTML('beforeend',
+    `<div class="card" data-k="${c.k}"><div class="ctitle">${c.title} <span>${c.unit} &middot; <i class="src"></i></span></div><svg role="img" aria-label="${c.title}"></svg><div class="tip"></div></div>`);
+  for (const c of CHARTS) {
+    if (c.live && liveOn()) continue;        // drawn by renderLive
+    const card = C.querySelector(`[data-k="${c.k}"]`); card.querySelector('.src').textContent = source(c);
+    draw(card, c, (g.series || {})[c.k] || [], c.ref ? n[c.ref] : null);
+  }
+  renderTable(g);
+}
+function renderLive() {
+  if (!liveOn() || !document.getElementById('charts').children.length) return;
+  renderTiles(Object.assign({}, (last || {}).now || {}, live.now));
+  for (const c of CHARTS.filter(c => c.live)) {
+    const card = document.querySelector(`.card[data-k="${c.k}"]`);
+    if (card.matches(':hover') || card.contains(document.activeElement)) continue;   // keep the tooltip being read
+    card.querySelector('.src').textContent = source(c);
+    draw(card, c, live.series[c.k] || [], null);
+  }
+  if (last) renderTable(last);
+}
+function renderTiles(n) {
+  const tiles = [
     ['Utilization', fmt(n.util, 0), '%'], ['Memory', `${fmt(n.mem, 1)} / ${fmt(n.capacity, 0)}`, 'GiB'],
     ['Power', fmt(n.power, 0), 'W'], ['Temperature', fmt(n.temp, 0), '\u00b0C'],
     ['Tokens', fmt(n.tokens, 0), '/s'], ['Running / waiting', `${fmt(n.running, 0)} / ${fmt(n.waiting, 0)}`, ''],
@@ -949,19 +1051,26 @@ function render(g) {
     const b = document.createElement('div'); b.className = 'v'; b.textContent = v + ' ';
     const s = document.createElement('span'); s.className = 'u'; s.textContent = u; b.append(s); d.append(a, b); T.append(d);
   }
-  const C = document.getElementById('charts');
-  if (!C.children.length) for (const c of CHARTS) C.insertAdjacentHTML('beforeend',
-    `<div class="card" data-k="${c.k}"><div class="ctitle">${c.title} <span>${c.unit}</span></div><svg role="img" aria-label="${c.title}"></svg><div class="tip"></div></div>`);
-  for (const c of CHARTS) draw(C.querySelector(`[data-k="${c.k}"]`), c, (g.series || {})[c.k] || [], c.ref ? n[c.ref] : null);
+}
+function renderTable(g) {
   const tb = document.getElementById('table');
   if (!tb.hidden) {   // the table view: the last samples of every measure
     const times = ((g.series || {}).util || []).map(p => p[0]).slice(-12).reverse();
-    const at = (k, t) => { const p = ((g.series || {})[k] || []).find(p => p[0] === t); return p ? p[1] : null; };
+    // the live measures: the 2 s sample nearest to the time of the row
+    const at = (k, t) => {
+      const c = CHARTS.find(c => c.k === k), src = c.live && liveOn() ? live.series[k] || [] : (g.series || {})[k] || [];
+      let best = null; for (const p of src) if (best === null || Math.abs(p[0] - t) < Math.abs(best[0] - t)) best = p;
+      return best && Math.abs(best[0] - t) <= 30 ? best[1] : null;
+    };
     const tbl = document.createElement('table'); tbl.className = 'data';
     const hr = tbl.insertRow(); for (const h of ['Time'].concat(CHARTS.map(c => `${c.title} (${c.unit})`))) { const th = document.createElement('th'); th.textContent = h; hr.append(th); }
     for (const t of times) { const r = tbl.insertRow(); r.insertCell().textContent = hhmm(t); for (const c of CHARTS) r.insertCell().textContent = fmt(at(c.k, t), c.dp); }
     tb.innerHTML = ''; tb.append(tbl);
   }
+}
+async function loadLive() {
+  if (gpu.classList.contains('closed') || minutes > 60) return;
+  try { live = await (await fetch('api/gpu/live?minutes=' + minutes)).json(); renderLive(); } catch (e) { live = null; }
 }
 async function load() {
   if (gpu.classList.contains('closed')) return;
@@ -971,7 +1080,7 @@ async function load() {
   gpu.classList.remove('loading');
 }
 document.querySelectorAll('.seg button').forEach(b => b.onclick = () => {
-  minutes = +b.dataset.m; document.querySelectorAll('.seg button').forEach(x => x.setAttribute('aria-pressed', x === b)); load();
+  minutes = +b.dataset.m; document.querySelectorAll('.seg button').forEach(x => x.setAttribute('aria-pressed', x === b)); loadLive().then(load);
 });
 document.getElementById('tableToggle').onclick = e => {
   const tb = document.getElementById('table'); tb.hidden = !tb.hidden;
@@ -981,7 +1090,7 @@ document.getElementById('gpuToggle').onclick = () => {
   if (window.innerWidth <= 1100) gpu.classList.toggle('open'); else gpu.classList.toggle('closed'); load();
 };
 window.addEventListener('resize', () => { if (last) render(last); });
-load(); setInterval(load, 15000);
+loadLive().then(load); setInterval(load, 15000); setInterval(loadLive, 2000);
 </script></body></html>"""
 
 
@@ -1003,6 +1112,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if path in ("/", "/index.html"):
             self.send(200, PAGE.replace("HUBNAME", HUB_NAME), "text/html; charset=utf-8")
+        elif path == "/api/gpu/live":
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            self.send(200, json.dumps(live_data(min(max(int((q.get("minutes") or ["15"])[0]), 1), 60))), "application/json")
         elif path == "/api/gpu":
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             minutes = min(max(int((q.get("minutes") or ["15"])[0]), 5), 1440)
@@ -1061,5 +1173,6 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 if __name__ == "__main__":
-    print(f"hub troubleshooter on :{PORT}, hub API {HUB_API}, model {MODEL} at {LLM_URL}", flush=True)
+    print(f"hub troubleshooter on :{PORT}, hub API {HUB_API}, model {MODEL} at {LLM_URL}, vLLM metrics every {LIVE_PERIOD} s", flush=True)
+    threading.Thread(target=live_sampler, daemon=True).start()
     Server(("", PORT), Handler).serve_forever()
