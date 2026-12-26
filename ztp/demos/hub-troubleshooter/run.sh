@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# README part 24, Step 84: a chat on a spoke that diagnoses the OpenShift platform of the hub, with the model served by
-# OpenShift AI on the GPU of the hub.
+# README part 24, Steps 84-85: a chat on a spoke that diagnoses the OpenShift platform of the hub and of its managed
+# clusters (through ACM), with the model served by OpenShift AI on the GPU of the hub, and a live panel of that GPU.
 #
 # Usage: demos/hub-troubleshooter/run.sh [spoke]          default spoke03
 #        demos/hub-troubleshooter/run.sh [spoke] --stop   delete the namespace hub-troubleshooter of the spoke
 #
-# 1. hub:   hub/access.yaml: ServiceAccount troubleshooter, read-only ClusterRole (no Secret, no ConfigMap), its token
+# 1. hub:   hub/access.yaml: ServiceAccount troubleshooter, read-only ClusterRole (no Secret, no ConfigMap), its token,
+#           cluster-monitoring-view (GPU panel); for each managed cluster, hub/spoke-access.yaml (Step 85): a
+#           ManagedServiceAccount, a ManifestWork with read-only RBAC on the cluster, the right to read that one token
 # 2. spoke: app/hub-api-ca.crt (the CA of the API of the hub, public), the namespace, the secrets: the two tokens go from
 #           the API of the hub to the API of the spoke through pipes, never in a file, an argument or the output
 # 3. spoke: the app (oc kustomize app/, with the oauth-proxy image of the spoke), then a test from its pod
@@ -28,8 +30,18 @@ fi
 $SP -n hub-gpu-model get service hub-qwen3-4b >/dev/null 2>&1 \
   || { echo "no relay hub-qwen3-4b on $SPOKE: run demos/hub-gpu-model/run.sh $SPOKE first" >&2; exit 1; }
 
-log "1. hub: read-only access (hub-troubleshooter-access/troubleshooter)"
+log "1. hub: read-only access (hub-troubleshooter-access/troubleshooter), metrics, and each managed cluster through ACM"
 $HUB apply -f hub/access.yaml | grep -v unchanged || true
+# Each managed cluster but the hub: ManagedServiceAccount, read-only RBAC by ManifestWork, the token readable by the app
+for c in $($HUB get managedcluster -l 'local-cluster!=true' -o jsonpath='{.items[*].metadata.name}'); do
+  sed "s/@CLUSTER@/$c/g" hub/spoke-access.yaml | $HUB apply -f - | grep -v unchanged || true
+  for i in $(seq 1 24); do
+    $HUB -n "$c" get secret hub-troubleshooter >/dev/null 2>&1 \
+      && [ "$($HUB -n "$c" get manifestwork hub-troubleshooter-read -o jsonpath='{.status.conditions[?(@.type=="Applied")].status}')" = True ] && break
+    sleep 5
+  done
+  log "   $c: token $($HUB -n "$c" get secret hub-troubleshooter -o name 2>/dev/null || echo MISSING), read-only RBAC applied"
+done
 
 log "2. $SPOKE: namespace $NS and its secrets"
 $HUB config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > app/hub-api-ca.crt

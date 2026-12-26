@@ -80,3 +80,18 @@ metadata:
   annotations:
     kubernetes.io/service-account.name: troubleshooter
 type: kubernetes.io/service-account-token
+---
+# The GPU panel and the tool gpu_metrics (Step 85): the metrics of the hub (DCGM exporter of the GPU Operator, vLLM of
+# the model) through its Thanos querier. cluster-monitoring-view is the read-only role of OpenShift for that.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: hub-troubleshooter-monitoring-view
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-monitoring-view
+subjects:
+  - kind: ServiceAccount
+    name: troubleshooter
+    namespace: hub-troubleshooter-access

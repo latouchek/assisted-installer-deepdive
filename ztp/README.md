@@ -50,7 +50,7 @@ your own fork of this repository and give its URL to the bootstrap script (`GIT_
 | [21. OpenShift AI workbenches in action](#21-openshift-ai-workbenches-in-action) | [63](#step-63-spoke03-back-without-workloads) spoke03 back · [64](#step-64-prepare-the-projects) Prepare · [65](#step-65-data-exploration-in-jupyterlab) JupyterLab · [66](#step-66-code-against-the-llm-in-code-server) code-server and the LLM · [67](#step-67-a-pipeline-from-a-notebook) Pipeline · [68](#step-68-record-it-yourself) Record | Three projects and workbenches, recorded in the dashboard |
 | [22. Workspace as a Service](#22-workspace-as-a-service) | [69](#step-69-users) Users · [70](#step-70-the-workspaces-in-git) Workspaces in Git · [71](#step-71-the-same-through-the-api) API · [72](#step-72-the-users-side) The user's side | A workspace per user, by Git or by the API, with quotas and isolation |
 | [23. Any model, any source](#23-any-model-any-source-serving-a-model-of-hugging-face) | [73](#step-73-the-pipeline-from-hugging-face-to-three-endpoints) Pipeline · [74](#step-74-the-same-in-the-dashboard-wui) Dashboard · [75](#step-75-the-same-from-git-ztp) Git · [76](#step-76-a-model-registry-by-policy) Model registry · [77](#step-77-an-app-that-uses-the-model-on-the-hub) App on the hub · [78](#step-78-move-the-app-from-the-hub-to-the-spoke-with-acm) Move it with ACM | A model of Hugging Face served from hf://, S3 and oci://, three ways |
-| [24. A model on the GPU of the hub](#24-a-model-on-the-gpu-of-the-hub-used-by-the-spokes) | [79](#step-79-openshift-ai-on-the-hub) OpenShift AI on the hub · [80](#step-80-a-model-for-8-gb) A model for 8 GB · [81](#step-81-serve-it-on-the-gpu) Serve it on the GPU · [82](#step-82-the-spoke-a-relay-a-connection-a-workbench) The spoke · [83](#step-83-gen-ai-studio-on-the-spoke) Gen AI Studio · [84](#step-84-an-app-on-the-spoke-that-troubleshoots-the-hub) Troubleshooter app | Qwen3 4B on the RTX 3070 of the hub, used from the workbench, the playground and a troubleshooting chat on spoke03 |
+| [24. A model on the GPU of the hub](#24-a-model-on-the-gpu-of-the-hub-used-by-the-spokes) | [79](#step-79-openshift-ai-on-the-hub) OpenShift AI on the hub · [80](#step-80-a-model-for-8-gb) A model for 8 GB · [81](#step-81-serve-it-on-the-gpu) Serve it on the GPU · [82](#step-82-the-spoke-a-relay-a-connection-a-workbench) The spoke · [83](#step-83-gen-ai-studio-on-the-spoke) Gen AI Studio · [84](#step-84-an-app-on-the-spoke-that-troubleshoots-the-hub) Troubleshooter app · [85](#step-85-the-troubleshooter-reads-the-spokes-through-acm-and-shows-the-gpu) Fleet and GPU panel | Qwen3 4B on the RTX 3070 of the hub, used from the workbench, the playground and a troubleshooting chat on spoke03 |
 
 ---
 
@@ -74,7 +74,7 @@ The guide is also a log: each scenario was run on this lab, and each part keeps 
 | OpenShift AI workbenches in action | 21 | Projects, workbenches, connections (a custom connection type for an LLM), code in JupyterLab and code-server, a pipeline from a notebook; recorded as videos |
 | Workspace as a Service | 22 | A workspace per user (project, quota, storage, bucket, workbench) from Git or from the API; users, isolation, lifecycle, timings |
 | Any model, any source | 23 | A model of Hugging Face outside the catalog, checked, copied, packaged and served from `hf://`, S3 and `oci://` by one runtime; three ways: a pipeline, the dashboard (videos), Git |
-| A model on the GPU of the hub | 24 | OpenShift AI on the hub serves a 4-bit model on its GPU behind a token; the OpenShift AI of a spoke uses it from a workbench and Gen AI Studio; choosing a model for 8 GB, the KV cache, a TLS relay; an app on the spoke that troubleshoots the hub with read-only tools; recorded |
+| A model on the GPU of the hub | 24 | OpenShift AI on the hub serves a 4-bit model on its GPU behind a token; the OpenShift AI of a spoke uses it from a workbench and Gen AI Studio; choosing a model for 8 GB, the KV cache, a TLS relay; an app on the spoke that troubleshoots the hub and its spokes (through ACM) with read-only tools, with a live GPU panel; recorded |
 
 ## 1. What ZTP does
 
@@ -4389,6 +4389,79 @@ through the oauth-proxy and the router (its length grew in 14 of 15 samples of 0
 conversation ([24-troubleshooter.webm](../docs/videos/24-troubleshooter.webm), `node record-wui.js login`, then `chat`;
 `PASSWORD_FILE` of the spoke)*
 
+### Step 85. The troubleshooter reads the spokes through ACM, and shows the GPU
+
+The hub runs ACM: it knows its managed clusters and can reach their APIs. The troubleshooter of Step 84 uses that to
+diagnose the **fleet**, not only the hub, and its page gets a live **panel of the GPU** that serves it.
+
+```bash
+demos/hub-troubleshooter/run.sh spoke03     # the same script: it now also prepares each managed cluster
+```
+
+**The spokes, through ACM.** For each ManagedCluster but the hub, `run.sh` applies
+[hub/spoke-access.yaml](demos/hub-troubleshooter/hub/spoke-access.yaml) on the hub:
+
+| Object (on the hub) | What ACM does with it |
+| --- | --- |
+| ManagedServiceAccount `hub-troubleshooter` (namespace of the cluster) | creates the ServiceAccount `hub-troubleshooter` on the managed cluster (namespace `open-cluster-management-agent-addon`) and keeps its token in the Secret `hub-troubleshooter` of the namespace of the cluster on the hub, rotated every 7 days |
+| ManifestWork `hub-troubleshooter-read` | applies on the managed cluster a read-only ClusterRole (the rules of the hub without ACM and Argo CD, plus `datascienceclusters`) bound to that ServiceAccount |
+| Role and RoleBinding `hub-troubleshooter-token` | the ServiceAccount `troubleshooter` of the hub may read that one Secret, and nothing else in the namespace |
+
+The app reads the token from the hub at each call (cached 5 min, read again on a 401: the rotation needs nothing) and
+calls the API of the cluster through the **cluster-proxy** of ACM, the Route
+`https://cluster-proxy-user.apps.hub-cluster.lab.test/<cluster>/...` (the path Argo CD of the hub takes too). Even for
+spoke03, where the app runs, the call goes through the hub: one path for every managed cluster. A new spoke:
+`run.sh` again. Checked (2026-12-26): the account of the hub reads `spoke03/hub-troubleshooter` (200) and not another
+Secret of that namespace (403); through the cluster-proxy, the nodes, the ClusterVersion and a pod log of spoke03 are
+readable, its Secrets and a delete are refused (403); a cluster name that is not a DNS label is refused by the app.
+
+The cluster tools (`cluster_overview`, `cluster_operators`, `problem_pods`, `warning_events`, `pod_details`, `pod_logs`,
+`workloads`, `machine_config_pools`, `operators`, `model_serving`) take `cluster=<name>` (the hub by default); `fleet`
+lists the managed clusters with a health summary of each (nodes, unhealthy ClusterOperators, pods with a problem,
+evicted leftovers apart); the health check adds the fleet and the GPU and reports one line per cluster.
+
+**The GPU panel.** On the right of the chat (button **GPU panel**), from the Prometheus of the hub through its Thanos
+querier (`https://thanos-querier-openshift-monitoring.apps.hub-cluster.lab.test`, the ServiceAccount of the app has
+`cluster-monitoring-view`, the read-only role of OpenShift for metrics):
+
+| Measure | Query | Source |
+| --- | --- | --- |
+| GPU utilization | `avg(DCGM_FI_DEV_GPU_UTIL_RATIO) * 100` | DCGM exporter of the GPU Operator (ServiceMonitor in `nvidia-gpu-operator`, scraped by the platform Prometheus) |
+| GPU memory used, capacity | `sum(DCGM_FI_DEV_FB_USED_BYTES) / 2^30`, `DCGM_FI_DEV_FB_CAPACITY_BYTES` | same |
+| Board power, temperature, SM clock, PCIe replays | `DCGM_FI_DEV_BOARD_POWER_WATTS`, `..._GPU_TEMP_CELSIUS`, `..._SM_CLOCK_HERTZ`, `..._PCIE_REPLAY_TOTAL` | same |
+| Generated tokens/s | `sum(rate(vllm:generation_tokens_total{namespace="gpu-models"}[1m]))` | vLLM of the model (ServiceMonitor `qwen3-4b-metrics` created by OpenShift AI, user workload monitoring of the hub) |
+| KV cache, requests | `vllm:kv_cache_usage_perc`, `vllm:num_requests_running`, `vllm:num_requests_waiting` | same |
+
+Eight tiles give the current values; six charts the change over 15 min, 1 h or 6 h (one row of buttons above), one
+measure per chart with its own axis (never two scales on one plot), one series color (blue, validated on the white
+surface: lightness, chroma, 3:1 contrast), the last value at the end of the line, the 8 GiB capacity as a dashed
+reference line on the memory chart, a crosshair and a tooltip on hover or keyboard focus, and **Show data** for the
+table of the last samples. It refreshes every 15 s and keeps the previous frame while it loads. The tool `gpu_metrics`
+gives the chat the same numbers ("How busy is the GPU of the hub?").
+
+What it took:
+
+1. **`DCGM_FI_DEV_GPU_UTIL` returned nothing** although the DCGM exporter was scraped (target up): this DCGM exporter
+   publishes the newer names, `DCGM_FI_DEV_GPU_UTIL_RATIO` (0-1), `..._FB_USED_BYTES` (bytes, not MiB),
+   `..._BOARD_POWER_WATTS`: list them with `count by (__name__)({__name__=~"DCGM.*"})`.
+2. **"The cluster with a problem is spoke03"** for one evicted leftover, while the hub has four: `fleet` summarised the
+   spokes only and counted leftovers as problems. It summarises the hub too and counts the leftovers apart; the same
+   question then got "none of the clusters has an active problem", with the leftovers to delete.
+3. **"The GPU is completely idle"** next to 59 tokens/s: the samples come every 30 s and the model did not know that
+   its own answers are the load. `gpu_metrics` says both now.
+4. A header too long for the badges, and nested lists shown as text: a shorter subtitle (the full text on hover),
+   lists with indentation.
+
+Measured on 2026-12-26: `fleet` in ~0.2 s, a tool on spoke03 through the cluster-proxy in 0.1 to 0.25 s, the data of
+the panel (6 range queries, 12 instant ones) in ~0.15 s; the GPU idle at 21-23 W and 41-50 °C, at 100 % and 190 W
+while the chat answers, up to 59 tokens/s.
+
+[![The troubleshooter with the fleet and the GPU panel](../docs/images/openshift-ai/25-troubleshooter-fleet-gpu.png)](../docs/videos/25-troubleshooter-fleet-gpu.webm)
+
+*A health check, then "Which cluster of the fleet has a problem?", "Diagnose spoke03" and "How busy is the GPU of the
+hub?", the GPU panel open ([25-troubleshooter-fleet-gpu.webm](../docs/videos/25-troubleshooter-fleet-gpu.webm),
+`node record-wui.js chat`)*
+
 ### How it works: who talks to whom
 
 | From | To | How | Trust |
@@ -4421,3 +4494,6 @@ disappears. It needs a change of the policy and its rollout; the relay needs not
 | Troubleshooter: `hub API KO` or `model KO` at the top | Token Secret recreated on the hub, relay of `hub-gpu-model` missing, model not Ready | `demos/hub-troubleshooter/run.sh <spoke>` again (after `demos/hub-gpu-model/run.sh <spoke>`); the title of the badge gives the error |
 | Troubleshooter: an answer stops after 30 s | The default timeout of the router | The Route has `haproxy.router.openshift.io/timeout: 300s` |
 | Troubleshooter: a wrong diagnosis | A 4B model fills the gaps of its facts | Open the tool results under the answer; improve the tool that lacked the fact (Step 84, tries 3 and 5) |
+| Troubleshooter: `no read access to the cluster <name> through ACM` | No ManagedServiceAccount `hub-troubleshooter` for that cluster yet (a new spoke) | `demos/hub-troubleshooter/run.sh <spoke>` again: it prepares every managed cluster |
+| Troubleshooter: a spoke answers 403 through the cluster-proxy | The ManifestWork `hub-troubleshooter-read` is not applied on it | `oc -n <cluster> get manifestwork hub-troubleshooter-read -o yaml` (conditions Applied, Available) |
+| GPU panel: `metrics unavailable`, or empty charts | No `cluster-monitoring-view` for the ServiceAccount, or the DCGM metrics under other names | `oc apply -f demos/hub-troubleshooter/hub/access.yaml`; `count by (__name__)({__name__=~"DCGM.*"})` in the console of the hub |

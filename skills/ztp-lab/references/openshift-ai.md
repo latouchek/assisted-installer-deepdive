@@ -126,3 +126,9 @@ ClusterRole `hub-troubleshooter-read`, read only, no secrets/configmaps). Spoke:
 Route `https://hub-troubleshooter-hub-troubleshooter.apps.<spoke>.lab.test` timeout 300s. Wrong diagnoses come from missing
 facts: fix the tool (events window, leftover evicted pods, pod status reason, pods of the InferenceServices), not only the
 prompt. Record: `demos/hub-troubleshooter/record-wui.js login|chat`.
+Fleet and GPU panel (README Step 85): run.sh also applies `hub/spoke-access.yaml` per managed cluster (ManagedServiceAccount
+`hub-troubleshooter`, ManifestWork with read-only RBAC on the spoke, a Role on the hub to read that one token Secret); the app
+reaches a spoke through the cluster-proxy Route `https://cluster-proxy-user.apps.hub-cluster.lab.test/<cluster>` (cluster tools
+take `cluster=`; tool `fleet`). GPU panel and tool `gpu_metrics`: Thanos querier of the hub (SA has cluster-monitoring-view),
+DCGM metrics with the new names (`DCGM_FI_DEV_GPU_UTIL_RATIO`, `..._FB_USED_BYTES`, `..._BOARD_POWER_WATTS`) and vLLM metrics
+(`vllm:generation_tokens_total`, `vllm:kv_cache_usage_perc`, `vllm:num_requests_*`, ServiceMonitor `qwen3-4b-metrics`).
