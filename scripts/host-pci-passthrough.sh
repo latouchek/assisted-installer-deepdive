@@ -20,6 +20,10 @@
 #                                      a BIOS that keeps PCIe control (_OSC) ignores pcie_aspm=off, and with ASPM on
 #                                      an OCuLink GPU link fails as soon as a driver starts the GPU (AER CmpltTO);
 #                                      with PCI_PASSTHROUGH_LINK_SPEED, also the Target Link Speed of the upstream port
+#   gpu-vm-start.service               starts the VM (PCI_PASSTHROUGH_VM, default sno-hub) after libvirt, with the devices
+#                                      when they are there and answer, without them otherwise (dock powered off, cable
+#                                      unplugged, link down): the definition gains or loses its hostdevs at each boot.
+#                                      It replaces the autostart of libvirt for that VM (disabled), and never fails
 # then rebuilds the initramfs of the default kernel. A backup of /etc/default/grub and /etc/kernel/cmdline is kept
 # next to them (*.bak-<date>).
 source "$(dirname "$(readlink -f "$0")")/lib/common.sh"
@@ -39,6 +43,7 @@ ids() {  # vendor:device of every device, unique, in the order of PCI_PASSTHROUG
 IDS=$(ids)
 ARGS="pcie_aspm=off vfio-pci.ids=$IDS rd.driver.pre=vfio-pci"
 SPEED=${PCI_PASSTHROUGH_LINK_SPEED:-}
+VM=${PCI_PASSTHROUGH_VM:-sno-hub}
 case "$SPEED" in   # Target Link Speed field of the Link Control 2 register (bits 3:0)
   "") LNK= ;; 2.5) LNK=1 ;; 5) LNK=2 ;; 8) LNK=3 ;; 16) LNK=4 ;; 32) LNK=5 ;;
   *) die "PCI_PASSTHROUGH_LINK_SPEED: 2.5, 5, 8, 16 or 32 (GT/s), or empty" ;;
@@ -58,6 +63,8 @@ status() {
   done
   echo "PCIe errors since boot: $(dmesg 2>/dev/null | grep -cE 'PCIe Bus Error|CmpltTO|link reported as permanently failed')"
   echo "gpu-aspm-off.service: $(systemctl is-enabled gpu-aspm-off.service 2>/dev/null || echo absent), $(systemctl is-active gpu-aspm-off.service 2>/dev/null)"
+  echo "gpu-vm-start.service: $(systemctl is-enabled gpu-vm-start.service 2>/dev/null || echo absent), $(systemctl is-active gpu-vm-start.service 2>/dev/null); autostart of $VM by libvirt: $(virsh dominfo "$VM" 2>/dev/null | awk '/^Autostart:/{print $2}')"
+  journalctl -b -u gpu-vm-start --no-pager -o cat 2>/dev/null | grep '^gpu-vm-start:' | tail -3 | sed 's/^/   /'
   local vm
   for vm in $(virsh list --all --name 2>/dev/null); do
     virsh dumpxml "$vm" 2>/dev/null | grep -q "<hostdev" || continue
@@ -103,7 +110,8 @@ done
 for p in \$(printf '%s\\n' \"\${ports[@]}\" | sort -u); do setpci -s \"\$p\" CAP_EXP+10.w=0000:0003; done$cap
 for d in \$(printf '%s\\n' \"\${ports[@]}\" | sort -u); do
   echo \"\$d: \$(lspci -vv -s \"\$d\" | grep -oE 'ASPM (Disabled|L0s L1 Enabled|L1 Enabled|L0s Enabled)' | head -1), \$(lspci -vv -s \"\$d\" | grep -oE 'LnkSta:[^,]*,[^,]*' | head -1), \$(lspci -vv -s \"\$d\" | grep -oE 'Target Link Speed: [0-9.]+GT/s' | head -1)\"
-done"
+done
+exit 0   # never fails the boot: no GPU (dock off, cable unplugged) is not an error"
   run chmod 755 /usr/local/sbin/gpu-aspm-off.sh
   write /etc/systemd/system/gpu-aspm-off.service "[Unit]
 Description=Turn PCIe ASPM off (and cap the link speed) on the passthrough GPU link before the VMs start
@@ -113,12 +121,96 @@ Before=libvirtd.service virtqemud.service libvirt-guests.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+TimeoutStartSec=60
 ExecStart=/usr/local/sbin/gpu-aspm-off.sh
 
 [Install]
 WantedBy=multi-user.target"
   run systemctl daemon-reload
   run systemctl enable gpu-aspm-off.service
+
+  # The VM starts with its passthrough devices when they are there, without them otherwise. libvirt cannot start a
+  # domain whose PCI hostdev is missing (dock powered off, cable unplugged, card not enumerated) or dead (a failed
+  # link reads 0xffff): with its autostart the hub would stay down. gpu-vm-start.service starts the VM instead,
+  # after libvirt and gpu-aspm-off, puts the hostdevs into the definition or takes them out, and never fails the boot.
+  local vmstart
+  vmstart=$(cat <<'SCRIPT'
+#!/bin/bash
+# Start the VM @VM@ with its passthrough devices (@DEVS@) when they are present and answer, without them otherwise
+# (dock powered off, cable unplugged, link failed): the definition gets or loses its hostdevs at each boot, and if the
+# VM does not start with them it starts without. Never fails: the host boot and the VM do not depend on the GPU.
+# GPU_VM_START_DRY=1: print the decisions, change nothing. Written by scripts/host-pci-passthrough.sh.
+VM=@VM@
+DEVS="@DEVS@"
+DRY=${GPU_VM_START_DRY:-0}
+say() { echo "gpu-vm-start: $*"; }
+run() { if [ "$DRY" = 1 ]; then say "[dry-run] $*"; else "$@"; fi; }
+xml() {   # the hostdev element of a PCI address 0000:01:00.0
+  local dom=${1%%:*} rest=${1#*:}; local bus=${rest%%:*} sf=${rest#*:}
+  echo "<hostdev mode='subsystem' type='pci' managed='yes'><source><address domain='0x$dom' bus='0x$bus' slot='0x${sf%%.*}' function='0x${sf#*.}'/></source></hostdev>"
+}
+in_config() {   # the source address of the hostdev (no type attribute, unlike the address of the device in the VM)
+  local dom=${1%%:*} rest=${1#*:}; local bus=${rest%%:*} sf=${rest#*:}
+  virsh dumpxml --inactive "$VM" | grep -q "<address domain='0x$dom' bus='0x$bus' slot='0x${sf%%.*}' function='0x${sf#*.}'/>"
+}
+usable() {   # present, owned by vfio-pci, and its config space answers (a dead link reads ffff)
+  local d=$1
+  [ -e "/sys/bus/pci/devices/$d" ] || { say "$d absent (dock off or unplugged?)"; return 1; }
+  local drv; drv=$(basename "$(readlink "/sys/bus/pci/devices/$d/driver" 2>/dev/null)" 2>/dev/null)
+  [ "$drv" = vfio-pci ] || { say "$d bound to '${drv:-none}', not vfio-pci"; return 1; }
+  local id; id=$(timeout 5 setpci -s "$d" VENDOR_ID 2>/dev/null)
+  [ -n "$id" ] && [ "$id" != ffff ] || { say "$d does not answer (vendor '${id:-none}'): link down?"; return 1; }
+}
+set_hostdevs() {   # add | remove the hostdevs in the definition (not the running VM)
+  local d f
+  for d in $DEVS; do
+    f=$(mktemp); xml "$d" > "$f"
+    if [ "$1" = add ] && ! in_config "$d"; then run virsh attach-device "$VM" "$f" --config >/dev/null && say "hostdev $d added"
+    elif [ "$1" = remove ] && in_config "$d"; then run virsh detach-device "$VM" "$f" --config >/dev/null && say "hostdev $d removed"
+    fi
+    rm -f "$f"
+  done
+}
+
+virsh dominfo "$VM" >/dev/null 2>&1 || { say "no VM $VM: nothing to do"; exit 0; }
+[ "$(virsh domstate "$VM" 2>/dev/null)" = "running" ] && { say "$VM already running"; exit 0; }
+ok=1; for d in $DEVS; do usable "$d" || ok=0; done
+if [ $ok = 1 ]; then
+  say "devices usable: $VM starts with them"; set_hostdevs add
+else
+  say "WARNING: $VM starts WITHOUT its passthrough devices (they come back at the next boot with the device there)"; set_hostdevs remove
+fi
+if ! run virsh start "$VM"; then
+  if [ $ok = 1 ]; then
+    say "WARNING: $VM did not start with its devices: again without them"; set_hostdevs remove; run virsh start "$VM" || say "ERROR: $VM did not start"
+  else
+    say "ERROR: $VM did not start"
+  fi
+fi
+exit 0
+SCRIPT
+)
+  vmstart=${vmstart//@VM@/$VM}
+  vmstart=${vmstart//@DEVS@/${DEVS[*]}}
+  write /usr/local/sbin/gpu-vm-start.sh "$vmstart"
+  run chmod 755 /usr/local/sbin/gpu-vm-start.sh
+  write /etc/systemd/system/gpu-vm-start.service "[Unit]
+Description=Start the VM $VM with its passthrough GPU if it is there, without it otherwise
+Wants=virtqemud.service
+After=virtqemud.service libvirtd.service gpu-aspm-off.service network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=300
+ExecStart=/usr/local/sbin/gpu-vm-start.sh
+
+[Install]
+WantedBy=multi-user.target"
+  run systemctl daemon-reload
+  run systemctl enable gpu-vm-start.service
+  # This service starts the VM: the autostart of libvirt would try first, and fail without the GPU
+  if virsh dominfo "$VM" >/dev/null 2>&1; then run virsh autostart --disable "$VM"; fi
 
   # Kernel arguments: every boot entry, and the defaults of the next kernels
   local ts; ts=$(date +%Y%m%d-%H%M%S)

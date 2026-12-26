@@ -258,3 +258,11 @@ q35; 0 replays, so not a bad link. Both ends targeted 16 GT/s.
   then `scripts/host-pci-passthrough.sh setup` (written into `gpu-aspm-off.service`, at each boot). At once, without
   a reboot: `setpci -s <root port> CAP_EXP+30.w=0003:000f`. Then 8 GT/s under load, ~3.3 GB/s
   ([16-gpu-passthrough](16-gpu-passthrough.md#4-q35-and-the-link-speed)).
+
+### Hub host booted with the GPU dock off: `sno-hub` stays `shut off`
+libvirt cannot start a domain whose PCI hostdev is missing or dead (exact message not recorded: this boot was not
+reproduced on the lab).
+- **Fix**: `gpu-vm-start.service` (`scripts/host-pci-passthrough.sh setup`) starts the VM instead of the autostart
+  of libvirt, without the GPU when it is not there; it comes back at the next boot with the dock on. By hand:
+  `virsh detach-device sno-hub <hostdev.xml> --config` for each function, then `virsh start sno-hub`
+  ([16-gpu-passthrough](16-gpu-passthrough.md#without-the-gpu-dock-powered-off-cable-unplugged)).

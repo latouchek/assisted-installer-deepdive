@@ -52,6 +52,7 @@ scripts/host-pci-passthrough.sh status
 | `/etc/modprobe.d/vfio-gpu.conf` | `options vfio-pci ids=10de:2484,10de:228b` and `softdep nvidia/nvidia_drm/snd_hda_intel pre: vfio-pci`: `vfio-pci` takes the devices before the host drivers |
 | `/etc/dracut.conf.d/vfio-gpu.conf` | `vfio-pci` in the initramfs: the `nvidia.ko` of `akmod-nvidia` is in it too and would win otherwise |
 | kernel arguments | `pcie_aspm=off vfio-pci.ids=... rd.driver.pre=vfio-pci`, on every boot entry (grubby), in `/etc/default/grub` and `/etc/kernel/cmdline` for the next kernels (backups `*.bak-<date>`) |
+| `gpu-vm-start.service` | starts the VM (`PCI_PASSTHROUGH_VM`, default `sno-hub`) after libvirt: with the GPU when it is there and answers, without it otherwise ([below](#without-the-gpu-dock-powered-off-cable-unplugged)); the autostart of libvirt for that VM is disabled |
 | `gpu-aspm-off.service` | with `PCI_PASSTHROUGH_LINK_SPEED`, also sets the Target Link Speed of the upstream port (`setpci ... CAP_EXP+30.w=0003:000f` for 8 GT/s); clears ASPM L0s/L1 (`setpci ... CAP_EXP+10.w=0000:0003`) on the devices and their upstream port before libvirt starts the VMs |
 
 Expected `status` after the reboot:
@@ -81,6 +82,44 @@ the hub VM was off the LAN ("no route to host"). `terraform/network/lan-bridge.s
 address; for a bridge made before:
 `nmcli con mod br0-port-<nic> 802-3-ethernet.mac-address <mac> connection.interface-name ""`
 (`docs/troubleshooting.md`).
+
+### Without the GPU: dock powered off, cable unplugged
+
+Nothing of the host depends on the GPU, and the VM starts without it:
+
+| At boot, without the GPU | What happens |
+| --- | --- |
+| Kernel, initramfs | `vfio-pci.ids=...` binds nothing, `pcie_aspm=off` changes nothing |
+| LAN | the NIC takes its old name (`enp46s0` instead of `enp47s0`, one PCIe bus less); the port of `br0` matches it by MAC address ([troubleshooting](troubleshooting.md)) |
+| `gpu-aspm-off.service` | finds no device: `no passthrough device found: nothing to do`, exit 0 (it always exits 0, 60 s at most) |
+| `gpu-vm-start.service` | `0000:01:00.0 absent (dock off or unplugged?)`, takes the two hostdevs out of the definition of `sno-hub`, starts it without them, exit 0 |
+| The hub | starts as usual; no `nvidia.com/gpu` on the node (NFD removes the label, the GPU Operator stops its pods), the model of README part 24 stays `Pending`; ACM, GitOps and the rest are not affected |
+
+libvirt cannot start a domain whose PCI hostdev is missing, or whose device is there but dead (a failed link reads
+`ffff`): with the autostart of libvirt, the hub stayed down. So `gpu-vm-start.service` starts the VM instead. A device
+counts when it is present, owned by `vfio-pci` and its config space answers (`setpci -s <dev> VENDOR_ID` is not
+`ffff`); then the hostdevs go back into the definition and the VM starts with them. If that start fails anyway, it
+starts again without them. It never fails the boot and nothing depends on it. `GPU_VM_START_DRY=1
+/usr/local/sbin/gpu-vm-start.sh` prints the decisions without acting. `status` shows its last decisions:
+
+```
+gpu-vm-start.service: enabled, active; autostart of sno-hub by libvirt: disable
+   gpu-vm-start: devices usable: sno-hub starts with them
+```
+
+**The GPU comes back** at the next boot with the dock on (OCuLink here is not hot-pluggable: `SltCap: HotPlug-` on the
+root port). Without rebooting the host: `virsh shutdown sno-hub`, wait for `shut off`, `systemctl restart
+gpu-vm-start` (only if the device shows in `lspci` again, which needs a reboot of the host after a dock powered off).
+
+**Not tested, avoid:** unplugging the cable or powering the dock off while the VM runs. The device disappears under
+the NVIDIA driver of the guest (`Xid` errors, the GPU Operator and the model fail) and the host gets PCIe errors on a
+port without hot plug. Shut the hub down first, or at least stop the model (`oc -n gpu-models delete inferenceservice
+qwen3-4b`, after asking).
+
+Tested on the lab hub (2026-12-26) on a throwaway VM, the hub untouched: a hostdev of an absent address in its
+definition (the dock off) -> taken out, the VM started without it; the real GPU, held by `sno-hub` (a device that
+cannot be used at start) -> hostdevs added, `PCI device 0000:01:00.0 is in use by driver QEMU, domain sno-hub`, the
+VM started again without them. A boot of the hub host with the dock really off was not done.
 
 ## 2. The VM
 
