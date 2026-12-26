@@ -1,0 +1,27 @@
+# Red Hat OpenShift AI on the hub (README part 24): the hub serves a model on its GPU (GeForce RTX 3070 passed from
+# the hub host, deepdive docs/16-gpu-passthrough.md) for the spokes. Channel stable-3.x of the redhat-operators
+# catalog of OpenShift 5.0: OpenShift AI 3.6.0 (2026-12-26). The operator watches all namespaces.
+# Apply this file, wait for the CSV (oc get csv -n redhat-ods-operator), then openshift-ai.yaml.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: redhat-ods-operator
+---
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: rhods-operator
+  namespace: redhat-ods-operator
+spec: {}
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: rhods-operator
+  namespace: redhat-ods-operator
+spec:
+  name: rhods-operator
+  channel: stable-3.x
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Automatic

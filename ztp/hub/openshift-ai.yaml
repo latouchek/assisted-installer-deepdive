@@ -1,0 +1,46 @@
+# DSCInitialization and DataScienceCluster of the hub (README part 24), after openshift-ai-operator.yaml.
+# The hub only serves models: the dashboard (deploy, endpoints, tokens) and KServe (RawDeployment, the default of
+# OpenShift AI 3.x: no Serverless, no Service Mesh). Everything else is Removed: the hub already runs ACM, MCE,
+# GitOps and TALM on 16 vCPU / 48 GiB, and the spokes have their own OpenShift AI for workbenches, pipelines and
+# Gen AI Studio (policy sno-rhoai, source-crs/rhoai/datasciencecluster.yaml). Monitoring needs the Cluster
+# Observability operator: Removed.
+apiVersion: dscinitialization.opendatahub.io/v2
+kind: DSCInitialization
+metadata:
+  name: default-dsci
+spec:
+  applicationsNamespace: redhat-ods-applications
+  monitoring:
+    managementState: Removed
+    namespace: redhat-ods-monitoring
+  trustedCABundle:
+    managementState: Managed
+    customCABundle: ""
+---
+apiVersion: datasciencecluster.opendatahub.io/v2
+kind: DataScienceCluster
+metadata:
+  name: default-dsc
+spec:
+  components:
+    dashboard: {managementState: Managed}
+    kserve:
+      managementState: Managed
+      nim: {managementState: Removed}
+      modelsAsService: {managementState: Removed}
+      wva: {managementState: Removed}
+    workbenches: {managementState: Removed}
+    aipipelines: {managementState: Removed}
+    aigateway: {managementState: Removed}
+    feastoperator: {managementState: Removed}
+    kueue: {managementState: Removed}
+    llamastackoperator: {managementState: Removed}
+    mcplifecycleoperator: {managementState: Removed}
+    mlflowoperator: {managementState: Removed}
+    modelregistry: {managementState: Removed}
+    ogx: {managementState: Removed}
+    ray: {managementState: Removed}
+    sparkoperator: {managementState: Removed}
+    trainer: {managementState: Removed}
+    trainingoperator: {managementState: Removed}
+    trustyai: {managementState: Removed}

@@ -1,0 +1,19 @@
+# Hardware profile of the project: one NVIDIA GPU, little CPU and memory. The GPU does the work; the hub has ~2.9 CPU
+# and ~13 GiB of requests left once ACM, GitOps and OpenShift AI run (16 vCPU / 48 GiB), so the requests stay small
+# and the limits give room at startup (vLLM loads the weights through the host memory).
+apiVersion: infrastructure.opendatahub.io/v1
+kind: HardwareProfile
+metadata:
+  name: nvidia-gpu-small
+  labels:
+    app.opendatahub.io/hardwareprofile: "true"
+  annotations:
+    opendatahub.io/display-name: NVIDIA GPU - small
+    opendatahub.io/description: 1 NVIDIA GPU, 1 CPU and 6 GiB requested, up to 4 CPU and 12 GiB
+    opendatahub.io/disabled: "false"
+    opendatahub.io/dashboard-feature-visibility: '[]'
+spec:
+  identifiers:
+    - {displayName: CPU, identifier: cpu, resourceType: CPU, minCount: 1, defaultCount: 1, maxCount: 4}
+    - {displayName: Memory, identifier: memory, resourceType: Memory, minCount: 4Gi, defaultCount: 6Gi, maxCount: 12Gi}
+    - {displayName: NVIDIA GPU, identifier: nvidia.com/gpu, resourceType: Accelerator, minCount: 1, defaultCount: 1, maxCount: 1}

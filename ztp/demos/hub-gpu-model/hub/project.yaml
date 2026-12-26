@@ -1,0 +1,11 @@
+# Project of the hub that serves models on its GPU to the spokes (README part 24). A data science project of the
+# dashboard of the hub (https://rh-ai.apps.hub-cluster.lab.test).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gpu-models
+  labels:
+    opendatahub.io/dashboard: "true"
+  annotations:
+    openshift.io/display-name: GPU models of the hub
+    openshift.io/description: Models served on the GeForce RTX 3070 of the hub, used by the spokes

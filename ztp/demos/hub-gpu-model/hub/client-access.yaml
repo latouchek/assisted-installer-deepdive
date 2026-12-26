@@ -1,0 +1,39 @@
+# Who may call the model: a ServiceAccount whose token the spokes use (README part 24). The proxy in front of vLLM
+# (security.opendatahub.io/enable-auth) lets a request through when its token may "get" the InferenceService, the
+# same Role as the dashboard creates for "Require token authentication". The token Secret is long-lived; delete it
+# to revoke the access (a new one is generated on apply). Never print it: run.sh copies it to the spoke.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: spoke-clients
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: qwen3-4b-view
+rules:
+  - apiGroups: [serving.kserve.io]
+    resources: [inferenceservices]
+    resourceNames: [qwen3-4b]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: spoke-clients-qwen3-4b
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: qwen3-4b-view
+subjects:
+  - kind: ServiceAccount
+    name: spoke-clients
+    namespace: gpu-models
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: spoke-clients-token
+  annotations:
+    kubernetes.io/service-account.name: spoke-clients
+type: kubernetes.io/service-account-token

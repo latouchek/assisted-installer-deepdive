@@ -101,3 +101,21 @@ the hub (namespace `model-chat`, Route `model-chat-model-chat.apps.hub-cluster.l
 spoke with its ingress CA (`--stop` deletes the namespace, after asking). Placed by ACM (README Step 78):
 `deployment/model-chat.yaml` (Placement on the label `model-chat=active`, candidates `model-chat` any value, GitOpsCluster,
 policy `argocd-access-model-chat`), `chat-app/move.sh <cluster>` moves it (~14 s to answer, ~4 s without an answer).
+
+### 7f. A model on the GPU of the hub, used by a spoke (README part 24)
+Hub: OpenShift AI 3.6 from `hub/openshift-ai-operator.yaml` (stable-3.x) then `hub/openshift-ai.yaml` (DSC: dashboard +
+kserve only; the hub is at ~81% of CPU requests with it). `demos/hub-gpu-model/hub` (project `gpu-models`): runtime
+`vllm-cuda` (template vllm-cuda-runtime-template, vLLM 0.31.0), hardware profile `nvidia-gpu-small` (1 GPU, 1 CPU / 6 GiB
+requested), InferenceService `qwen3-4b` = RedHatAI/Qwen3-4B-Instruct-2507-quantized.w4a16 at `abb4f892bae5` (3.43 GB),
+`--max-model-len=16384 --gpu-memory-utilization=0.95` (0.90 leaves 2.1 GiB of KV cache, 2.25 GiB needed: CrashLoop),
+hermes tool parser, exposed + `security.opendatahub.io/enable-auth`; ServiceAccount `spoke-clients` (Role get on the
+isvc) whose token Secret `spoke-clients-token` the spokes use. Route `https://qwen3-4b-gpu-models.apps.hub-cluster.lab.test`
+(CA: configmap default-ingress-cert of openshift-config-managed). Apply with `oc apply -k` only (the files have no
+namespace). Spoke: `demos/hub-gpu-model/run.sh <spoke>` (`--stop` deletes the project, after asking): project
+`hub-gpu-model`, connection `hub-qwen3-4b` (openai-compatible, token piped hub -> spoke, never printed; created before
+the workbench or the connection webhook refuses the Notebook), relay nginx `hub-qwen3-4b:8080` (HTTP in the project ->
+HTTPS to the hub with the hub CA, no credential added: the token goes end to end), workbench with
+`hub-gpu-model/hub-gpu-model.ipynb`. Gen AI Studio: `record-wui.js login|endpoint|playground` (Create endpoint = the
+relay URL + token; Verify fails, status Unknown, the playground works anyway; stored in ConfigMap
+`gen-ai-aa-custom-model-endpoints` + Secret `endpoint-api-key-1`); `hub` step with DASHBOARD/STATE/PASSWORD_FILE of the
+hub. Measured 2026-12-26: ~119 tokens/s, TTFT 0.03 s from the workbench, 4 parallel = 403 tokens/s, playground TTFT ~450 ms.

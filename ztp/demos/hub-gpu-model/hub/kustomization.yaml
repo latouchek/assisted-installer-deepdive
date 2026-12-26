@@ -1,0 +1,10 @@
+# The hub side of README part 24: oc apply -k demos/hub-gpu-model/hub (KUBECONFIG = the hub)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: gpu-models
+resources:
+  - project.yaml
+  - serving-runtime.yaml
+  - hardware-profile.yaml
+  - client-access.yaml
+  - inference.yaml
