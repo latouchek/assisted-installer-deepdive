@@ -1,7 +1,7 @@
 ---
 name: assisted-installer-lab
 description: "Deploy, check and destroy OpenShift clusters on a local KVM lab with a podman Assisted Installer and its REST API: Single Node OpenShift or a compact 3-node cluster, operators at install time or day 2, OpenShift AI with S3 object storage (ODF MCG on SNO, full ODF on the compact cluster), disconnected (air-gapped) installations from a mirror registry. Use when asked to deploy/redeploy/destroy an SNO or compact cluster, install an operator, set up OpenShift AI or S3, show or run the Assisted Installer API calls by hand, or debug an installation."
-version: 2.14.0
+version: 2.15.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -120,6 +120,10 @@ restarts the pod and forgets every cluster it holds: never switch while a cluste
 to `OLM_OPERATORS` on the compact cluster: the Assisted Installer refuses it without 2 workers (day 2 installs it).
 
 ### 3. Check
+**Whole lab** (hosts, VLANs, services, hub, spokes): `ztp/scripts/lab-health.sh` on the spokes host (192.168.8.83), read
+only. Run it for any question about the state of the lab, before a deployment or a destruction, after a reboot of a host,
+and after a repair; how to read it and what to do after a reboot: skill `ztp-lab`, part 0.
+**One cluster in detail**:
 `scripts/status.sh <sno|sno-ai|compact|compact-ai>`. Expected: nodes Ready, ClusterVersion Available, all CO
 Available/!Progressing/!Degraded, no pod outside Running/Completed (old `installer-*` in Error are
 fine). OpenShift AI: CSV `rhods-operator` Succeeded, DSC `Ready`, kserve `Managed/RawDeployment`.

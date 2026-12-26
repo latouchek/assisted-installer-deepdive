@@ -1,7 +1,7 @@
 ---
 name: ztp-lab
 description: "GitOps ZTP lab: install, configure, debug and remove OpenShift spokes from a SNO hub (ACM, SiteConfig, TALM, Argo CD), and use OpenShift AI on them."
-version: 3.4.0
+version: 3.5.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -109,10 +109,32 @@ Normal plateaus: BareMetalHost `inspecting` ~7 min; AgentClusterInstall `finaliz
 
 ## 0. State of the lab (always first)
 ```bash
-oc get clusterversion; oc get mch -A; oc get managedcluster
-oc -n openshift-gitops get applications.argoproj.io
-virsh list --all; systemctl is-active sushy-tools; ssh root@192.168.8.80 virsh list --all
+scripts/lab-health.sh        # read only, a few seconds: hosts, VLANs, services, VMs, hub, GPU, models, Argo CD, spokes
 ```
+**When to run it**: a question about the state of the lab; before installing, changing or removing anything; after a
+reboot of a host; first thing when something does not answer; and again after a repair, to prove it. No need to repeat
+it between the steps of one procedure. Then `scripts/status.sh <spoke>` for the detail of one spoke.
+
+**How to read it**: exit code = number of `KO`; each `KO` says how to fix it when the fix is known. Report the `KO`,
+then the `WARN` that matter. The script repairs nothing: ask the user before a repair (rule 3).
+- `STALE`: the hub keeps the last known state of a spoke that is off (`Compliant`, `Synced`, even `Available=True` for
+  some minutes). Never report it as the present state.
+- `booted ... min ago`, `started ... min ago`, `Ready for ... min only`: an `OK` may still be an old status. Wait and
+  run it again before touching pods, models or operators; most of them recover alone (a GPU model waits for the GPU
+  Operator and for the KServe webhooks).
+- Applications `Unknown` for a spoke that is off are a consequence: repair the spoke, not Argo CD.
+- Pods in `ContainerStatusUnknown` are leftovers of a reboot when their Deployment is available.
+
+**After a reboot of the spokes host**, in this order, once the user agrees:
+1. `../terraform/network/setup-ovs.sh`: the VLAN ports lose their addresses (idempotent; `lab-ovs.service` does it at
+   each boot when it is enabled);
+2. `virsh start <spoke>-node0` if it is off. `spoke03-node0` has autostart since 2026-12-26 (`virsh autostart`), other
+   spoke VMs do not: Terraform sets `autostart = false`, and its next apply on spoke03 would put it back. Check the free
+   memory first (Lab constants, Memory); `virsh autostart --disable spoke03-node0` before running another spoke instead;
+3. `scripts/lab-health.sh` until 0 `KO`. On 2026-12-26, spoke03 was back in ACM within 12 min of its start. A `KO` that
+   no longer changes after ~15 min is a real problem. Two are known, with their fix in README part 14: Applications
+   `Unknown` with `parseableType`, and DataScienceCluster `Not Ready` with `degraded: ogx`.
+
 If the hub is missing: deploy it on the hub host with the skill `assisted-installer-lab` (`ssh root@192.168.8.80`, `cd /opt/assisted-installer-deepdive && scripts/deploy-sno-hub.sh`, ~56 min), then copy `kube/config-hub-cluster` and `credentials/pwd-hub-cluster` to the same paths on the spokes host.
 
 ## Other rules

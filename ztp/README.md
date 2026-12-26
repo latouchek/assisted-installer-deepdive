@@ -184,7 +184,7 @@ lab/          the fake bare metal: spoke VM (terraform), Redfish emulator, DNS r
 siteconfig/   day 1, read by Argo CD: which clusters exist (ClusterImageSet + one folder per cluster)
 policies/     day 2, read by Argo CD: the configuration of the clusters (PolicyGenerator)
 deployment/   the Argo CD objects that connect the hub to siteconfig/ and policies/
-scripts/      prepare-hub.sh, create-spoke-secrets.sh, bootstrap-gitops.sh, status.sh, spoke-credentials.sh,
+scripts/      prepare-hub.sh, create-spoke-secrets.sh, bootstrap-gitops.sh, status.sh, lab-health.sh, spoke-credentials.sh,
               rhoai-project.sh, llm-key-secret.sh, rag-ingest.sh, law-rag-demo.sh
 skills/       ztp-lab, a skill that lets an AI agent drive this lab
 docs/         rag-on-openshift-ai.md: how the RAG of OpenShift AI works (components, upstream projects, flows)
@@ -2175,6 +2175,11 @@ backing store of NooBaa (`source-crs/odf-mcg/backingstore-resources.yaml`), the 
 
 ## 12. Monitor and debug
 
+Start with the whole lab: `scripts/lab-health.sh` (read only) checks both hosts, the VLAN ports, the services, the hub,
+the GPU, the models, Argo CD and each spoke, and prints `OK`, `WARN` or `KO`; its exit code is the number of `KO`. Run it
+after each reboot of a host: the VLAN ports lose their addresses unless
+`lab-ovs.service` is enabled, and a spoke VM starts alone only after `virsh autostart <vm>` (Terraform sets it to false).
+
 A ZTP installation crosses six layers, and each one has its own objects, status and logs. When something
 stalls, find the first layer that is not done, from top to bottom: `scripts/status.sh <cluster>` prints
 one block per layer in that order.
@@ -2458,6 +2463,8 @@ The reference run: spoke03 from 4.22.22 to 4.22.25, the hub from 5.0.1 to 5.0.4 
 | ClusterGroupUpgrade `InProgress`, the policy stays `inform` on the cluster; `oc get placementdecision -l cluster.open-cluster-management.io/placement=<name>` answers `must be no more than 63 bytes` | TALM names its Placement `<cgu>-<policy>-placement-xxxxx`: over 63 characters, the label of its decisions is invalid and no cluster is ever selected | A shorter name for the ClusterGroupUpgrade (`spoke03-update`) |
 | BareMetalHost without state, `metal3-baremetal-operator`: `provisioner is not ready: cannot reach ironic endpoint`; pod `metal3` in `CrashLoopBackOff`, `metal3-ironic`: `Kernel command line did not parse` | The hub was installed with an SSH key file of two lines: the cluster-baremetal-operator puts it on the kernel command line of the Ironic ramdisk | One key in the MachineConfig `99-master-ssh` and in `sshKey` of the ConfigMap `kube-system/cluster-config-v1`, then delete the pod of the cluster-baremetal-operator (deepdive `docs/troubleshooting.md`) |
 | A workload Application of a new spoke fails: `the server has asked for the client to provide credentials` | Argo CD tried the spoke before the token of the ManagedServiceAccount was valid there | Nothing: the next retry works; to go faster, `oc -n openshift-gitops annotate applications.argoproj.io <app> argocd.argoproj.io/refresh=hard` |
+| After a reboot of a spoke, an Application stays `Unknown`: `unable to resolve parseableType for GroupVersionKind: route.openshift.io/v1` (or `image.openshift.io/v1`...) | Argo CD cached the API schema of the spoke while its `openshift-apiserver` was still starting; a hard refresh alone does not reload it | Check `oc get apiservices` on the spoke (all `True`), then on the hub `oc -n openshift-gitops delete pod openshift-gitops-application-controller-0`; once it is `1/1`, a hard refresh of each Application still `Unknown` |
+| After a reboot of a spoke, DataScienceCluster `Not Ready`: `Some modules are degraded: ogx`, and policy `sno-rhoai-config` `NonCompliant`, while the `OGXServer` is `Ready` | The OGX module operator looked at the OGXServer while it was starting and does not look again (`oc get ogxs default-ogx -o yaml`: `Degraded`, `UnhealthyOGXServers`) | On the spoke, restart its pod: `oc -n redhat-ods-applications get pods \| grep opendatahub-ogx-operator`, then `oc delete pod` of it; `Ready` in ~30 s |
 
 To start over: remove `spoke01` from `siteconfig/kustomization.yaml` (or delete the ClusterInstance),
 wait until the objects of its namespace are gone, then `terraform -chdir=lab/terraform/spoke destroy`
