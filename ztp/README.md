@@ -50,7 +50,7 @@ your own fork of this repository and give its URL to the bootstrap script (`GIT_
 | [21. OpenShift AI workbenches in action](#21-openshift-ai-workbenches-in-action) | [63](#step-63-spoke03-back-without-workloads) spoke03 back · [64](#step-64-prepare-the-projects) Prepare · [65](#step-65-data-exploration-in-jupyterlab) JupyterLab · [66](#step-66-code-against-the-llm-in-code-server) code-server and the LLM · [67](#step-67-a-pipeline-from-a-notebook) Pipeline · [68](#step-68-record-it-yourself) Record | Three projects and workbenches, recorded in the dashboard |
 | [22. Workspace as a Service](#22-workspace-as-a-service) | [69](#step-69-users) Users · [70](#step-70-the-workspaces-in-git) Workspaces in Git · [71](#step-71-the-same-through-the-api) API · [72](#step-72-the-users-side) The user's side | A workspace per user, by Git or by the API, with quotas and isolation |
 | [23. Any model, any source](#23-any-model-any-source-serving-a-model-of-hugging-face) | [73](#step-73-the-pipeline-from-hugging-face-to-three-endpoints) Pipeline · [74](#step-74-the-same-in-the-dashboard-wui) Dashboard · [75](#step-75-the-same-from-git-ztp) Git · [76](#step-76-a-model-registry-by-policy) Model registry · [77](#step-77-an-app-that-uses-the-model-on-the-hub) App on the hub · [78](#step-78-move-the-app-from-the-hub-to-the-spoke-with-acm) Move it with ACM | A model of Hugging Face served from hf://, S3 and oci://, three ways |
-| [24. A model on the GPU of the hub](#24-a-model-on-the-gpu-of-the-hub-used-by-the-spokes) | [79](#step-79-openshift-ai-on-the-hub) OpenShift AI on the hub · [80](#step-80-a-model-for-8-gb) A model for 8 GB · [81](#step-81-serve-it-on-the-gpu) Serve it on the GPU · [82](#step-82-the-spoke-a-relay-a-connection-a-workbench) The spoke · [83](#step-83-gen-ai-studio-on-the-spoke) Gen AI Studio | Qwen3 4B on the RTX 3070 of the hub, used from the workbench and the playground of spoke03 |
+| [24. A model on the GPU of the hub](#24-a-model-on-the-gpu-of-the-hub-used-by-the-spokes) | [79](#step-79-openshift-ai-on-the-hub) OpenShift AI on the hub · [80](#step-80-a-model-for-8-gb) A model for 8 GB · [81](#step-81-serve-it-on-the-gpu) Serve it on the GPU · [82](#step-82-the-spoke-a-relay-a-connection-a-workbench) The spoke · [83](#step-83-gen-ai-studio-on-the-spoke) Gen AI Studio · [84](#step-84-an-app-on-the-spoke-that-troubleshoots-the-hub) Troubleshooter app | Qwen3 4B on the RTX 3070 of the hub, used from the workbench, the playground and a troubleshooting chat on spoke03 |
 
 ---
 
@@ -74,7 +74,7 @@ The guide is also a log: each scenario was run on this lab, and each part keeps 
 | OpenShift AI workbenches in action | 21 | Projects, workbenches, connections (a custom connection type for an LLM), code in JupyterLab and code-server, a pipeline from a notebook; recorded as videos |
 | Workspace as a Service | 22 | A workspace per user (project, quota, storage, bucket, workbench) from Git or from the API; users, isolation, lifecycle, timings |
 | Any model, any source | 23 | A model of Hugging Face outside the catalog, checked, copied, packaged and served from `hf://`, S3 and `oci://` by one runtime; three ways: a pipeline, the dashboard (videos), Git |
-| A model on the GPU of the hub | 24 | OpenShift AI on the hub serves a 4-bit model on its GPU behind a token; the OpenShift AI of a spoke uses it from a workbench and Gen AI Studio; choosing a model for 8 GB, the KV cache, a TLS relay; recorded |
+| A model on the GPU of the hub | 24 | OpenShift AI on the hub serves a 4-bit model on its GPU behind a token; the OpenShift AI of a spoke uses it from a workbench and Gen AI Studio; choosing a model for 8 GB, the KV cache, a TLS relay; an app on the spoke that troubleshoots the hub with read-only tools; recorded |
 
 ## 1. What ZTP does
 
@@ -4323,6 +4323,72 @@ password file of the hub (`STATE=.session-hub.json PASSWORD_FILE=.../pwd-hub-clu
 then `node record-wui.js hub`. Its first visit shows a *Welcome to OpenShift AI 3.6* dialog over the page: the script
 closes it.
 
+### Step 84. An app on the spoke that troubleshoots the hub
+
+A real application on the model of the hub: [hub-troubleshooter](demos/hub-troubleshooter), a chat on spoke03 where the
+operator asks for a diagnosis of the OpenShift platform of the **hub**. The model reads the hub itself, through
+read-only tools on its API, and explains what it finds. One Python file, the standard library only, run by the image
+`ubi9/python-312` from a ConfigMap: nothing to build.
+
+```bash
+demos/hub-gpu-model/run.sh spoke03            # once: the model of the hub and the relay of the spoke (Step 82)
+demos/hub-troubleshooter/run.sh spoke03       # --stop: delete the namespace hub-troubleshooter of the spoke
+```
+
+`https://hub-troubleshooter-hub-troubleshooter.apps.spoke03.lab.test`, the OpenShift login of spoke03.
+
+| Piece | What | Where |
+| --- | --- | --- |
+| Access to the hub | ServiceAccount `troubleshooter` and ClusterRole `hub-troubleshooter-read`: get/list/watch on nodes, pods, pod logs, events, workloads, ClusterVersion, ClusterOperators, MachineConfigPools, CSVs, MultiClusterHub, ManagedClusters, Policies, Argo CD Applications, InferenceServices. **No Secret, no ConfigMap, no write** (`oc auth can-i` as the ServiceAccount: secrets no, configmaps no, delete no, patch no) | [hub/access.yaml](demos/hub-troubleshooter/hub/access.yaml), on the hub |
+| The app | 12 tools that summarise (a few lines each, at most 6,000 characters: the model has 16,384 tokens of context), a loop of tool calls on the streaming OpenAI API (up to 6 rounds), a health check, the chat page; `/healthz` checks the API of the hub and the model | [app/app.py](demos/hub-troubleshooter/app/app.py) |
+| The model | `qwen3-4b` of the hub through the relay of the project `hub-gpu-model` (Step 82), the token of `spoke-clients` | Secret `hub-qwen3-4b` |
+| The page | behind an **oauth-proxy**: the OpenShift login of the spoke, and only the users who may `get` the Services of `hub-troubleshooter` (its admins). Without a login: 403, for the page and for `api/run`. Route reencrypt, timeout 300 s (a streamed answer with several tool calls outlasts the default 30 s) | [app/app.yaml](demos/hub-troubleshooter/app/app.yaml) |
+
+`run.sh`: the access on the hub; the CA of the API of the hub (from its kubeconfig, public) into
+`app/hub-api-ca.crt`; on the spoke the namespace and the secrets, the two tokens piped from the API of the hub to the
+API of the spoke (never in a file, an argument or the output), a random cookie secret; the image of the oauth-proxy
+from the ImageStream `openshift/oauth-proxy` of the spoke; the app; then `/healthz` from its pod.
+
+**The chat.** The thread of the conversation, the questions on the right, the answers on the left as they come; the
+model keeps the last ten messages, so a question can follow an answer ("why was it evicted?", "show me its logs").
+Under each answer, the tools it called, each one opens on what the API of the hub returned. **Health check** collects
+nine facts in code (overview, operators, problem pods, events of the last 30 min, MachineConfigPools, CSVs, ACM, Argo
+CD, InferenceServices), then the model writes the report: the overall status, the problems with their evidence and
+cause, the next commands. It goes into the conversation: follow it up.
+
+What it took, the tries in order:
+
+1. **176 of 268 pods "with a problem"**: every container had restarted 5 times or more, once per reboot of the hub
+   (`ContainerStatusUnknown`, exit 137, days ago). A restart counts now when the last one is less than an hour old;
+   crash loops and image pulls are caught by their waiting state. Left: the 4 pods evicted by the DiskPressure of
+   part 24 ([docs/16](../docs/16-gpu-passthrough.md#5-storage-of-the-hub), section 5).
+2. **The first health check said Degraded**, with a "critical" failure of the model serving: it read the events of
+   one hour before (the InferenceService created by mistake in `default`, the probes of vLLM while it started) as
+   current. Events now come in a window (60 min, 30 for the health check) with a note that they are history, and the
+   rules of the model put the current state first. Then: **Healthy**, with the 4 leftovers to clean up.
+3. **"Evicted by node resource constraints"** for pods that had been replaced long ago: `problem_pods` now looks at the
+   Deployment of a Failed pod and says `leftover: its Deployment ... is 1/1 ready, the pod can be deleted`.
+4. **The operator asked for a chat**: the first page put the newest answer on top, with little context. It became the
+   conversation above.
+5. **An eviction read as "OOM"**, and a pod name made up: `pod_details` did not show the reason of the pod
+   (`Evicted: The node was low on resource: ephemeral-storage ...`) but showed `exit 137`; `model_serving` gave no pod.
+   Both tools give the facts now (and that 137 is a signal, not an out-of-memory kill unless the reason says
+   `OOMKilled`); the same questions then got the right answers. With a 4B model, put the facts in the tools rather than
+   hoping the prompt is enough.
+6. **Advice that does harm**: `oc set image deployment/nfd-master ...` on a Deployment that an operator owns, and
+   `oc delete pod ns/name`. A rule now forbids editing what an operator owns and gives the syntax `oc -n <ns> ...`.
+   The model is small: **read its commands before running them**; it cannot run any itself.
+
+Measured on 2026-12-26: the nine facts of the health check in ~0.7 s, the report in 5 to 6 s (~500-620 tokens); a
+question with one tool call in ~2 s (first token after ~0.4 s), with three tool calls in ~6 s; the answer streams
+through the oauth-proxy and the router (its length grew in 14 of 15 samples of 0.5 s).
+
+[![The troubleshooter of the hub on the spoke](../docs/images/openshift-ai/24-troubleshooter.png)](../docs/videos/24-troubleshooter.webm)
+
+*`https://hub-troubleshooter-hub-troubleshooter.apps.spoke03.lab.test`: a health check, then two questions in the same
+conversation ([24-troubleshooter.webm](../docs/videos/24-troubleshooter.webm), `node record-wui.js login`, then `chat`;
+`PASSWORD_FILE` of the spoke)*
+
 ### How it works: who talks to whom
 
 | From | To | How | Trust |
@@ -4351,3 +4417,7 @@ disappears. It needs a change of the policy and its rollout; the relay needs not
 | Gen AI Studio: *Verification failed*, status *Unknown* | The check of the dashboard, not the endpoint | Use the playground; the answers come |
 | The pages of the hub dashboard covered by *Welcome to OpenShift AI 3.6* | First visit | Close (the script does) |
 | No more than ~2.9 CPU of requests left on the hub | ACM, MCE, GitOps and OpenShift AI on 16 vCPU | Keep the requests of the model server small (the GPU does the work) |
+| Troubleshooter: 403 on the page | Not logged in, or the user may not `get` the Services of `hub-troubleshooter` | Log in with OpenShift; give the user admin of the namespace |
+| Troubleshooter: `hub API KO` or `model KO` at the top | Token Secret recreated on the hub, relay of `hub-gpu-model` missing, model not Ready | `demos/hub-troubleshooter/run.sh <spoke>` again (after `demos/hub-gpu-model/run.sh <spoke>`); the title of the badge gives the error |
+| Troubleshooter: an answer stops after 30 s | The default timeout of the router | The Route has `haproxy.router.openshift.io/timeout: 300s` |
+| Troubleshooter: a wrong diagnosis | A 4B model fills the gaps of its facts | Open the tool results under the answer; improve the tool that lacked the fact (Step 84, tries 3 and 5) |

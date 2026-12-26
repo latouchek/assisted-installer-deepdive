@@ -1,0 +1,15 @@
+# The troubleshooter on a spoke (README part 24, Step 84): applied by ../run.sh, which writes hub-api-ca.crt, creates the
+# secrets and replaces OAUTH_PROXY_IMAGE.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: hub-troubleshooter
+resources:
+  - app.yaml
+configMapGenerator:
+  # A new name (and a rollout) at each change of the code or of the CA
+  - name: hub-troubleshooter-app
+    files:
+      - app.py
+  - name: hub-api-ca                  # the CA of the API of the hub: public data, from the kubeconfig of the hub
+    files:
+      - hub-api-ca.crt
