@@ -64,14 +64,25 @@ for s in $SPOKES; do
   quiet sp "$s" get --raw /readyz && done_ "$s: credentials, API" || next "$s: no valid kube/config-$s, or it is off" "scripts/spoke-credentials.sh $s, then scripts/lab-health.sh"
 done
 
+# The CA of the ingress of spoke03 as the cluster has it and as Git gives it to the hub and to spoke04 (public certificates)
+same_ca() {
+  local live f; live=$(sp spoke03 -n openshift-config-managed get configmap default-ingress-cert -o jsonpath='{.data.ca-bundle\.crt}' 2>/dev/null | tr -d ' \n'); [ -n "$live" ] || return 1
+  for f in hub/openshift-ai.yaml policies/source-crs/rhoai/datasciencecluster-gpu.yaml; do
+    grep -qF "$(sed -n '/BEGIN CERT/,/END CERT/p' "$f" | tr -d ' \n')" <<<"$live" || return 1
+  done
+}
 echo "== 7. GPU, S3, models, applications"
 gpu() { [ "$("$@" get nodes -o jsonpath='{.items[0].status.allocatable.nvidia\.com/gpu}' 2>/dev/null)" -ge 1 ] 2>/dev/null; }
 isvc() { [ "$("$@" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
-gpu hub && done_ "GPU of the hub" || next "no GPU on the hub" "$REPO/docs/16-gpu-passthrough.md, then README Step 79"
+gpu hub && done_ "GPU of the hub" || next "no GPU on the hub" "$REPO/docs/16-gpu-passthrough.md: section 2 if the VM has no hostdev (PCI_PASSTHROUGH missing in config/local.env of the hub host when it was created; ask), then section 3"
 isvc hub -n gpu-models get inferenceservice qwen3-4b && done_ "qwen3-4b on the hub" || next "no model on the hub" "scripts/hub-openshift-ai.sh, then demos/hub-gpu-model/run.sh spoke03 (README Steps 79 to 81)"
 if grep -qx spoke03 <<<"$SPOKES"; then
   [ "$(sp spoke03 -n openshift-storage get noobaa noobaa -o jsonpath='{.status.phase}' 2>/dev/null)" = Ready ] && done_ "shared S3 on spoke03" || next "NooBaa of spoke03 is not Ready" "references/debug.md, layer TALM / policies"
+  # the identity provider lab-users (policy waas-identity-provider) without its Secret: authentication is Degraded
+  sp spoke03 get oauth cluster -o json 2>/dev/null | grep -q '"htpass-secret"' && ! quiet sp spoke03 -n openshift-config get secret htpass-secret \
+    && next "spoke03: no logins of the workspace users" "scripts/spoke-users.sh spoke03 <the users of credentials/users-spoke03, else alice bob>" || done_ "logins of the workspace users of spoke03"
   if grep -qx spoke04 <<<"$SPOKES"; then
+    same_ca && done_ "CA of spoke03 in Git" || next "Git holds the CA of a former spoke03" "references/gpu-spoke.md, 9: a pull request, the user merges, then apply it to the hub and to spoke04"
     gpu sp spoke04 && done_ "GPU of spoke04" || next "no GPU on spoke04" "references/gpu-spoke.md: pods of nvidia-gpu-operator"
     isvc sp spoke04 -n gpu-models get inferenceservice qwen3-14b && done_ "qwen3-14b on spoke04" || next "no model on spoke04" "demos/spoke-gpu-model/run.sh spoke04 (new CA of spoke03? references/gpu-spoke.md, 9)"
   fi
