@@ -1,7 +1,9 @@
 # The troubleshooter app on a spoke (README part 24, Step 84): app.py (Python standard library, image ubi9/python-312, the
 # code in a ConfigMap) behind an OpenShift login. The page lets its users read the state and the pod logs of the hub:
-# the oauth-proxy sidecar lets in only the users of the spoke who may get the Services of this namespace (its admins).
+# the oauth-proxy sidecar lets in only the users of the spoke who may get the Secrets of this namespace (its admins and
+# editors, not its viewers: who may read the tokens may use them, nobody else).
 # Secrets (from run.sh, never in Git): hub-api-reader (token of the ServiceAccount troubleshooter of the hub, read only),
+# hub-api-actions (ServiceAccount troubleshooter-actions: the actions approved in the page, Step 87; optional),
 # hub-qwen3-4b (the model: relay of the project hub-gpu-model, token of spoke-clients), hub-troubleshooter-cookie.
 # The OAuth client of the proxy: the ServiceAccount, its redirect URI taken from the Route
 apiVersion: v1
@@ -33,6 +35,7 @@ spec:
             - {name: HUB_NAME, value: hub-cluster}
             - {name: HUB_API, value: "https://api.hub-cluster.lab.test:6443"}
             - {name: HUB_TOKEN_FILE, value: /var/run/hub/token}
+            - {name: ACTIONS_TOKEN_FILE, value: /var/run/hub-actions/token}   # absent: the app is read only
             - {name: HUB_CA_FILE, value: /etc/hub-api-ca/hub-api-ca.crt}
             - {name: OPENAI_API_KEY_FILE, value: /var/run/model/OPENAI_API_KEY}
             - name: OPENAI_BASE_URL
@@ -40,13 +43,14 @@ spec:
             - name: OPENAI_MODEL
               valueFrom: {secretKeyRef: {name: hub-qwen3-4b, key: OPENAI_MODEL}}
           ports:
-            - {containerPort: 8088, name: http}
-          readinessProbe:
-            httpGet: {path: /, port: 8088}
+            - {containerPort: 8088, name: http}      # 127.0.0.1 of the pod
+          readinessProbe:                # the app listens on 127.0.0.1 only: no pod gets around the login of the proxy
+            exec: {command: [curl, -sf, -o, /dev/null, "http://127.0.0.1:8088/"]}
             periodSeconds: 10
           volumeMounts:
             - {name: code, mountPath: /app, readOnly: true}
             - {name: hub-token, mountPath: /var/run/hub, readOnly: true}
+            - {name: hub-actions-token, mountPath: /var/run/hub-actions, readOnly: true}
             - {name: hub-api-ca, mountPath: /etc/hub-api-ca, readOnly: true}
             - {name: model-token, mountPath: /var/run/model, readOnly: true}
           resources:
@@ -62,11 +66,11 @@ spec:
             - --openshift-service-account=hub-troubleshooter
             - --https-address=:8443
             - --http-address=
-            - --upstream=http://localhost:8088
+            - --upstream=http://127.0.0.1:8088
             - --tls-cert=/etc/tls/private/tls.crt
             - --tls-key=/etc/tls/private/tls.key
             - --cookie-secret-file=/etc/proxy/cookie/session_secret
-            - '--openshift-sar={"namespace":"hub-troubleshooter","resource":"services","verb":"get"}'
+            - '--openshift-sar={"namespace":"hub-troubleshooter","resource":"secrets","verb":"get"}'
             - --pass-user-headers=true
           ports:
             - {containerPort: 8443, name: https}
@@ -89,6 +93,8 @@ spec:
           configMap: {name: hub-api-ca}
         - name: hub-token
           secret: {secretName: hub-api-reader}
+        - name: hub-actions-token
+          secret: {secretName: hub-api-actions, optional: true}
         - name: model-token
           secret: {secretName: hub-qwen3-4b, items: [{key: OPENAI_API_KEY, path: OPENAI_API_KEY}]}
         - name: tls

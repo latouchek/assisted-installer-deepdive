@@ -50,7 +50,7 @@ your own fork of this repository and give its URL to the bootstrap script (`GIT_
 | [21. OpenShift AI workbenches in action](#21-openshift-ai-workbenches-in-action) | [63](#step-63-spoke03-back-without-workloads) spoke03 back · [64](#step-64-prepare-the-projects) Prepare · [65](#step-65-data-exploration-in-jupyterlab) JupyterLab · [66](#step-66-code-against-the-llm-in-code-server) code-server and the LLM · [67](#step-67-a-pipeline-from-a-notebook) Pipeline · [68](#step-68-record-it-yourself) Record | Three projects and workbenches, recorded in the dashboard |
 | [22. Workspace as a Service](#22-workspace-as-a-service) | [69](#step-69-users) Users · [70](#step-70-the-workspaces-in-git) Workspaces in Git · [71](#step-71-the-same-through-the-api) API · [72](#step-72-the-users-side) The user's side | A workspace per user, by Git or by the API, with quotas and isolation |
 | [23. Any model, any source](#23-any-model-any-source-serving-a-model-of-hugging-face) | [73](#step-73-the-pipeline-from-hugging-face-to-three-endpoints) Pipeline · [74](#step-74-the-same-in-the-dashboard-wui) Dashboard · [75](#step-75-the-same-from-git-ztp) Git · [76](#step-76-a-model-registry-by-policy) Model registry · [77](#step-77-an-app-that-uses-the-model-on-the-hub) App on the hub · [78](#step-78-move-the-app-from-the-hub-to-the-spoke-with-acm) Move it with ACM | A model of Hugging Face served from hf://, S3 and oci://, three ways |
-| [24. A model on the GPU of the hub](#24-a-model-on-the-gpu-of-the-hub-used-by-the-spokes) | [79](#step-79-openshift-ai-on-the-hub) OpenShift AI on the hub · [80](#step-80-a-model-for-8-gb) A model for 8 GB · [81](#step-81-serve-it-on-the-gpu) Serve it on the GPU · [82](#step-82-the-spoke-a-relay-a-connection-a-workbench) The spoke · [83](#step-83-gen-ai-studio-on-the-spoke) Gen AI Studio · [84](#step-84-an-app-on-the-spoke-that-troubleshoots-the-hub) Troubleshooter app · [85](#step-85-the-troubleshooter-reads-the-spokes-through-acm-and-shows-the-gpu) Fleet and GPU panel · [86](#step-86-why-the-kv-cache-stays-low-and-the-metrics-of-vllm-every-2-s) KV cache, vLLM every 2 s | Qwen3 4B on the RTX 3070 of the hub, used from the workbench, the playground and a troubleshooting chat on spoke03 |
+| [24. A model on the GPU of the hub](#24-a-model-on-the-gpu-of-the-hub-used-by-the-spokes) | [79](#step-79-openshift-ai-on-the-hub) OpenShift AI on the hub · [80](#step-80-a-model-for-8-gb) A model for 8 GB · [81](#step-81-serve-it-on-the-gpu) Serve it on the GPU · [82](#step-82-the-spoke-a-relay-a-connection-a-workbench) The spoke · [83](#step-83-gen-ai-studio-on-the-spoke) Gen AI Studio · [84](#step-84-an-app-on-the-spoke-that-troubleshoots-the-hub) Troubleshooter app · [85](#step-85-the-troubleshooter-reads-the-spokes-through-acm-and-shows-the-gpu) Fleet and GPU panel · [86](#step-86-why-the-kv-cache-stays-low-and-the-metrics-of-vllm-every-2-s) KV cache, vLLM every 2 s · [87](#step-87-the-troubleshooter-acts-when-you-approve) actions on approval | Qwen3 4B on the RTX 3070 of the hub, used from the workbench, the playground and a troubleshooting chat on spoke03 |
 
 ---
 
@@ -4349,7 +4349,7 @@ demos/hub-troubleshooter/run.sh spoke03       # --stop: delete the namespace hub
 | Access to the hub | ServiceAccount `troubleshooter` and ClusterRole `hub-troubleshooter-read`: get/list/watch on nodes, pods, pod logs, events, workloads, ClusterVersion, ClusterOperators, MachineConfigPools, CSVs, MultiClusterHub, ManagedClusters, Policies, Argo CD Applications, InferenceServices. **No Secret, no ConfigMap, no write** (`oc auth can-i` as the ServiceAccount: secrets no, configmaps no, delete no, patch no) | [hub/access.yaml](demos/hub-troubleshooter/hub/access.yaml), on the hub |
 | The app | 12 tools that summarise (a few lines each, at most 6,000 characters: the model has 16,384 tokens of context), a loop of tool calls on the streaming OpenAI API (up to 6 rounds), a health check, the chat page; `/healthz` checks the API of the hub and the model | [app/app.py](demos/hub-troubleshooter/app/app.py) |
 | The model | `qwen3-4b` of the hub through the relay of the project `hub-gpu-model` (Step 82), the token of `spoke-clients` | Secret `hub-qwen3-4b` |
-| The page | behind an **oauth-proxy**: the OpenShift login of the spoke, and only the users who may `get` the Services of `hub-troubleshooter` (its admins). Without a login: 403, for the page and for `api/run`. Route reencrypt, timeout 300 s (a streamed answer with several tool calls outlasts the default 30 s) | [app/app.yaml](demos/hub-troubleshooter/app/app.yaml) |
+| The page | behind an **oauth-proxy**: the OpenShift login of the spoke, and only the users who may `get` the Secrets of `hub-troubleshooter` (its admins and editors). Without a login: 403, for the page and for `api/run`. Route reencrypt, timeout 300 s (a streamed answer with several tool calls outlasts the default 30 s) | [app/app.yaml](demos/hub-troubleshooter/app/app.yaml) |
 
 `run.sh`: the access on the hub; the CA of the API of the hub (from its kubeconfig, public) into
 `app/hub-api-ca.crt`; on the spoke the namespace and the secrets, the two tokens piped from the API of the hub to the
@@ -4384,7 +4384,8 @@ What it took, the tries in order:
    hoping the prompt is enough.
 6. **Advice that does harm**: `oc set image deployment/nfd-master ...` on a Deployment that an operator owns, and
    `oc delete pod ns/name`. A rule now forbids editing what an operator owns and gives the syntax `oc -n <ns> ...`.
-   The model is small: **read its commands before running them**; it cannot run any itself.
+   The model is small: **read its commands before running them**; it cannot run any itself (Step 87: it can propose
+   an action, that you approve).
 
 Measured on 2026-12-26: the nine facts of the health check in ~0.7 s, the report in 5 to 6 s (~500-620 tokens); a
 question with one tool call in ~2 s (first token after ~0.4 s), with three tool calls in ~6 s; the answer streams
@@ -4510,6 +4511,62 @@ the app asks for the answer without tools, with the facts collected: an answer a
 *Tokens/s, KV cache and requests every 2 s, one spike per answer; GPU utilization from Prometheus every 30 s, flat
 ([26-troubleshooter-live-vllm.webm](../docs/videos/26-troubleshooter-live-vllm.webm))*
 
+### Step 87. The troubleshooter acts, when you approve
+
+The troubleshooter can now fix some of what it finds. It **proposes**, the operator **approves** in the page, the app
+**runs** the action and **verifies** it on the cluster. Nothing changes without a click.
+
+```bash
+demos/hub-troubleshooter/run.sh spoke03               # installs the actions too
+demos/hub-troubleshooter/run.sh spoke03 --read-only   # takes them away again: accounts, tokens, buttons
+python3 demos/hub-troubleshooter/test_actions.py      # offline tests of the approval logic
+```
+
+| Action | What it does | Verified by |
+| --- | --- | --- |
+| `clean_leftover_pods` | deletes the Failed or Evicted pods whose Deployment is fully ready | the pods are gone |
+| `restart_pod` | deletes one pod that a ReplicaSet, StatefulSet or DaemonSet puts back | a new pod is ready (150 s at most) |
+| `refresh_argocd_app` | hard refresh of an Argo CD Application of the hub | it is Synced and Healthy |
+| `reload_argocd_schema` | restarts the Argo CD controller, then refreshes the Applications `Unknown` with `parseableType` (part 14) | they are Synced and Healthy |
+
+**Where the proposals come from.** The button **Find fixes** looks at the hub and at each available spoke for the problems
+with a known fix: leftover pods, the Argo CD schema and the OpenShift AI module `ogx` stuck after a reboot (part 14). It is
+code only, so it works when the model is down. The **health check** shows the same proposals under its report. In the chat,
+the model calls `known_fixes` or `propose_action`. Each card gives the reason, the effect and the exact `oc` commands.
+
+**What keeps it safe.**
+
+| Layer | Limit |
+| --- | --- |
+| The model | picks an action in the list and names a target; it never runs anything. The app checks the target on the live cluster first |
+| The approval | valid 15 min, once, for the user who asked; the target is checked again when it runs (the uid of the pod: a pod replaced meanwhile is not deleted) |
+| A second identity | ServiceAccount `troubleshooter-actions` on the hub, ManagedServiceAccount `hub-troubleshooter-actions` on each spoke. The tools of the model keep the read-only one |
+| RBAC | `delete` pods; on the hub also `get` and `patch` Applications. No Secret (but the token of each spoke), no create, no exec |
+| Admission policies | on the API itself, whatever the app asks: no pod of the control plane, network or storage, no pod without a controller, on an Application only the refresh annotation ([hub/actions.yaml](demos/hub-troubleshooter/hub/actions.yaml), [hub/spoke-guard.yaml](demos/hub-troubleshooter/hub/spoke-guard.yaml)) |
+| The page | admins and editors of the namespace only (viewers no longer); the app listens on 127.0.0.1, so no pod gets around the login; a request from another site is refused |
+| The log | who approved what, the commands, the result: `oc -n hub-troubleshooter logs deploy/hub-troubleshooter -c app \| grep ^ACTION` on the spoke. It goes with the pod; the audit log of each API keeps the calls of the account |
+
+**Not covered.** Starting a VM or restoring the VLANs of a host: the app reaches the APIs of the clusters, not the hosts
+(`scripts/lab-health.sh`, part 12). When the spoke that runs the app is down, so is the app.
+
+What it took:
+
+1. **The write access without its guard.** One ManifestWork held the admission policy and the RBAC; the work agent of ACM
+   may not write admission policies, so it applied the RBAC alone. `run.sh` now applies the policy first, with the
+   kubeconfig of the spoke (`kube/config-<spoke>`), and checks that it refuses a pod of the control plane. Without it, the
+   spoke gets no write access.
+2. **"Has been successfully restarted"**, written by the model before any approval. The answer now ends as soon as a
+   proposal is shown, with a sentence of the code: *Nothing has changed yet*.
+3. **"Restart etcd" answered by an offer to clean pods.** A rule tells the model to refuse and to propose nothing instead.
+4. **A spoke "Degraded, 17 pods with problems"** an hour after its reboot: restarts long over. A restart counts now only
+   when the container is not ready, or ready for less than 15 min.
+
+Checked on 2026-12-26: a pod restart (6 s) and a leftover cleanup on spoke03, in a test namespace, proposed by the model
+and approved; every protected namespace that has a pod refused to the account by a dry run (13 on the hub, 14 on spoke03);
+on an Application a refresh accepted, and a change of source, sync, label, annotation, finalizer or status refused; the
+buttons in a browser, with simulated clusters. `reload_argocd_schema` and the `ogx` fix were not run through the app: the
+faults were already repaired by hand, with the same steps.
+
 ### How it works: who talks to whom
 
 | From | To | How | Trust |
@@ -4538,12 +4595,15 @@ disappears. It needs a change of the policy and its rollout; the relay needs not
 | Gen AI Studio: *Verification failed*, status *Unknown* | The check of the dashboard, not the endpoint | Use the playground; the answers come |
 | The pages of the hub dashboard covered by *Welcome to OpenShift AI 3.6* | First visit | Close (the script does) |
 | No more than ~2.9 CPU of requests left on the hub | ACM, MCE, GitOps and OpenShift AI on 16 vCPU | Keep the requests of the model server small (the GPU does the work) |
-| Troubleshooter: 403 on the page | Not logged in, or the user may not `get` the Services of `hub-troubleshooter` | Log in with OpenShift; give the user admin of the namespace |
+| Troubleshooter: 403 on the page | Not logged in, or the user may not `get` the Secrets of `hub-troubleshooter` (a viewer may not, since Step 87) | Log in with OpenShift; give the user admin of the namespace |
 | Troubleshooter: `hub API KO` or `model KO` at the top | Token Secret recreated on the hub, relay of `hub-gpu-model` missing, model not Ready | `demos/hub-troubleshooter/run.sh <spoke>` again (after `demos/hub-gpu-model/run.sh <spoke>`); the title of the badge gives the error |
 | Troubleshooter: an answer stops after 30 s | The default timeout of the router | The Route has `haproxy.router.openshift.io/timeout: 300s` |
 | Troubleshooter: a wrong diagnosis | A 4B model fills the gaps of its facts | Open the tool results under the answer; improve the tool that lacked the fact (Step 84, tries 3 and 5) |
 | Troubleshooter: `no read access to the cluster <name> through ACM` | No ManagedServiceAccount `hub-troubleshooter` for that cluster yet (a new spoke) | `demos/hub-troubleshooter/run.sh <spoke>` again: it prepares every managed cluster |
 | Troubleshooter: a spoke answers 403 through the cluster-proxy | The ManifestWork `hub-troubleshooter-read` is not applied on it | `oc -n <cluster> get manifestwork hub-troubleshooter-read -o yaml` (conditions Applied, Available) |
+| Troubleshooter: no button **Find fixes**, *read only* in the header | Installed with `--read-only`, or no token of the actions | `demos/hub-troubleshooter/run.sh <spoke>` |
+| `run.sh`: `actions OFF, the admission policy is not in force` | No `kube/config-<spoke>` for that spoke, or no admin right in it | `scripts/spoke-credentials.sh <spoke>`, then `run.sh` again |
+| Troubleshooter: *this proposal has expired or is not yours* | Older than 15 min, already used, or the app restarted | Ask again: the proposal is made from the current state |
 | GPU panel: `metrics unavailable`, or empty charts | No `cluster-monitoring-view` for the ServiceAccount, or the DCGM metrics under other names | `oc apply -f demos/hub-troubleshooter/hub/access.yaml`; `count by (__name__)({__name__=~"DCGM.*"})` in the console of the hub |
 | GPU panel: KV cache and tokens/s near 0, rare small peaks | Short requests and a scrape every 30 s (Step 86) | The 2 s charts of the panel (15 min, 1 h); `/api/gpu/live` in the app |
 | GPU panel: the 2 s charts say "Prometheus" | No sample of vLLM yet, or `/metrics` of vLLM not readable through the relay | `curl` `/api/gpu/live` in the pod: its `error` field |

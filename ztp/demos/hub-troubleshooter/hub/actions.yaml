@@ -1,0 +1,142 @@
+# Write access of the troubleshooter to the hub, for the actions that the operator approves (README part 24, Step 87).
+# A second ServiceAccount: the tools of the model keep the read-only one (access.yaml). RBAC gives two verbs, delete on
+# pods and patch on the Applications of Argo CD; the admission policies below narrow them on the API of the hub, whatever
+# the app asks: only pods that a controller puts back, outside the namespaces of the control plane, network and storage;
+# on an Application only the annotation of a refresh, never its source, its destination or a sync.
+# To take the actions away: run.sh <spoke> --read-only.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: troubleshooter-actions
+  namespace: hub-troubleshooter-access
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: hub-troubleshooter-pods
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        resources: [pods]
+        operations: [DELETE]
+  matchConditions:
+    - name: only-the-troubleshooter
+      expression: request.userInfo.username == 'system:serviceaccount:hub-troubleshooter-access:troubleshooter-actions'
+  validations:
+    - message: the troubleshooter does not touch the pods of this namespace
+      expression: >-
+        !(request.namespace in ['hub-troubleshooter', 'hub-troubleshooter-access', 'openshift-apiserver',
+        'openshift-authentication', 'openshift-cluster-version', 'openshift-dns',
+        'openshift-etcd', 'openshift-kube-apiserver', 'openshift-kube-controller-manager',
+        'openshift-kube-scheduler', 'openshift-machine-config-operator', 'openshift-multus',
+        'openshift-oauth-apiserver', 'openshift-ovn-kubernetes', 'openshift-storage'])
+    - message: only a pod that a ReplicaSet, a StatefulSet or a DaemonSet puts back
+      expression: >-
+        has(oldObject.metadata.ownerReferences) && oldObject.metadata.ownerReferences.exists(o,
+        has(o.controller) && o.controller && o.kind in ['ReplicaSet', 'StatefulSet', 'DaemonSet'])
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: hub-troubleshooter-pods
+spec:
+  policyName: hub-troubleshooter-pods
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: hub-troubleshooter-applications
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [argoproj.io]
+        apiVersions: ["*"]
+        resources: [applications]
+        operations: [CREATE, UPDATE, DELETE]
+  matchConditions:
+    - name: only-the-troubleshooter
+      expression: request.userInfo.username == 'system:serviceaccount:hub-troubleshooter-access:troubleshooter-actions'
+  validations:
+    - message: the troubleshooter may only ask Argo CD for a refresh
+      expression: >-
+        request.operation == 'UPDATE' && object.spec == oldObject.spec && !has(object.operation)
+        && has(object.status) == has(oldObject.status) && (!has(object.status) || object.status == oldObject.status)
+        && has(object.metadata.labels) == has(oldObject.metadata.labels)
+        && (!has(object.metadata.labels) || object.metadata.labels == oldObject.metadata.labels)
+        && has(object.metadata.finalizers) == has(oldObject.metadata.finalizers)
+        && (!has(object.metadata.finalizers) || object.metadata.finalizers == oldObject.metadata.finalizers)
+        && has(object.metadata.ownerReferences) == has(oldObject.metadata.ownerReferences)
+    - message: only the annotation argocd.argoproj.io/refresh may change
+      expression: >-
+        has(object.metadata.annotations)
+        && object.metadata.annotations.all(k, k == 'argocd.argoproj.io/refresh' || (has(oldObject.metadata.annotations)
+        && k in oldObject.metadata.annotations && object.metadata.annotations[k] == oldObject.metadata.annotations[k]))
+        && (!has(oldObject.metadata.annotations) || oldObject.metadata.annotations.all(k, k in object.metadata.annotations))
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: hub-troubleshooter-applications
+spec:
+  policyName: hub-troubleshooter-applications
+  validationActions: [Deny]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: hub-troubleshooter-actions
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: hub-troubleshooter-actions
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: hub-troubleshooter-actions
+subjects:
+  - kind: ServiceAccount
+    name: troubleshooter-actions
+    namespace: hub-troubleshooter-access
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hub-troubleshooter-actions
+  namespace: openshift-gitops
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hub-troubleshooter-actions
+  namespace: openshift-gitops
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: hub-troubleshooter-actions
+subjects:
+  - kind: ServiceAccount
+    name: troubleshooter-actions
+    namespace: hub-troubleshooter-access
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: troubleshooter-actions-token
+  namespace: hub-troubleshooter-access
+  annotations:
+    kubernetes.io/service-account.name: troubleshooter-actions
+type: kubernetes.io/service-account-token

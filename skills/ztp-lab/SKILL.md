@@ -1,7 +1,7 @@
 ---
 name: ztp-lab
 description: "GitOps ZTP lab: install, configure, debug and remove OpenShift spokes from a SNO hub (ACM, SiteConfig, TALM, Argo CD), and use OpenShift AI on them."
-version: 3.5.0
+version: 3.6.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -82,7 +82,7 @@ The procedures are in `references/`: open the one of the task before acting, wit
 | Configuration of a spoke (policies, TALM, versions), its network (bond, VLAN) | 4, network | `references/configuration.md` |
 | Debug an installation: the first layer that is not done | 5 | `references/debug.md` |
 | Workloads from Git (ApplicationSets, Placements) | 6 | `references/workloads.md` |
-| OpenShift AI: RAG, legal knowledge base, workbenches demo, a project through the API, any model from any source (model serving: pipeline, WUI, Git), a model on the GPU of the hub used by a spoke, the troubleshooter app of the hub and its spokes with a GPU panel | 7, 7b, 7c, 7e, 7f, 8 | `references/openshift-ai.md` |
+| OpenShift AI: RAG, legal knowledge base, workbenches demo, a project through the API, any model from any source (model serving: pipeline, WUI, Git), a model on the GPU of the hub used by a spoke, the troubleshooter app of the hub and its spokes with a GPU panel and actions on approval | 7, 7b, 7c, 7e, 7f, 8 | `references/openshift-ai.md` |
 | Workspace as a Service: a user's workspace by Git or by the API, users, quotas | 7d | `references/waas.md` |
 
 ## Lab constants
