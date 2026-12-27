@@ -1,0 +1,35 @@
+# The login chosen with scripts/lab-admin.sh (policies/lab-admin.yaml). musthave keeps the other identity providers (lab-users).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: lab-admin-htpasswd
+  namespace: openshift-config
+type: Opaque
+data:
+  htpasswd: '{{hub fromSecret "ztp-policies" "lab-admin-htpasswd" "htpasswd" hub}}'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: lab-admin
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: '{{hub fromConfigMap "ztp-policies" "lab-admin" "user" hub}}'
+---
+apiVersion: config.openshift.io/v1
+kind: OAuth
+metadata:
+  name: cluster
+spec:
+  identityProviders:
+    - name: lab-admin
+      mappingMethod: claim
+      type: HTPasswd
+      htpasswd:
+        fileData:
+          name: lab-admin-htpasswd

@@ -50,6 +50,7 @@ flowchart TD
   SP --> RP
   PH --> GH
   SC --> S3
+  PH -.-> LA[login of the lab: applied by prepare-hub.sh if credentials/lab-admin exists, else the user runs lab-admin.sh set]
 ```
 
 ## Hosts: discovered, then prepared

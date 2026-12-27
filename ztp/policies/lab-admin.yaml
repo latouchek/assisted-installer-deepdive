@@ -1,0 +1,31 @@
+# The administrator login of the lab on every spoke: the one of the hub, chosen once with scripts/lab-admin.sh. No label to set:
+# every managed cluster but the hub. The hash and the user name are read on the hub when ACM sends the policy ({{hub ... hub}}),
+# from the Secret lab-admin-htpasswd and the ConfigMap lab-admin of ztp-policies: neither is in Git, and ACM encrypts the hash.
+# Enforced by ACM itself, without the annotation ztp-deploy-wave: TALM leaves it alone (it does not handle fromSecret in the hub
+# templates), and a login that changes on the hub reaches the spokes without a ClusterGroupUpgrade.
+# Without the Secret, this policy alone is in error: the installation and the other policies go on.
+apiVersion: policy.open-cluster-management.io/v1
+kind: PolicyGenerator
+metadata:
+  name: lab-admin
+placementBindingDefaults:
+  name: lab-admin-placement-binding
+policyDefaults:
+  namespace: ztp-policies
+  placement:
+    name: lab-admin-placement
+    labelSelector:
+      matchExpressions:
+        - key: local-cluster
+          operator: NotIn
+          values: ["true"]
+  remediationAction: enforce
+  severity: medium
+  complianceType: musthave
+  evaluationInterval:
+    compliant: 10m
+    noncompliant: 30s
+policies:
+  - name: lab-admin
+    manifests:
+      - path: source-crs/lab-admin/login.yaml

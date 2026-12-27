@@ -1,0 +1,1010 @@
+{
+ "lan": {
+  "cidr": "192.168.8.0/24",
+  "address": "192.168.8.83",
+  "nic": "enp97s0",
+  "bridge": "br0",
+  "wifi": false,
+  "gateway": "192.168.8.1",
+  "manager": "NetworkManager"
+ },
+ "control": "192.168.8.83",
+ "hosts": {
+  "192.168.8.83": {
+   "id": "8719be5fc48c4f83bb6eacb4236ced57",
+   "hostname": "metal-miniforum-music",
+   "root": true,
+   "os": {
+    "name": "Fedora Linux 44 (Workstation Edition)",
+    "id": "fedora",
+    "appliance": "",
+    "family": "dnf"
+   },
+   "portable": false,
+   "cpus": 32,
+   "cpu": "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S",
+   "virtualization": true,
+   "kvm": true,
+   "memory_gib": 123,
+   "available_gib": 117,
+   "lan": {
+    "cidr": "192.168.8.0/24",
+    "address": "192.168.8.83",
+    "nic": "enp97s0",
+    "bridge": "br0",
+    "wifi": false,
+    "gateway": "192.168.8.1",
+    "manager": "NetworkManager"
+   },
+   "filesystems": [
+    {
+     "mount": "/",
+     "device": "/dev/nvme1n1p5",
+     "type": "btrfs",
+     "size_gib": 1285,
+     "free_gib": 648,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/ssd-2t",
+     "device": "/dev/sda2",
+     "type": "ext4",
+     "size_gib": 1832,
+     "free_gib": 450,
+     "usb": true
+    }
+   ],
+   "empty_disks": [],
+   "iommu_groups": 42,
+   "gpus": [
+    {
+     "address": "0000:be:00.0",
+     "vendor": "1002",
+     "device": "1586",
+     "functions": [
+      "0000:be:00.0",
+      "0000:be:00.1",
+      "0000:be:00.2",
+      "0000:be:00.4",
+      "0000:be:00.6",
+      "0000:be:00.7"
+     ],
+     "group": [
+      "0000:be:00.0"
+     ],
+     "alone": true,
+     "driver": "amdgpu",
+     "boot_display": false,
+     "root_bus": false,
+     "bar_mib": 2048,
+     "name": "Display controller: Advanced Micro Devices, Inc. [AMD/ATI] Strix Halo [Radeon Graphics / Radeon 8050S Graphics / Radeon 8060S Graphics] (rev c1)"
+    }
+   ],
+   "libvirt": {
+    "pools": {
+     "default": {
+      "path": "/var/lib/libvirt/default",
+      "active": true,
+      "free_gib": 648
+     },
+     "images": {
+      "path": "/var/lib/libvirt/images",
+      "active": true,
+      "free_gib": 648
+     }
+    },
+    "networks": {
+     "lab-net": {
+      "active": true,
+      "mode": "bridge",
+      "bridge": "br0",
+      "address": "",
+      "users": []
+     },
+     "osp-trunk-network": {
+      "active": true,
+      "mode": "bridge",
+      "bridge": "ovsbr0",
+      "address": "",
+      "users": []
+     },
+     "rhoso-ctlplane": {
+      "active": true,
+      "mode": "nat",
+      "bridge": "virbr0",
+      "address": "192.168.122.1",
+      "users": []
+     }
+    },
+    "vms": {}
+   },
+   "ovs_bridge": true,
+   "ssh": ""
+  },
+  "192.168.8.80": {
+   "id": "7e4714cdfb1f49f0afe0b1f40104d21c",
+   "hostname": "metal-intel-music",
+   "root": true,
+   "os": {
+    "name": "Fedora Linux 45 (Server Edition)",
+    "id": "fedora",
+    "appliance": "",
+    "family": "dnf"
+   },
+   "portable": false,
+   "cpus": 16,
+   "cpu": "Intel(R) Core(TM) Ultra 9 285H",
+   "virtualization": true,
+   "kvm": true,
+   "memory_gib": 94,
+   "available_gib": 38,
+   "lan": {
+    "cidr": "192.168.8.0/24",
+    "address": "192.168.8.80",
+    "nic": "enp47s0",
+    "bridge": "br0",
+    "wifi": false,
+    "gateway": "192.168.8.1",
+    "manager": "NetworkManager"
+   },
+   "filesystems": [
+    {
+     "mount": "/",
+     "device": "/dev/mapper/fedora_vg-root",
+     "type": "xfs",
+     "size_gib": 2797,
+     "free_gib": 934,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/usbmedia",
+     "device": "/dev/sda",
+     "type": "ext4",
+     "size_gib": 1832,
+     "free_gib": 407,
+     "usb": true
+    }
+   ],
+   "empty_disks": [],
+   "iommu_groups": 22,
+   "gpus": [
+    {
+     "address": "0000:00:02.0",
+     "vendor": "8086",
+     "device": "7d51",
+     "functions": [
+      "0000:00:02.0"
+     ],
+     "group": [
+      "0000:00:02.0"
+     ],
+     "alone": true,
+     "driver": "i915",
+     "boot_display": true,
+     "root_bus": true,
+     "bar_mib": 256,
+     "name": "VGA compatible controller: Intel Corporation Arrow Lake-P [Arc Pro 130T/140T] (rev 03)"
+    },
+    {
+     "address": "0000:01:00.0",
+     "vendor": "10de",
+     "device": "2484",
+     "functions": [
+      "0000:01:00.0",
+      "0000:01:00.1"
+     ],
+     "group": [
+      "0000:01:00.0",
+      "0000:01:00.1"
+     ],
+     "alone": true,
+     "driver": "vfio-pci",
+     "boot_display": false,
+     "root_bus": false,
+     "bar_mib": 256,
+     "name": "VGA compatible controller: NVIDIA Corporation GA104 [GeForce RTX 3070] (rev a1)"
+    }
+   ],
+   "libvirt": {
+    "pools": {
+     "default": {
+      "path": "/var/lib/libvirt/default",
+      "active": true,
+      "free_gib": 934
+     },
+     "images": {
+      "path": "/var/lib/libvirt/images",
+      "active": true,
+      "free_gib": 934
+     }
+    },
+    "networks": {
+     "lab-net": {
+      "active": true,
+      "mode": "bridge",
+      "bridge": "br0",
+      "address": "",
+      "users": [
+       "sno-hub"
+      ]
+     },
+     "osp-trunk-network": {
+      "active": true,
+      "mode": "bridge",
+      "bridge": "ovsbr0",
+      "address": "",
+      "users": [
+       "sno-hub",
+       "sno-hub"
+      ]
+     },
+     "rhoso-ctlplane": {
+      "active": true,
+      "mode": "nat",
+      "bridge": "virbr0",
+      "address": "192.168.122.1",
+      "users": [
+       "sno-hub"
+      ]
+     }
+    },
+    "vms": {
+     "sno-hub": {
+      "running": true,
+      "memory_gib": 48,
+      "vcpu": 16,
+      "pci": []
+     }
+    }
+   },
+   "ovs_bridge": true,
+   "ssh": "192.168.8.80"
+  },
+  "192.168.8.81": {
+   "id": "6083f13e7ef84fa2bfa2f968c7ab1cac",
+   "hostname": "truenas",
+   "root": true,
+   "os": {
+    "name": "TrueNAS 27.0.1",
+    "id": "truenas",
+    "appliance": "TrueNAS",
+    "family": "apt"
+   },
+   "portable": false,
+   "cpus": 24,
+   "cpu": "AMD Ryzen AI 9 HX PRO 370 w/ Radeon 890M",
+   "virtualization": true,
+   "kvm": true,
+   "memory_gib": 29,
+   "available_gib": 1,
+   "lan": {
+    "cidr": "192.168.8.0/24",
+    "address": "192.168.8.81",
+    "nic": "eno1",
+    "bridge": "",
+    "wifi": false,
+    "gateway": "192.168.8.1",
+    "manager": ""
+   },
+   "filesystems": [
+    {
+     "mount": "/",
+     "device": "boot-pool/ROOT/27.0.1",
+     "type": "zfs",
+     "size_gib": 96,
+     "free_gib": 96,
+     "usb": false
+    },
+    {
+     "mount": "/etc",
+     "device": "boot-pool/ROOT/27.0.1/etc",
+     "type": "zfs",
+     "size_gib": 96,
+     "free_gib": 96,
+     "usb": false
+    },
+    {
+     "mount": "/mnt",
+     "device": "boot-pool/ROOT/27.0.1/mnt",
+     "type": "zfs",
+     "size_gib": 96,
+     "free_gib": 96,
+     "usb": false
+    },
+    {
+     "mount": "/opt",
+     "device": "boot-pool/ROOT/27.0.1/opt",
+     "type": "zfs",
+     "size_gib": 96,
+     "free_gib": 96,
+     "usb": false
+    },
+    {
+     "mount": "/usr",
+     "device": "boot-pool/ROOT/27.0.1/usr",
+     "type": "zfs",
+     "size_gib": 100,
+     "free_gib": 96,
+     "usb": false
+    },
+    {
+     "mount": "/var",
+     "device": "boot-pool/ROOT/27.0.1/var",
+     "type": "zfs",
+     "size_gib": 96,
+     "free_gib": 96,
+     "usb": false
+    },
+    {
+     "mount": "/conf",
+     "device": "boot-pool/ROOT/27.0.1/conf",
+     "type": "zfs",
+     "size_gib": 96,
+     "free_gib": 96,
+     "usb": false
+    },
+    {
+     "mount": "/data",
+     "device": "boot-pool/ROOT/27.0.1/data",
+     "type": "zfs",
+     "size_gib": 96,
+     "free_gib": 96,
+     "usb": false
+    },
+    {
+     "mount": "/home",
+     "device": "boot-pool/ROOT/27.0.1/home",
+     "type": "zfs",
+     "size_gib": 96,
+     "free_gib": 96,
+     "usb": false
+    },
+    {
+     "mount": "/root",
+     "device": "boot-pool/ROOT/27.0.1/root",
+     "type": "zfs",
+     "size_gib": 96,
+     "free_gib": 96,
+     "usb": false
+    },
+    {
+     "mount": "/audit",
+     "device": "boot-pool/ROOT/27.0.1/audit",
+     "type": "zfs",
+     "size_gib": 96,
+     "free_gib": 96,
+     "usb": false
+    },
+    {
+     "mount": "/var/lib",
+     "device": "boot-pool/ROOT/27.0.1/var/lib",
+     "type": "zfs",
+     "size_gib": 96,
+     "free_gib": 96,
+     "usb": false
+    },
+    {
+     "mount": "/var/log",
+     "device": "boot-pool/ROOT/27.0.1/var/log",
+     "type": "zfs",
+     "size_gib": 96,
+     "free_gib": 96,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/.ix-apps",
+     "device": "fast-pool/ix-apps",
+     "type": "zfs",
+     "size_gib": 3586,
+     "free_gib": 3586,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/fast-pool",
+     "device": "fast-pool",
+     "type": "zfs",
+     "size_gib": 3586,
+     "free_gib": 3586,
+     "usb": false
+    },
+    {
+     "mount": "/var/db/system",
+     "device": "montreal-01/.system",
+     "type": "zfs",
+     "size_gib": 16853,
+     "free_gib": 16851,
+     "usb": false
+    },
+    {
+     "mount": "/var/log/journal",
+     "device": "boot-pool/ROOT/27.0.1/var/log/journal",
+     "type": "zfs",
+     "size_gib": 96,
+     "free_gib": 96,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/montreal-01",
+     "device": "montreal-01",
+     "type": "zfs",
+     "size_gib": 16851,
+     "free_gib": 16851,
+     "usb": false
+    },
+    {
+     "mount": "/var/db/system/vm",
+     "device": "montreal-01/.system/vm",
+     "type": "zfs",
+     "size_gib": 16851,
+     "free_gib": 16851,
+     "usb": false
+    },
+    {
+     "mount": "/var/db/system/nfs",
+     "device": "montreal-01/.system/nfs",
+     "type": "zfs",
+     "size_gib": 16851,
+     "free_gib": 16851,
+     "usb": false
+    },
+    {
+     "mount": "/var/db/system/cores",
+     "device": "montreal-01/.system/cores",
+     "type": "zfs",
+     "size_gib": 1,
+     "free_gib": 0,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/.ix-apps/docker",
+     "device": "fast-pool/ix-apps/docker",
+     "type": "zfs",
+     "size_gib": 3590,
+     "free_gib": 3586,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/montreal-01/home",
+     "device": "montreal-01/home",
+     "type": "zfs",
+     "size_gib": 16851,
+     "free_gib": 16851,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/montreal-01/apps",
+     "device": "montreal-01/apps",
+     "type": "zfs",
+     "size_gib": 16851,
+     "free_gib": 16851,
+     "usb": false
+    },
+    {
+     "mount": "/var/db/system/samba4",
+     "device": "montreal-01/.system/samba4",
+     "type": "zfs",
+     "size_gib": 16851,
+     "free_gib": 16851,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/montreal-01/music",
+     "device": "montreal-01/music",
+     "type": "zfs",
+     "size_gib": 19253,
+     "free_gib": 16851,
+     "usb": false
+    },
+    {
+     "mount": "/var/db/system/netdata",
+     "device": "montreal-01/.system/netdata-ae32c386e13840b2bf9c0083275e7941",
+     "type": "zfs",
+     "size_gib": 16851,
+     "free_gib": 16851,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/montreal-01/videos",
+     "device": "montreal-01/videos",
+     "type": "zfs",
+     "size_gib": 29669,
+     "free_gib": 16851,
+     "usb": false
+    },
+    {
+     "mount": "/var/db/system/webshare",
+     "device": "montreal-01/.system/webshare",
+     "type": "zfs",
+     "size_gib": 16851,
+     "free_gib": 16851,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/.ix-apps/app_mounts",
+     "device": "fast-pool/ix-apps/app_mounts",
+     "type": "zfs",
+     "size_gib": 3586,
+     "free_gib": 3586,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/montreal-01/jellyfin",
+     "device": "montreal-01/jellyfin",
+     "type": "zfs",
+     "size_gib": 16851,
+     "free_gib": 16851,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/montreal-01/pictures",
+     "device": "montreal-01/pictures",
+     "type": "zfs",
+     "size_gib": 16851,
+     "free_gib": 16851,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/.ix-apps/app_configs",
+     "device": "fast-pool/ix-apps/app_configs",
+     "type": "zfs",
+     "size_gib": 3586,
+     "free_gib": 3586,
+     "usb": false
+    },
+    {
+     "mount": "/var/local/ca-certificates",
+     "device": "boot-pool/ROOT/27.0.1/var/ca-certificates",
+     "type": "zfs",
+     "size_gib": 96,
+     "free_gib": 96,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/montreal-01/documents",
+     "device": "montreal-01/documents",
+     "type": "zfs",
+     "size_gib": 17704,
+     "free_gib": 16851,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/montreal-01/transcode",
+     "device": "montreal-01/transcode",
+     "type": "zfs",
+     "size_gib": 16851,
+     "free_gib": 16851,
+     "usb": false
+    },
+    {
+     "mount": "/var/db/system/truesearchd",
+     "device": "montreal-01/.system/truesearchd",
+     "type": "zfs",
+     "size_gib": 16851,
+     "free_gib": 16851,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/fast-pool/jellyfin-cache",
+     "device": "fast-pool/jellyfin-cache",
+     "type": "zfs",
+     "size_gib": 3586,
+     "free_gib": 3586,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/.ix-apps/truenas_catalog",
+     "device": "fast-pool/ix-apps/truenas_catalog",
+     "type": "zfs",
+     "size_gib": 3587,
+     "free_gib": 3586,
+     "usb": false
+    },
+    {
+     "mount": "/var/db/system/truenas_zfstierd",
+     "device": "montreal-01/.system/truenas_zfstierd",
+     "type": "zfs",
+     "size_gib": 16851,
+     "free_gib": 16851,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/fast-pool/jellyfin-metadata",
+     "device": "fast-pool/jellyfin-metadata",
+     "type": "zfs",
+     "size_gib": 3586,
+     "free_gib": 3586,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/.ix-apps/app_mounts/jellyfin",
+     "device": "fast-pool/ix-apps/app_mounts/jellyfin",
+     "type": "zfs",
+     "size_gib": 3586,
+     "free_gib": 3586,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/.ix-apps/app_mounts/jellyfin/cache",
+     "device": "fast-pool/ix-apps/app_mounts/jellyfin/cache",
+     "type": "zfs",
+     "size_gib": 3587,
+     "free_gib": 3586,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/.ix-apps/app_mounts/jellyfin/config",
+     "device": "fast-pool/ix-apps/app_mounts/jellyfin/config",
+     "type": "zfs",
+     "size_gib": 3591,
+     "free_gib": 3586,
+     "usb": false
+    },
+    {
+     "mount": "/var/db/system/configs-ae32c386e13840b2bf9c0083275e7941",
+     "device": "montreal-01/.system/configs-ae32c386e13840b2bf9c0083275e7941",
+     "type": "zfs",
+     "size_gib": 16851,
+     "free_gib": 16851,
+     "usb": false
+    }
+   ],
+   "empty_disks": [],
+   "iommu_groups": 36,
+   "gpus": [
+    {
+     "address": "0000:c7:00.0",
+     "vendor": "1002",
+     "device": "150e",
+     "functions": [
+      "0000:c7:00.0",
+      "0000:c7:00.1",
+      "0000:c7:00.2",
+      "0000:c7:00.4",
+      "0000:c7:00.6",
+      "0000:c7:00.7"
+     ],
+     "group": [
+      "0000:c7:00.0"
+     ],
+     "alone": true,
+     "driver": "amdgpu",
+     "boot_display": false,
+     "root_bus": false,
+     "bar_mib": 256,
+     "name": "Display controller: Advanced Micro Devices, Inc. [AMD/ATI] Strix [Radeon 880M / 890M] (rev d1)"
+    }
+   ],
+   "libvirt": null,
+   "ovs_bridge": false,
+   "ssh": "192.168.8.81",
+   "unused": "TrueNAS: an appliance or an unknown system, nothing is ever installed on it"
+  },
+  "192.168.8.82": {
+   "id": "89efdb9a9bc843d08dd7b24a0ee4ca84",
+   "hostname": "metal-ubuntu-music",
+   "root": true,
+   "os": {
+    "name": "Ubuntu 26.04.1 LTS",
+    "id": "ubuntu",
+    "appliance": "",
+    "family": "apt"
+   },
+   "portable": false,
+   "cpus": 24,
+   "cpu": "AMD Ryzen 9 3900X 12-Core Processor",
+   "virtualization": true,
+   "kvm": true,
+   "memory_gib": 61,
+   "available_gib": 59,
+   "lan": {
+    "cidr": "192.168.8.0/24",
+    "address": "192.168.8.82",
+    "nic": "enp42s0",
+    "bridge": "br0",
+    "wifi": false,
+    "gateway": "192.168.8.1",
+    "manager": "networkd"
+   },
+   "filesystems": [
+    {
+     "mount": "/",
+     "device": "/dev/mapper/ubuntu--vg-ubuntu--lv",
+     "type": "ext4",
+     "size_gib": 913,
+     "free_gib": 623,
+     "usb": false
+    }
+   ],
+   "empty_disks": [],
+   "iommu_groups": 22,
+   "gpus": [
+    {
+     "address": "0000:2b:00.0",
+     "vendor": "10de",
+     "device": "2c02",
+     "functions": [
+      "0000:2b:00.0",
+      "0000:2b:00.1"
+     ],
+     "group": [
+      "0000:2b:00.0",
+      "0000:2b:00.1"
+     ],
+     "alone": true,
+     "driver": "vfio-pci",
+     "boot_display": true,
+     "root_bus": false,
+     "bar_mib": 16384,
+     "name": "VGA compatible controller: NVIDIA Corporation GB203 [GeForce RTX 5080] (rev a1)"
+    }
+   ],
+   "libvirt": {
+    "pools": {
+     "default": {
+      "path": "/var/lib/libvirt/images",
+      "active": true,
+      "free_gib": 623
+     },
+     "images": {
+      "path": "/libvirt-images",
+      "active": true,
+      "free_gib": 623
+     }
+    },
+    "networks": {
+     "lab-net": {
+      "active": true,
+      "mode": "bridge",
+      "bridge": "br0",
+      "address": "",
+      "users": []
+     },
+     "osp-trunk-network": {
+      "active": true,
+      "mode": "bridge",
+      "bridge": "ovsbr0",
+      "address": "",
+      "users": []
+     },
+     "rhoso-ctlplane": {
+      "active": true,
+      "mode": "nat",
+      "bridge": "virbr0",
+      "address": "192.168.122.1",
+      "users": []
+     },
+     "snolab-net": {
+      "active": false,
+      "mode": "nat",
+      "bridge": "virbr2",
+      "address": "10.17.4.1",
+      "users": []
+     },
+     "snolab1-net": {
+      "active": false,
+      "mode": "nat",
+      "bridge": "virbr3",
+      "address": "10.17.5.1",
+      "users": []
+     }
+    },
+    "vms": {}
+   },
+   "ovs_bridge": true,
+   "ssh": "192.168.8.82"
+  },
+  "192.168.8.84": {
+   "id": "388ac6d86a3646af8cec29c0846caee1",
+   "hostname": "metal-lms-music",
+   "root": true,
+   "os": {
+    "name": "Ubuntu 26.10",
+    "id": "ubuntu",
+    "appliance": "",
+    "family": "apt"
+   },
+   "portable": true,
+   "cpus": 4,
+   "cpu": "Intel(R) Core(TM) i7-4600U CPU @ 2.10GHz",
+   "virtualization": true,
+   "kvm": true,
+   "memory_gib": 11,
+   "available_gib": 8,
+   "lan": {
+    "cidr": "192.168.8.0/24",
+    "address": "192.168.8.84",
+    "nic": "wlp3s0",
+    "bridge": "",
+    "wifi": true,
+    "gateway": "192.168.8.1",
+    "manager": "NetworkManager"
+   },
+   "filesystems": [
+    {
+     "mount": "/",
+     "device": "/dev/dm-0",
+     "type": "ext4",
+     "size_gib": 97,
+     "free_gib": 73,
+     "usb": false
+    },
+    {
+     "mount": "/mnt/4t",
+     "device": "/dev/sdc1",
+     "type": "ext4",
+     "size_gib": 3754,
+     "free_gib": 1384,
+     "usb": true
+    },
+    {
+     "mount": "/mnt/daphile",
+     "device": "/dev/sda",
+     "type": "ext4",
+     "size_gib": 3666,
+     "free_gib": 1228,
+     "usb": true
+    }
+   ],
+   "empty_disks": [],
+   "iommu_groups": 13,
+   "gpus": [
+    {
+     "address": "0000:00:02.0",
+     "vendor": "8086",
+     "device": "0a16",
+     "functions": [
+      "0000:00:02.0"
+     ],
+     "group": [
+      "0000:00:02.0"
+     ],
+     "alone": true,
+     "driver": "i915",
+     "boot_display": true,
+     "root_bus": true,
+     "bar_mib": 256,
+     "name": "VGA compatible controller: Intel Corporation Haswell-ULT Integrated Graphics Controller (rev 0b)"
+    }
+   ],
+   "libvirt": null,
+   "ovs_bridge": false,
+   "ssh": "192.168.8.84",
+   "unused": "a laptop: it leaves, or sleeps"
+  }
+ },
+ "plan": {
+  "place": {
+   "sno-hub": "192.168.8.80",
+   "spoke03": "192.168.8.83",
+   "spoke04": "192.168.8.82"
+  },
+  "gpu": {
+   "sno-hub": {
+    "address": "0000:01:00.0",
+    "devices": [
+     "0000:01:00.0",
+     "0000:01:00.1"
+    ],
+    "name": "VGA compatible controller: NVIDIA Corporation GA104 [GeForce RTX 3070] (rev a1)",
+    "boot_display": false
+   },
+   "spoke04": {
+    "address": "0000:2b:00.0",
+    "devices": [
+     "0000:2b:00.0",
+     "0000:2b:00.1"
+    ],
+    "name": "VGA compatible controller: NVIDIA Corporation GB203 [GeForce RTX 5080] (rev a1)",
+    "boot_display": true
+   }
+  },
+  "need": {
+   "sno-hub": {
+    "memory_gib": 48,
+    "vcpu": 16,
+    "gpu": false,
+    "disk_gib": 220,
+    "gpu_wish": true,
+    "vms": [
+     "sno-hub"
+    ]
+   },
+   "spoke03": {
+    "memory_gib": 96,
+    "disk_gib": 220,
+    "vcpu": 32,
+    "gpu": false,
+    "gpu_wish": false,
+    "vms": [
+     "spoke03-node0"
+    ]
+   },
+   "spoke04": {
+    "memory_gib": 50,
+    "disk_gib": 350,
+    "vcpu": 22,
+    "gpu": true,
+    "gpu_wish": false,
+    "vms": [
+     "spoke04-node0"
+    ]
+   }
+  },
+  "storage": {
+   "192.168.8.83": {
+    "path": "/var/lib/libvirt/images",
+    "free_gib": 648
+   },
+   "192.168.8.82": {
+    "path": "/libvirt-images",
+    "free_gib": 623
+   },
+   "192.168.8.80": {
+    "path": "/var/lib/libvirt/images",
+    "free_gib": 934
+   }
+  },
+  "ip": {
+   "sno-hub": [
+    "192.168.8.41"
+   ],
+   "spoke03": [
+    "192.168.8.42"
+   ],
+   "spoke04": [
+    "192.168.8.43"
+   ]
+  }
+ },
+ "settings": {
+  "192.168.8.83": {
+   "LAB_SUBNET_PREFIX": "192.168.8",
+   "LAB_HOST_IP": "192.168.8.83",
+   "GATEWAY": "192.168.8.1",
+   "LAB_LAN": "192.168.8.0/24",
+   "LAB_NIC": "enp97s0",
+   "LAB_BRIDGE": "br0",
+   "LAB_NET_MANAGER": "NetworkManager",
+   "LAB_POOL_PATH": "/var/lib/libvirt/images",
+   "ISO_DIR": "/var/lib/libvirt/images",
+   "LAB_ROLES": "spoke control",
+   "LAB_DNS": "192.168.8.83",
+   "LAB_RECORDS": "hub-cluster=192.168.8.41 spoke03=192.168.8.42 spoke04=192.168.8.43",
+   "SNO_IP": "192.168.8.41"
+  },
+  "192.168.8.82": {
+   "LAB_SUBNET_PREFIX": "192.168.8",
+   "LAB_HOST_IP": "192.168.8.82",
+   "GATEWAY": "192.168.8.1",
+   "LAB_LAN": "192.168.8.0/24",
+   "LAB_NIC": "enp42s0",
+   "LAB_BRIDGE": "br0",
+   "LAB_NET_MANAGER": "networkd",
+   "LAB_POOL_PATH": "/libvirt-images",
+   "ISO_DIR": "/libvirt-images",
+   "LAB_ROLES": "spoke",
+   "LAB_DNS": "192.168.8.83",
+   "LAB_RECORDS": "hub-cluster=192.168.8.41 spoke03=192.168.8.42 spoke04=192.168.8.43",
+   "SNO_IP": "192.168.8.41",
+   "PCI_PASSTHROUGH": "0000:2b:00.0 0000:2b:00.1",
+   "PCI_PASSTHROUGH_VM": "spoke04-node0"
+  },
+  "192.168.8.80": {
+   "LAB_SUBNET_PREFIX": "192.168.8",
+   "LAB_HOST_IP": "192.168.8.80",
+   "GATEWAY": "192.168.8.1",
+   "LAB_LAN": "192.168.8.0/24",
+   "LAB_NIC": "enp47s0",
+   "LAB_BRIDGE": "br0",
+   "LAB_NET_MANAGER": "NetworkManager",
+   "LAB_POOL_PATH": "/var/lib/libvirt/images",
+   "ISO_DIR": "/var/lib/libvirt/images",
+   "LAB_ROLES": "hub",
+   "LAB_DNS": "192.168.8.80",
+   "LAB_RECORDS": "hub-cluster=192.168.8.41 spoke03=192.168.8.42 spoke04=192.168.8.43",
+   "SNO_IP": "192.168.8.41",
+   "PCI_PASSTHROUGH": "0000:01:00.0 0000:01:00.1",
+   "PCI_PASSTHROUGH_VM": "sno-hub"
+  }
+ }
+}
