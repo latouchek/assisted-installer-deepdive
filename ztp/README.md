@@ -4641,7 +4641,7 @@ S3 of spoke03 serves the three of them. Run on 2026-12-27.
 | Item | Value |
 | --- | --- |
 | GPU host | `192.168.8.82`, Ryzen 9 3900X (24 threads), 60 GiB, Ubuntu 26.04, netplan |
-| spoke04 | SNO, `192.168.8.43`, one NIC, OpenShift 4.22.25, 22 vCPU / 50 GiB (pinned by VFIO), disks 200 + 150 GiB, q35 |
+| spoke04 | SNO, `192.168.8.43`, one NIC, OpenShift 5.0.4, 22 vCPU / 50 GiB (pinned by VFIO), disks 200 + 150 GiB, q35 |
 | Profile | `sno-rhoai-gpu`: LVM Storage, NFD, NVIDIA GPU Operator, OpenShift AI 3.6 (`stable-3.x`: dashboard, workbenches, KServe) |
 | Not on spoke04 | ODF, pipelines, model registry, Gen AI Studio: they stay on spoke03 |
 
@@ -4684,7 +4684,7 @@ that file), install `htpasswd` (`apache2-utils`), then `SUSHY_LISTEN_IP=192.168.
 ### Step 90. The cluster and its profile in Git
 
 [siteconfig/spoke04](siteconfig/spoke04) and [policies/sno-rhoai-gpu.yaml](policies/sno-rhoai-gpu.yaml), merged by a pull
-request. The cluster is installed directly at 4.22.25, so its profile has no update policy.
+request. The cluster is installed directly at 5.0.4, so its profile has no update policy.
 
 | Time after the merge was synced | What |
 | --- | --- |
@@ -4695,8 +4695,9 @@ request. The cluster is installed directly at 4.22.25, so its profile has no upd
 | +56 min | TALM finished the six policies (`ztp-done`) |
 | +57 min | GPU usable, `sno-gpu-driver` really compliant |
 
-**The driver.** On OpenShift 4.22 (RHCOS 9.8) the driver pinned by the GPU Operator works as it is (595.91.07): the override of
-the hub is only for RHCOS 10.
+**The driver.** On OpenShift 5.0 (RHCOS 10.2) the RHEL 9 driver pinned by the GPU Operator CSV fails:
+[clusterpolicy.yaml](policies/source-crs/gpu/clusterpolicy.yaml) uses the same override as the hub
+(`nvcr.io/nvidia/driver` `615.71.10`, which resolves to `-rhel10`, [docs/16](../docs/16-gpu-passthrough.md)).
 
 **A readiness check that lies.** `sno-gpu-driver` was `Compliant` 30 s after its start, with no driver: the `ClusterPolicy`
 says `ready` as long as no node has the label of NFD, that is before NFD has looked at the node. TALM went on to the next wave.

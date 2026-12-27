@@ -8,7 +8,7 @@ metadata:
 spec:
   clusterName: spoke04
   baseDomain: lab.test
-  clusterImageSetNameRef: img4.22.25-x86-64  # installed at its final release: no update policy in its profile
+  clusterImageSetNameRef: img5.0.4-x86-64   # installed at its final release: no update policy in its profile
   pullSecretRef:
     name: pull-secret
   sshPublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEJFM7Q2m/hir2zgnmkkCYZZE0o2LCv43cmIhUO9bU9i"

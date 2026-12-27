@@ -88,7 +88,7 @@ The agent runs commands as root on the lab host, with `KUBECONFIG` pointing at t
 - "What is the state of the ZTP lab? Hub, spokes, Argo CD, policies."
 - "Follow the installation of spoke03 and tell me when its policies are compliant."
 - "spoke03 has been stuck for 20 minutes: find the layer that is blocking and explain why."
-- "Prepare a spoke03 on OpenShift 4.22 with the sno-rhoai profile, show me the diff, and wait for my go
+- "Prepare a spoke03 on OpenShift 5.0 with the sno-rhoai profile, show me the diff, and wait for my go
   before pushing."
 - "Remove spoke03 through Git and clean up the host."
 - "Show me the network of spoke03: bond, active leg, VLANs, and test the VLAN 21 from the host."
