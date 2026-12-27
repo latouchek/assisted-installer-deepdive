@@ -1,0 +1,71 @@
+# Policies for the clusters labelled ztp-profile=sno-rhoai-gpu (spoke04, README part 25): OpenShift 4.22 with LVM Storage,
+# Red Hat OpenShift AI 3.6 (channel stable-3.x) and an NVIDIA GPU. Same rules as sno-rhoai.yaml. Not here: S3 (ODF),
+# this cluster uses the object storage of spoke03; the update of OpenShift, the cluster is installed at 4.22.25.
+apiVersion: policy.open-cluster-management.io/v1
+kind: PolicyGenerator
+metadata:
+  name: sno-rhoai-gpu
+placementBindingDefaults:
+  name: sno-rhoai-gpu-placement-binding
+policyDefaults:
+  namespace: ztp-policies
+  placement:
+    name: sno-rhoai-gpu-placement
+    labelSelector:
+      ztp-profile: sno-rhoai-gpu
+  remediationAction: inform
+  severity: medium
+  complianceType: musthave
+  evaluationInterval:
+    compliant: 10m
+    noncompliant: 10s
+policies:
+  - name: sno-gpu-lvm-operator
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "10"
+    manifests:
+      - path: source-crs/lvm/operator.yaml
+        patches:
+          - apiVersion: operators.coreos.com/v1alpha1
+            kind: Subscription
+            metadata:
+              name: lvms-operator
+              namespace: openshift-lvm-storage
+            spec:
+              channel: stable-4.22
+  - name: sno-gpu-lvm-storage
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "20"
+    manifests:
+      - path: source-crs/lvm/lvmcluster.yaml
+  - name: sno-gpu-operators
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "30"
+    manifests:
+      - path: source-crs/gpu/operators.yaml
+  - name: sno-gpu-driver
+    # NFD labels the node, the GPU Operator builds and loads the driver: ready after ~10 min
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "40"
+    manifests:
+      - path: source-crs/gpu/nfd-instance.yaml
+      - path: source-crs/gpu/clusterpolicy.yaml
+  - name: sno-gpu-rhoai-operator
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "50"
+    manifests:
+      - path: source-crs/rhoai/operator.yaml
+        # 3.6.0, the release of the hub: spoke03 keeps the Early Access of channel beta it was installed with
+        patches:
+          - apiVersion: operators.coreos.com/v1alpha1
+            kind: Subscription
+            metadata:
+              name: rhods-operator
+              namespace: redhat-ods-operator
+            spec:
+              channel: stable-3.x
+  - name: sno-gpu-rhoai-config
+    policyAnnotations:
+      ran.openshift.io/ztp-deploy-wave: "60"
+    manifests:
+      - path: source-crs/rhoai/datasciencecluster-gpu.yaml
