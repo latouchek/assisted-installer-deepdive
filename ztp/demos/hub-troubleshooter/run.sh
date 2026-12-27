@@ -123,9 +123,11 @@ if [ -n "$LURL" ]; then
   $L -n gpu-models get secret model-clients-token -o jsonpath='{.data.token}' | base64 -d \
     | $SP -n "$NS" create secret generic llm-primary --from-file=OPENAI_API_KEY=/dev/stdin --from-literal=ca.crt="$CA" \
         --from-literal=OPENAI_BASE_URL="$LURL/v1" --from-literal=OPENAI_MODEL=qwen3-14b --dry-run=client -o yaml | ssa
+  sed "s/@CLUSTER@/$LLM_SPOKE/g" hub/spoke-monitoring.yaml | $HUB apply -f - | grep -v unchanged || true   # GPU panel
   log "   first model: qwen3-14b on $LLM_SPOKE, backup: qwen3-4b on the hub"
 elif [ "$LLM_SPOKE" = none ]; then
   $SP -n "$NS" delete secret llm-primary --ignore-not-found >/dev/null
+  for c in $CLUSTERS; do $HUB -n "$c" delete manifestwork hub-troubleshooter-monitoring --ignore-not-found >/dev/null; done
   log "   only model: qwen3-4b on the hub"
 else
   log "   WARNING: qwen3-14b of $LLM_SPOKE not found: its connection is left as it is, the model of the hub is the backup"

@@ -1,0 +1,23 @@
+# The GPU panel follows the model that answers (README Step 93): the metrics of the cluster of the first model, through its Thanos
+# querier. run.sh applies it on the hub for LLM_SPOKE only, @CLUSTER@ replaced: ACM binds, on that cluster, the read-only role
+# cluster-monitoring-view to the ManagedServiceAccount of spoke-access.yaml.
+apiVersion: work.open-cluster-management.io/v1
+kind: ManifestWork
+metadata:
+  name: hub-troubleshooter-monitoring
+  namespace: @CLUSTER@
+spec:
+  workload:
+    manifests:
+      - apiVersion: rbac.authorization.k8s.io/v1
+        kind: ClusterRoleBinding
+        metadata:
+          name: hub-troubleshooter-monitoring-view
+        roleRef:
+          apiGroup: rbac.authorization.k8s.io
+          kind: ClusterRole
+          name: cluster-monitoring-view
+        subjects:
+          - kind: ServiceAccount
+            name: hub-troubleshooter
+            namespace: open-cluster-management-agent-addon

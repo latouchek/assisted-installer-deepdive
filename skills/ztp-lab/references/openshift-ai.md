@@ -140,6 +140,8 @@ them. **An agent never approves a proposal for the user** and never calls `/api/
 first by run.sh with `kube/config-<spoke>`; the ACM work agent may not write it). To add an action: `ACTION_HELP`, `prepare`,
 `execute` in `app.py`, its RBAC **and** its admission policy, `test_actions.py`; keep `PROTECTED` equal to the two policies.
 
+The GPU panel shows the GPU of the model that answers (`in_use` in `app.py`, README Step 93), spoke04 or the hub.
+
 Live vLLM metrics (README Step 86): the app reads vLLM /metrics every 2 s through the relay (`/api/gpu/live`, last hour in
 memory): KV cache, requests, tokens/s; Prometheus scrapes every 30 s and misses requests of a few seconds. KV cache low is
 normal: a request is ~2k prompt tokens of 18,128, prefix caching shares identical prompts (79 % hits). After 8 tool rounds
