@@ -206,6 +206,11 @@ metadata:
   name: argocd-access-hub
   namespace: openshift-gitops
 spec:
+  # At a boot of the hub, ACM marks local-cluster unavailable for a moment: without these tolerations the Placement drops
+  # it, and the policies delete and recreate the access of Argo CD to the clusters
+  tolerations:
+    - {key: cluster.open-cluster-management.io/unreachable, operator: Exists}
+    - {key: cluster.open-cluster-management.io/unavailable, operator: Exists}
   predicates:
     - requiredClusterSelector:
         labelSelector:
