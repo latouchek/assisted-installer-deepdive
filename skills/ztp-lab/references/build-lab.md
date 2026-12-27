@@ -83,6 +83,7 @@ flowchart TD
 | Order that matters | Why |
 | --- | --- |
 | Machines and Secrets (4) before Argo CD (5) | `bootstrap-gitops.sh` starts every cluster of `siteconfig/kustomization.yaml` at once; a missing VM or Secret becomes a BMC error |
+| `setup-sushy.sh` after every creation of a VM, on the host of that VM | A new VM has a new UUID, the BMC answers HTTP 500 with the old one. `SUSHY_LISTEN_IP=<address of that host> lab/setup-sushy.sh <vm>`; it writes `/etc/sushy` and restarts sushy-tools: ask for it together with the go of stage 4, not in the middle |
 | spoke03 and spoke04 at the same time | Two hosts: no competition for memory. Never two spokes on the spokes host |
 | S3 of spoke03 before the model of spoke04 | The model is read from it. spoke03 installed again = new CA: `references/gpu-spoke.md`, 9 |
 | Both models before the troubleshooter | Its `run.sh` reads their URL and token |
