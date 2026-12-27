@@ -76,11 +76,11 @@ s,b=post({**U,**X,"Origin":"http://127.0.0.1:18099"}); check('http approved',s==
 os.remove(T+'/tok'); check('read only without token',post({**U,**X})[0]==403 and app.run_tool('propose_action',{}).startswith('Unknown') and 'cannot change anything' in app.system_prompt())
 # the model claims a proposal: reminded one time, then the code tells the truth
 real=app.llm_stream; asked=[]; forces=[]
-def script(*turns):
+def script(*turns,q="Restart the pod web in t"):
     turns=list(turns); asked.clear(); forces.clear()
     def stream(messages,tools=None,force=""): asked.append(messages[-1]["content"]); forces.append(force); yield {"choices":[{"delta":turns.pop(0)}]}
     app.llm_stream=stream; ev=[]; reset(); app.actions_enabled=lambda: True
-    app.run({"mode":"ask","question":"Restart the pod web in t"},ev.append,"alice"); return "".join(e["text"] for e in ev if e["type"]=="token"),[e for e in ev if e["type"]=="action"]
+    app.run({"mode":"ask","question":q},ev.append,"alice"); return "".join(e["text"] for e in ev if e["type"]=="token"),[e for e in ev if e["type"]=="action"]
 call={"tool_calls":[{"index":0,"id":"1","function":{"name":"propose_action","arguments":'{"action":"restart_pod","namespace":"t","name":"web","reason":"asked"}'}}]}
 txt,cards=script({"content":"[Action proposed] Restarting web"},call); check('false claim, then a real card',forces==['','propose_action'] and len(cards)==1 and len(asked)==2 and 'Nothing has changed yet' in txt and not writes)
 txt,cards=script({"content":"I will propose the restart."},{"content":"[Action proposed]"}); check('false claim twice, corrected',not cards and len(asked)==2 and txt.endswith('No action was proposed and nothing has changed.**'))
@@ -89,5 +89,37 @@ look={"tool_calls":[{"index":0,"id":"0","function":{"name":"find_pods","argument
 txt,cards=script(look,{"content":"It is healthy, no need to restart it."},call); check('restart of a healthy pod is the choice of the operator',len(cards)==1 and len(asked)==3)
 check('restart request or question',all(app.RESTART_RE.search(q) for q in ('Restart the pod x','Can you restart x?','Redémarre x')) and not any(app.RESTART_RE.search(q) for q in ('Why did the pod restart?','Which pods restarted today?')))
 check('claims seen',all(app.CLAIM_RE.search(q) for q in ('**Action Proposal**','[proposed action] x','I will now propose x')) and not app.CLAIM_RE.search('no action can be proposed'))
+txt,cards=script({"content":"There is one problem. To identify it, I will check the list of problem pods."},look,{"content":"It is t/web-abc-2."},q="What is wrong?"); check('a check only announced is done',txt.endswith('web-abc-2.') and len(asked)==3)
+txt,cards=script({"content":"I will check the pods."},{"content":"I will check the pods."},q="What is wrong?"); check('pushed one time only',len(asked)==2)
+check('promise or not',not any(app.PROMISE_RE.search(q) for q in ('All is healthy.','Do you want me to check the logs?','I will check it if you want?','I checked the pods: none.')))
+check('problem pods are named','t/web-abc-2 (Failed)' in app.named([W["b"]]) and app.named([])=='0')
 app.llm_stream=real
+# two models: the first one, then the backup, only while nothing was received
+calls=[]
+def models(first,after=0):
+    app.DOWN.clear(); calls.clear()
+    app.BACKENDS=[{"url":"http://a/v1","model":"big","where":"sp4","extra":{},"timeout":1,"ctx":None,"key":lambda:"k"},{"url":"http://b/v1","model":"small","where":"the hub","extra":{},"timeout":1,"ctx":None,"key":lambda:"k"}]
+    def pr(b,timeout=4):
+        if first=="off": raise urllib.error.URLError("no route")
+        return [b["model"]]
+    def call(b,*a):
+        calls.append(b["model"])
+        if b["model"]=="big":
+            if first in (503,400): raise urllib.error.HTTPError("u",first,"x",{},io.BytesIO(b""))
+            yield {"n":"big"}
+            if first=="cut": raise TimeoutError("cut")
+        else: yield {"n":"small"}
+    app.probe,app.llm_call=pr,call; ev=[]; app.CTX.emit=ev.append; app.CTX.models=[]; return ev
+def ask():
+    with contextlib.redirect_stdout(io.StringIO()): return [c["n"] for c in app.llm_stream([])]
+def fails(k):
+    try: ask(); return False
+    except k: return True
+ev=models("ok"); check('first model answers',ask()==["big"] and not ev and app.CTX.models==["big on the GPU of sp4"])
+ev=models("off"); check('first model off: backup, said in the page',ask()==["small"] and ev[0]["type"]=="note" and calls==["small"])
+check('not asked again for a while',ask()==["small"] and "http://a/v1" in app.DOWN); app.DOWN["http://a/v1"]=(0,""); app.probe=lambda b,timeout=4:["big"]; check('asked again later',ask()==["big"] and not app.DOWN)
+models(503); check('503: backup',ask()==["small"] and calls==["big","small"]); models(400); check('400: no second try',fails(urllib.error.HTTPError) and calls==["big"])
+models("cut"); check('cut in the middle: no mix of two answers',fails(TimeoutError) and calls==["big"])
+app.kget=lambda path,params=None,raw=False,**k: "line "+params["container"] if raw else {"spec":{"containers":[{"name":"main"}],"initContainers":[{"name":"init"}]}}
+r=app.pod_logs("t","p","guess"); check('wrong container name: the names and the log',"the containers are: main, init" in r and "line main" in r); check('init container allowed',"line init" in app.pod_logs("t","p","init"))
 print(n,'checks')

@@ -38,7 +38,14 @@ spec:
             - {name: ACTIONS_TOKEN_FILE, value: /var/run/hub-actions/token}   # absent: the app is read only
             - {name: HUB_CA_FILE, value: /etc/hub-api-ca/hub-api-ca.crt}
             - {name: OPENAI_API_KEY_FILE, value: /var/run/model/OPENAI_API_KEY}
-            - name: OPENAI_BASE_URL
+            - {name: LLM_PRIMARY_WHERE, value: spoke04}      # asked first; its Secret is absent: only the model of the hub
+            - {name: LLM_PRIMARY_KEY_FILE, value: /var/run/model-primary/OPENAI_API_KEY}
+            - {name: LLM_PRIMARY_CA_FILE, value: /var/run/model-primary/ca.crt}
+            - name: LLM_PRIMARY_URL
+              valueFrom: {secretKeyRef: {name: llm-primary, key: OPENAI_BASE_URL, optional: true}}
+            - name: LLM_PRIMARY_MODEL
+              valueFrom: {secretKeyRef: {name: llm-primary, key: OPENAI_MODEL, optional: true}}
+            - name: OPENAI_BASE_URL                         # the backup, and the metrics of the GPU panel
               valueFrom: {secretKeyRef: {name: hub-qwen3-4b, key: OPENAI_BASE_URL}}
             - name: OPENAI_MODEL
               valueFrom: {secretKeyRef: {name: hub-qwen3-4b, key: OPENAI_MODEL}}
@@ -53,6 +60,7 @@ spec:
             - {name: hub-actions-token, mountPath: /var/run/hub-actions, readOnly: true}
             - {name: hub-api-ca, mountPath: /etc/hub-api-ca, readOnly: true}
             - {name: model-token, mountPath: /var/run/model, readOnly: true}
+            - {name: model-primary, mountPath: /var/run/model-primary, readOnly: true}
           resources:
             requests: {cpu: 50m, memory: 96Mi}
             limits: {cpu: "1", memory: 512Mi}
@@ -97,6 +105,8 @@ spec:
           secret: {secretName: hub-api-actions, optional: true}
         - name: model-token
           secret: {secretName: hub-qwen3-4b, items: [{key: OPENAI_API_KEY, path: OPENAI_API_KEY}]}
+        - name: model-primary
+          secret: {secretName: llm-primary, optional: true}
         - name: tls
           secret: {secretName: hub-troubleshooter-tls}
         - name: cookie

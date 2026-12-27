@@ -1,7 +1,7 @@
 ---
 name: assisted-installer-lab
 description: "Deploy, check and destroy OpenShift clusters on a local KVM lab with a podman Assisted Installer and its REST API: Single Node OpenShift or a compact 3-node cluster, operators at install time or day 2, OpenShift AI with S3 object storage (ODF MCG on SNO, full ODF on the compact cluster), disconnected (air-gapped) installations from a mirror registry. Use when asked to deploy/redeploy/destroy an SNO or compact cluster, install an operator, set up OpenShift AI or S3, show or run the Assisted Installer API calls by hand, or debug an installation."
-version: 2.15.0
+version: 2.16.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -69,6 +69,28 @@ nohup bash -c 'scripts/deploy-sno-ai.sh; echo EXIT=$?' > deploy.log 2>&1 &
 tail -3 deploy.log                                   # every 1-2 min; done when EXIT=<code> shows up (0 = OK)
 pgrep -af 'deploy-cluster|day2.sh|mcg-s3-install'    # is it still running?
 ```
+
+## Start here: the graph of every task
+
+```mermaid
+flowchart TD
+  A{Task} -->|spokes, ZTP, OpenShift AI on a spoke| Z[Skill ztp-lab]
+  A -->|state of the lab| L[ztp/scripts/lab-health.sh, then scripts/status.sh]
+  A -->|deploy| P[0: scripts/preflight.sh]
+  P -->|KO: fix it, again| P
+  P -->|0 KO| D[2: one scripts/deploy-*.sh, detached] --> C[3: scripts/status.sh]
+  C -->|problem left| Y[scripts/day2.sh, or docs/troubleshooting.md] --> C
+  A -->|operator| O[4: scripts/install-operator.sh]
+  A -->|destroy| X[6: --dry-run, show, agreement, then -y]
+  A -->|GPU| G[9: scripts/host-pci-passthrough.sh]
+```
+
+- **Do not write what exists**: a deployment, a wait, an operator, an S3 or a GPU already has its script in `scripts/`
+  (table of procedure 2, then `ls scripts`). A script that fails is repaired in the repository, not replaced by hand.
+- **Every loop ends**: repeat a check only after something changed. The same failure twice after the same fix, or three
+  rounds: stop, report what was tried, ask.
+- **Keep the lesson**: a new problem goes to `docs/troubleshooting.md`, or better into `scripts/preflight.sh` when a machine
+  can see it, in the same PR; then `skills/check-skills.sh`.
 
 ## Procedures
 

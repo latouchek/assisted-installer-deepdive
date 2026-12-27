@@ -1,7 +1,7 @@
 ---
 name: ztp-lab
 description: "GitOps ZTP lab: install, configure, debug and remove OpenShift spokes from a SNO hub (ACM, SiteConfig, TALM, Argo CD), and use OpenShift AI on them."
-version: 3.6.0
+version: 4.0.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -22,8 +22,8 @@ hub exists.
 ## When to Use
 Load this skill when the user asks to:
 - know the state of the ZTP lab (hub, spokes, Argo CD, policies, workspaces);
-- prepare the ZTP hub, add, replace or remove a spoke (single node or the three-node hci01), connected or
-  disconnected, with OpenShift or OKD;
+- prepare the ZTP hub, add, replace or remove a spoke (single node, with its own GPU, or the three-node hci01),
+  connected or disconnected, with OpenShift or OKD;
 - change a spoke's version, configuration (policies, TALM waves) or network (bond, VLAN), or its role;
 - follow or debug a ZTP installation;
 - deploy workloads from Git, or use OpenShift AI on a spoke: projects, connections, workbenches, RAG, the
@@ -45,15 +45,6 @@ The hub itself (deploying the SNO) is the skill `assisted-installer-lab`.
 5. **Never edit the `status` of a resource**, never patch a policy to make it compliant: fix the cause or report.
 6. **The remote LLM is shared**: a few requests, one after the other, no load test; never connect to its machine.
 
-**Source of truth = the repo** (`ztp/README.md`, `ztp/scripts/`, `ztp/hub/`, `ztp/siteconfig/`, `ztp/policies/`,
-`ztp/lab/`). This skill orchestrates them; do not rewrite them unless you have to. `REPO_DIR` = the directory
-two levels above this file after resolving symlinks; the ZTP files are in `$REPO_DIR/ztp`:
-```bash
-REPO_DIR=$(cd "$(dirname "$(readlink -f <path of this SKILL.md>)")/../.." && pwd)
-ZTP_DIR=$REPO_DIR/ztp
-export KUBECONFIG=$REPO_DIR/kube/config-hub-cluster     # the hub
-```
-Run everything from `$ZTP_DIR`, as root (the paths below, `scripts/`, `siteconfig/`, `policies/`, are relative to it).
 7. **Read the guides by part, never whole.** `ztp/README.md` is ~68,000 tokens, more than the context of some
    models: find the part with `grep -n '^## \|^### Step' $ZTP_DIR/README.md`, then read its lines with
    `sed -n '<from>,<to>p' $ZTP_DIR/README.md`. The same for the long files of `docs/`.
@@ -68,10 +59,66 @@ export KUBECONFIG=$REPO_DIR/kube/config-hub-cluster     # the hub
 ```
 Run everything from `$ZTP_DIR`, as root (the paths below, `scripts/`, `siteconfig/`, `policies/`, are relative to it).
 
-## How this skill is organised
+## Start here: the graph of every task
 
-This file holds what every task needs: the hard rules, the constants, the state of the lab and the index below.
-The procedures are in `references/`: open the one of the task before acting, with
+```mermaid
+flowchart TD
+  A[Task] --> B[scripts/lab-health.sh]
+  B -->|KO| R[Loop 1: repair] --> B
+  B -->|0 KO| C{In the table below?}
+  C -->|yes| D[Open that one reference, run its scripts]
+  C -->|no| E[grep the parts of ztp/README.md, then ls scripts demos]
+  E -->|found| D
+  E -->|not found| F[Say so to the user, propose a plan, wait for the agreement]
+  D --> G{Changes Git?}
+  G -->|yes| H[Loop 2: change] --> V
+  G -->|no| V[Prove it on the cluster itself, then lab-health.sh]
+  F --> G
+  V -->|not proven| R
+  V -->|proven| L[Loop 4: keep the lesson] --> Z[Report: numbers, what was not checked]
+```
+
+**Do not write what exists.** Before a command of more than a line, a polling loop or a manifest, look here:
+
+| You are about to | Use |
+| --- | --- |
+| check hosts, VMs, clusters, GPUs, models one by one | `scripts/lab-health.sh`; one spoke in detail: `scripts/status.sh <spoke>` |
+| write the files of a new spoke | `scripts/new-spoke.sh <spoke> --ip ... --host ... [--gpu ...]` (one NIC, copied from spoke04) |
+| check the files, addresses, DNS, BMC of a new spoke | `scripts/spoke-preflight.py <spoke>` |
+| poll an installation | `scripts/spoke-wait.sh <spoke>`, in the background: it always ends (0 done, 1 failed, 2 stalled) |
+| install the PolicyGenerator plugin, render policies | `scripts/render-policies.sh [--check]` |
+| write a ClusterGroupUpgrade | `scripts/apply-policies.sh <spoke>` (shows), `--yes` (applies, waits) |
+| create a bucket, install ODF on another cluster | `scripts/shared-s3.sh <cluster> <project>` |
+| read the kubeconfig or password of a new spoke | `scripts/spoke-credentials.sh <spoke>` |
+| create the Secrets of a spoke | `scripts/create-spoke-secrets.sh <spoke>` |
+| prepare a host for a GPU, put it on the LAN | `../scripts/host-pci-passthrough.sh`, `../terraform/network/lan-bridge.sh` (NetworkManager) or `../terraform/network/lan-bridge-netplan.sh` (Ubuntu) |
+| write an InferenceService, a vLLM runtime, a copy job to S3 | `demos/spoke-gpu-model/run.sh <spoke>` (GPU), `demos/model-serving` (CPU, any source) |
+| write an assistant for the clusters | `demos/hub-troubleshooter/run.sh <spoke>` |
+| create a project, a connection, a workbench | `scripts/rhoai-project.sh <spoke> [project]`; a user's workspace: `references/waas.md` |
+
+A script that fails is repaired in the repository (branch, PR), not replaced by commands typed by hand.
+
+## The loops (each one has an end)
+
+A loop repeats only when something changed since the last round. **The same check failing twice after the same fix, or
+three rounds in all: stop, report what was tried and what was seen, ask.** Never widen a fix to get out of a loop.
+
+1. **Repair**: `scripts/lab-health.sh` → the first `KO` → its `fix:` or README part 14 → agreement of the user (rule 3) →
+   fix → `scripts/lab-health.sh`. A `started ... min ago` is not a round: wait, most boots settle within 15 min.
+2. **Change**: edit on a branch → `scripts/render-policies.sh --check` (policies) or `scripts/spoke-preflight.py <spoke>`
+   (spokes) → until 0 KO → PR, the user merges → refresh Argo CD → `scripts/apply-policies.sh <spoke>` if it was already installed → check
+   on the cluster. Then the local `main`:
+   `git -C $REPO_DIR pull --ff-only origin main` (from a worktree, ask the user to run it).
+3. **Wait**: `scripts/spoke-wait.sh` or the `run.sh` of a demo, in the background; do something else, act on the exit code.
+4. **Keep the lesson**: a problem that cost time and is not in the repository → a check in a script if a machine can see
+   it, otherwise a line in the troubleshooting table of the README part → `../skills/check-skills.sh` → same PR.
+
+For an application that uses a model: offline tests → deploy → ask it real questions whose answer you know → a wrong
+answer is first a missing fact: fix the tool, then the code, the prompt last → again.
+
+## Index of the procedures
+
+This file holds what every task needs. The procedures are in `references/`: open the one of the task before acting, with
 `skill_view(name="ztp-lab", file_path="references/<file>")`, or read
 `$REPO_DIR/skills/ztp-lab/references/<file>` if your agent has no `skill_view`. Open only the one you need.
 
@@ -79,6 +126,7 @@ The procedures are in `references/`: open the one of the task before acting, wit
 | --- | --- | --- |
 | Prepare the hub (once), disconnected lab, the lab with OKD | 1, 1b, 1c | `references/hub-variants.md` |
 | Add, remove or replace a spoke; the hyperconverged cluster hci01; change the role of a cluster | 2, 3, 1d, 1e | `references/spokes.md` |
+| A spoke with its own GPU on another host, the shared S3, a model on that GPU, which model an application should use | 2b, 9, 9b, 9c | `references/gpu-spoke.md` |
 | Configuration of a spoke (policies, TALM, versions), its network (bond, VLAN) | 4, network | `references/configuration.md` |
 | Debug an installation: the first layer that is not done | 5 | `references/debug.md` |
 | Workloads from Git (ApplicationSets, Placements) | 6 | `references/workloads.md` |
@@ -98,14 +146,10 @@ The procedures are in `references/`: open the one of the task before acting, wit
 | Credentials | hub: `/opt/assisted-installer-deepdive/kube/config-hub-cluster`, `.../credentials/pwd-hub-cluster`; spokes, same place and names: `kube/config-<spoke>`, `credentials/pwd-<spoke>`, written by `scripts/spoke-credentials.sh <spoke>` from the Secrets `<spoke>-admin-kubeconfig` / `<spoke>-admin-password` of the hub (run it after each install, `--remove` after a removal). Never print the passwords |
 | Memory | the spokes host (128 GiB) runs the spokes only: **one spoke at a time** at 32 vCPU / 96 GiB; stop Ollama (`systemctl stop ollama`) before installing a spoke, after asking. The hub host (93 GiB) runs the hub | The 3 hci01 nodes take 120 GiB: they only fit with KSM on (`grep . /sys/kernel/mm/ksm/{run,pages_sharing}`, ~8.5 GiB saved per node); no other spoke at the same time; a host OOM kills a node VM (`journalctl -k | grep -i 'out of memory'`): `virsh start` it, Ceph recovers by itself |
 
-## Long steps: detached, polled
+## Long steps
 
-A spoke takes ~45 min to install and ~10 min for its policies. Never `sleep` for minutes; poll with short
-commands:
-```bash
-scripts/status.sh <spoke>                 # one block per layer: Argo CD, ClusterInstance, BMH, Agent, ACI, ManagedCluster, CGU, policies
-```
-Normal plateaus: BareMetalHost `inspecting` ~7 min; AgentClusterInstall `finalizing 80%` up to 25 min.
+A spoke takes ~50 min to install and 5 to 10 min for its policies: `scripts/spoke-wait.sh <spoke>` in the background
+(loop 3). Normal plateaus: BareMetalHost `inspecting` ~8 min; AgentClusterInstall `finalizing 80%` up to 28 min.
 
 ## 0. State of the lab (always first)
 ```bash
@@ -139,7 +183,7 @@ If the hub is missing: deploy it on the hub host with the skill `assisted-instal
 
 ## Other rules
 - A policy `Compliant` is not the end: check the spoke itself (nodes, ClusterVersion, DSC, StorageCluster).
-- Do not create a second spoke while one is running unless the user agrees (memory of the spokes host).
+- No second spoke on the spokes host while one runs unless the user agrees (memory); another host is another matter.
 - Secrets are created by `scripts/create-spoke-secrets.sh`, never stored in `siteconfig/`.
 
 ## References (in the repo)
@@ -152,6 +196,7 @@ If the hub is missing: deploy it on the hub host with the skill `assisted-instal
   secondary NIC), 10 (workloads from Git, external model, OpenShift AI through the API),
   11 (RAG application), 12 (monitor and debug), 13 (living with Git), 14 (troubleshooting), 15 (this skill),
   16 (two hosts, ports between hub and spoke), 17 (disconnected lab; deepdive `docs/14-disconnected.md`), 18 (the same lab with OKD), 19 (hyperconverged cluster hci01), 20 (change the role of a cluster: hci01 to OpenShift AI), 21 (OpenShift AI workbenches in action, videos), 22 (Workspace as a Service: Git and API), 23 (any model, any
-  source: model serving by a pipeline, the dashboard and Git); the table "The scenarios of this lab" at the top lists them with what each teaches;
+  source: model serving by a pipeline, the dashboard and Git), 24 (a model on the GPU of the hub, the troubleshooter),
+  25 (spoke04: a spoke with its own GPU, one S3 for all); the table "The scenarios of this lab" at the top lists them with what each teaches;
   workloads/ = the third layer (parts 10, 11)
 - `skills/ztp-lab/README.md` user guide of this skill

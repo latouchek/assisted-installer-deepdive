@@ -5,6 +5,21 @@ no secret printed, ask before destroying, never claim a check you did not run. P
 `KUBECONFIG` is the hub (`SKILL.md`, "Source of truth").
 
 ### 5. Debug (README part 12): find the first layer that is not done
+```mermaid
+flowchart TD
+  S[spoke-wait.sh or status.sh names the first layer that is not done] --> A{Already in README part 14, or in the table of its part?}
+  A -->|yes| F[Its fix] --> C[status.sh]
+  A -->|no| L[Read that layer only, table below: conditions, then events, then logs]
+  L --> H[One hypothesis, one check that can prove it wrong]
+  H -->|wrong| L
+  H -->|holds| F
+  C -->|this layer done| N[Next layer, or the end]
+  C -->|same error twice, or 3 rounds| X[Stop: report, ask]
+```
+
+Do not look at a layer below while the one above is not done. An error that repairs itself (an image pull, an API timeout
+at boot, a webhook of an operator that starts) is not a round: wait for the limit of `scripts/spoke-wait.sh`.
+
 | Layer | Look at |
 | --- | --- |
 | Argo CD | `.status.sync`, `.status.conditions`, `.status.operationState.syncResult.resources` of the Application |
@@ -14,3 +29,11 @@ no secret printed, ask before destroying, never claim a check you did not run. P
 | ACM | ManagedCluster conditions, `oc get managedclusteraddon -n <spoke>` |
 | TALM / policies | `oc -n ztp-install get cgu <spoke> -o json | jq .status`; `.status.details` of the policy in the namespace `<spoke>`; `configurationpolicies` and `config-policy-controller` logs on the spoke |
 Known problems: README part 14.
+
+| Seen before | Meaning |
+| --- | --- |
+| Policy `Compliant` and nothing works | The policy checks the object, not its effect. Add the effect to the policy (`policies/source-crs/gpu/gpu-allocatable.yaml`: the GPU in the status of the node) |
+| `Host couldn't synchronize with any NTP server` | One minute after the boot of the discovery ISO: normal |
+| `ErrImagePull ... tls: bad record MAC` | One damaged download: the kubelet retries. Again and again on one host: its memory |
+| BMH `registration error`, `NotFound` | `lab/setup-sushy.sh` was run with a shorter list of VMs: it replaces the list |
+| The new policy of an installed spoke stays `NonCompliant` | TALM enforces at the installation only: a ClusterGroupUpgrade (`references/configuration.md`) |

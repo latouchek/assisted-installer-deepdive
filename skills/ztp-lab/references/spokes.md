@@ -8,22 +8,50 @@ no secret printed, ask before destroying, never claim a check you did not run. P
 | --- | --- |
 | Hyperconverged cluster | `hci01` (README parts 19-20; removed in part 21, commented out in `siteconfig/kustomization.yaml`, VMs destroyed; spoke03 is back): OpenShift 4.22.22, 3 nodes `hci01-node{0,1,2}` of 16 vCPU (12 in part 19) / 40 GiB on the spokes host, `192.168.8.31-33`, API VIP `.30`, Ingress VIP `.34`; NICs `ens3` LAN, `ens4` trunk `vlan-all` (bridge `br-trunk`, OVN localnet `trunk`), `ens5` `192.168.122.31-33`; `vdb` 100 GiB = Ceph OSD. Since part 20: labels `ztp-profile=hci-ai`, `ztp-network=hci-trunk`: ODF Ceph + OpenShift AI 3.6 (dashboard `https://rh-ai.apps.hci01.lab.test`, project `demo-ai`), registry on CephFS, no OpenShift Virtualization (part 19 had `ztp-profile=hci`, `ztp-workloads=vm-demo`, VM `fedora-vlan22` on VLAN 22). Credentials `kube/config-hci01`, `credentials/pwd-hci01`. Needs KSM on the spokes host (`lab/ksm-lab.conf`) |
 
+```mermaid
+flowchart TD
+  A{What is asked?} -->|a new cluster| B{Where does its VM run?}
+  B -->|spokes host .83| M{Memory free? one spoke at a time}
+  M -->|no| X[Ask: replace the running spoke, procedure 3]
+  M -->|yes| P2[Procedure 2]
+  B -->|another host, or a GPU| G[references/gpu-spoke.md 2b, then 2]
+  A -->|three nodes, ODF Ceph, VMs| H[Procedure 1d]
+  A -->|remove, replace| R[Procedure 3]
+  A -->|same cluster, other role| E[Procedure 1e: no reinstallation]
+```
+
 ### 2. Add a spoke (README parts 4, 5, 8)
-1. VM: `terraform -chdir=lab/terraform/spoke workspace select -or-create <spoke>` then
-   `apply -var-file=<spoke>.tfvars` (spoke01 = workspace `default`, no tfvars). Expected `shut off`.
-   More NICs: `extra_nics` in the tfvars (`spoke03.tfvars`: trunk legs with `port_group = "vlan-all"`, a NIC
-   on `rhoso-ctlplane`); `virsh domiflist <vm>` gives their order (= `ens3`, `ens4`... in the guest) and MACs,
-   which must match `interfaces` in `siteconfig/<spoke>/network.yaml`.
-2. BMC: `lab/setup-sushy.sh <vm-name>` (only the listed VMs are allowed: list every spoke VM that must stay
-   drivable). DNS: `cp lab/dnsmasq-<spoke>.conf /etc/dnsmasq.d/ztp-<spoke>.conf && systemctl restart dnsmasq`
-   (host file: ask first unless the user asked for the spoke).
-3. Secrets: `scripts/create-spoke-secrets.sh <spoke>`.
-4. Git: folder `siteconfig/<spoke>/` (namespace, ClusterInstance, network.yaml with the MACs and addresses), release in `siteconfig/clusterimagesets.yaml`,
-   line in `siteconfig/kustomization.yaml`; profile label `ztp-profile` matching a generator of `policies/`.
-   Render before committing: `oc kustomize siteconfig`.
-5. Commit and push **only with the user's agreement** (public repo, branch + PR, the user merges; author
-   from the local git config, no AI attribution). Then refresh:
+
+```mermaid
+flowchart LR
+  F[Files on a branch] --> V[VM, BMC, DNS, Secrets] --> P[spoke-preflight.py]
+  P -->|KO: do its fix| P
+  P -->|0 KO| M[PR, the user merges, refresh] --> W[spoke-wait.sh in the background]
+  W -->|1 or 2| D[debug.md at the layer it names] --> W
+  W -->|0| C[spoke-credentials.sh, then the cluster itself]
+```
+
+1. **Files**, on a branch. One NIC: `scripts/new-spoke.sh <spoke> --ip <ip> --host <host> [--gpu <pci>,<pci>]` writes them all but
+   the line of `siteconfig/kustomization.yaml`. Bond, VLAN, four NICs: copy `spoke03` by hand. The files:
+   `siteconfig/<spoke>/` (namespace, ClusterInstance, network.yaml), `lab/terraform/spoke/<spoke>.tfvars`,
+   `lab/dnsmasq-<spoke>.conf`, the release in `siteconfig/clusterimagesets.yaml`, the line in `siteconfig/kustomization.yaml`;
+   label `ztp-profile` = a generator of `policies/`. Install at the release you want to keep: no update to run afterwards.
+   NIC names: `enp1s0`... on a q35 VM (GPU), `ens3`... on the others.
+2. **VM**: `terraform -chdir=lab/terraform/spoke workspace select -or-create <spoke>` then `apply -var-file=<spoke>.tfvars`
+   (spoke01 = workspace `default`, no tfvars). Expected `shut off`. The Terraform state is in the main
+   checkout: from a worktree, `terraform -chdir=/opt/assisted-installer-deepdive/ztp/lab/terraform/spoke ... -var-file=<absolute path>`,
+   and `terraform plan` first: it must only add. More NICs: `extra_nics` (`spoke03.tfvars`); `virsh domiflist <vm>` gives their order and MACs.
+3. **BMC**: `lab/setup-sushy.sh <vm-name>...` (only the listed VMs are allowed: name every spoke VM that must stay
+   drivable). **DNS**: `cp lab/dnsmasq-<spoke>.conf /etc/dnsmasq.d/ztp-<spoke>.conf && systemctl restart dnsmasq`
+   (host file: ask first unless the user asked for the spoke). **Secrets**: `scripts/create-spoke-secrets.sh <spoke>`.
+4. **Preflight loop**: `scripts/spoke-preflight.py <spoke>` until 0 KO; policies changed: `scripts/render-policies.sh --check`.
+5. **PR** (hard rule 1; public repo). After the merge:
    `oc -n openshift-gitops annotate applications.argoproj.io clusters policies argocd.argoproj.io/refresh=normal --overwrite`.
+6. **Wait**: `scripts/spoke-wait.sh <spoke>` in the background. Exit 0: `scripts/spoke-credentials.sh <spoke>` (not before:
+   the admin password does not exist until the installation is complete), then the cluster itself:
+   `oc --kubeconfig $REPO_DIR/kube/config-<spoke> get nodes,clusterversion,clusteroperators,datasciencecluster`, and
+   `scripts/lab-health.sh`. `installer-*` pods in `Error` are leftovers.
+7. The troubleshooter does not see a new spoke until `demos/hub-troubleshooter/run.sh spoke03` is run again.
 
 ### 3. Remove or replace a spoke (README part 8)
 1. Comment its line in `siteconfig/kustomization.yaml` on a branch, PR (hard rule 1); after the merge, refresh Argo CD.
@@ -33,9 +61,6 @@ no secret printed, ask before destroying, never claim a check you did not run. P
    then `destroy`; remove `/etc/dnsmasq.d/ztp-<spoke>.conf`; delete the ISO copy
    `virsh vol-list default | grep boot-` (name ends with the UUID of the VM). Ask before destroying unless asked.
 3. Replacing = removal commit, then add the new spoke (procedure 2). One spoke at a time (memory).
-
-After `ztp-done`, store the credentials: `scripts/spoke-credentials.sh <spoke>`, then check the spoke itself with
-`oc --kubeconfig /opt/assisted-installer-deepdive/kube/config-<spoke> get nodes,clusterversion,datasciencecluster`.
 
 ### 1d. Hyperconverged cluster hci01 (README part 19)
 Three nodes, ODF Ceph on local disks, OpenShift Virtualization, VMs on the trunk. In order:
