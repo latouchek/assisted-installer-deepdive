@@ -1,6 +1,6 @@
-# ClusterPolicy of the NVIDIA GPU Operator for OpenShift 4.22 (RHCOS 9.8): manifests/gpu/clusterpolicy.yaml of the hub
-# without its driver image. The CSV pins a RHEL 9.8 driver, which fits this RHCOS; only OpenShift 5.0 (RHCOS 10.2) needs
-# another one.
+# ClusterPolicy of the NVIDIA GPU Operator for OpenShift 5.0 (RHCOS 10.2): same driver override as
+# manifests/gpu/clusterpolicy.yaml of the hub (nvcr.io/nvidia/driver 615.71.10, which resolves to -rhel10;
+# the CSV default is RHEL 9 and fails on RHCOS 10). docs/16-gpu-passthrough.md
 apiVersion: nvidia.com/v1
 kind: ClusterPolicy
 metadata:
@@ -35,6 +35,7 @@ spec:
     certConfig:
       name: ''
     enabled: true
+    image: driver
     kernelModuleConfig:
       name: ''
     kernelModuleType: auto
@@ -43,6 +44,7 @@ spec:
       secretName: ''
     repoConfig:
       configMapName: ''
+    repository: nvcr.io/nvidia
     upgradePolicy:
       autoUpgrade: true
       drain:
@@ -59,6 +61,7 @@ spec:
       waitForCompletion:
         timeoutSeconds: 0
     useNvidiaDriverCRD: false
+    version: 615.71.10
     virtualTopology:
       config: ''
   gdrcopy:

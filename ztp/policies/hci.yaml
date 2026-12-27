@@ -32,6 +32,15 @@ policies:
     manifests:
       - path: source-crs/lso/operator.yaml
       - path: source-crs/odf-mcg/operator.yaml
+        # hci01 is OpenShift 4.22
+        patches:
+          - apiVersion: operators.coreos.com/v1alpha1
+            kind: Subscription
+            metadata:
+              name: odf-operator
+              namespace: openshift-storage
+            spec:
+              channel: stable-4.22
   - name: hci-local-disks
     policyAnnotations:
       ran.openshift.io/ztp-deploy-wave: "20"

@@ -21,9 +21,10 @@ flowchart LR
   Software labels `ztp-profile`, network label `ztp-network` (`policies/bond2-trunk.yaml`: NMState operator
   wave 70, NMState 80, VLAN 21 on bond2 wave 90, address derived on the spoke from the node address).
 - Generators: `policies/sno-odh.yaml` (OpenShift 5.0: LVMS `stable-5.0`, Open Data Hub 2.35 from the 4.22
-  community catalog), `policies/sno-rhoai.yaml` (OpenShift 4.22: LVMS `stable-4.22`, RHOAI `beta` = 3.6 EA, DSC v2,
-  ODF MCG standalone for S3). **Each profile but `sno-rhoai-gpu` (installed at its final release) has `<profile>-cluster-version`, a day-2 policy without wave**: ClusterVersion with
-  `upstream`, channel and target release (`stable-4.22` / `4.22.25`, `stable-5.0` / `5.0.4`), compliant when the history
+  community catalog), `policies/sno-rhoai.yaml` (OpenShift 5.0: LVMS `stable-5.0`, RHOAI `stable-3.x` = 3.6.0, DSC v2,
+  ODF MCG `stable-5.0` standalone for S3), `policies/sno-rhoai-gpu.yaml` (OpenShift 5.0: LVMS `stable-5.0`, NFD
+  `stable`, NVIDIA GPU Operator `v26.7` with driver `615.71.10` for RHCOS 10, RHOAI `stable-3.x` = 3.6.0). **Each profile but `sno-rhoai-gpu` (installed at its final release) has `<profile>-cluster-version`, a day-2 policy without wave**: ClusterVersion with
+  `upstream`, channel and target release (`stable-5.0` / `5.0.4`), compliant when the history
   shows it `Completed`. TALM leaves policies without wave out of the installation CGU, so a new spoke is installed with
   the release of its ClusterImageSet and reports this policy NonCompliant; the update is a CGU created after ztp-done. A newer release = check it is recommended
   (`oc adm upgrade` on a spoke), change `desiredUpdate` and `status.history` in the generator, commit, then a CGU. Waves = annotation `ran.openshift.io/ztp-deploy-wave`; policies stay `inform`.

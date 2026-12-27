@@ -27,8 +27,9 @@ flowchart TD
    Add the host to `scripts/lab-health.sh` (`check_gpu_host`). A reservation on the router is a change of the user's
    home network: only when asked.
 
-Driver: OpenShift 4.22 uses the one pinned by the operator; OpenShift 5.0 (RHCOS 10) needs the override of
-`../docs/16-gpu-passthrough.md`. Do not choose a version by hand before trying the default.
+Driver: OpenShift 5.0 (RHCOS 10) needs the override of `../docs/16-gpu-passthrough.md` (`nvcr.io/nvidia/driver`
+`615.71.10`, set in `policies/source-crs/gpu/clusterpolicy.yaml`); OpenShift 4.22 (RHCOS 9.8) used the one pinned by
+the operator.
 
 ### 9. The shared S3
 `scripts/shared-s3.sh <cluster> <project>`: a bucket of its own on the NooBaa of spoke03, connection `s3-shared` in the project.

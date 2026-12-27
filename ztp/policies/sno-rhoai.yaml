@@ -1,6 +1,6 @@
-# Policies for the clusters labelled ztp-profile=sno-rhoai (spoke02, spoke03): OpenShift 4.22 updated to the
+# Policies for the clusters labelled ztp-profile=sno-rhoai (spoke03): OpenShift 5.0 updated to the
 # release of the first policy, with LVM Storage,
-# Red Hat OpenShift AI 3.6 Early Access and S3 object storage (Multicloud Object Gateway of ODF). Same rules as sno-odh.yaml: "inform" policies, applied in enforce mode by TALM
+# Red Hat OpenShift AI 3.6 (channel stable-3.x) and S3 object storage (Multicloud Object Gateway of ODF). Same rules as sno-odh.yaml: "inform" policies, applied in enforce mode by TALM
 # wave after wave, with "status" fields as checks.
 apiVersion: policy.open-cluster-management.io/v1
 kind: PolicyGenerator
@@ -26,35 +26,12 @@ policies:
     # installed with the release of its ClusterImageSet, and the update is a day-2 ClusterGroupUpgrade
     # (README part 13). The policy reports NonCompliant until then: an update is pending.
     manifests:
-      - path: source-crs/cluster-version/clusterversion.yaml
-        # OpenShift 4.22: latest recommended release of stable-4.22 on 2026-12-09
-        patches:
-          - apiVersion: config.openshift.io/v1
-            kind: ClusterVersion
-            metadata:
-              name: version
-            spec:
-              channel: stable-4.22
-              desiredUpdate:
-                version: 4.22.25
-            status:
-              history:
-                - version: 4.22.25
-                  state: Completed
+      - path: source-crs/cluster-version/clusterversion.yaml     # OpenShift 5.0: stable-5.0, 5.0.4
   - name: sno-rhoai-lvm-operator
     policyAnnotations:
       ran.openshift.io/ztp-deploy-wave: "10"
     manifests:
       - path: source-crs/lvm/operator.yaml
-        # Same manifests as the OpenShift 5.0 clusters, with the channel of the 4.22 catalog
-        patches:
-          - apiVersion: operators.coreos.com/v1alpha1
-            kind: Subscription
-            metadata:
-              name: lvms-operator
-              namespace: openshift-lvm-storage
-            spec:
-              channel: stable-4.22
   - name: sno-rhoai-lvm-storage
     policyAnnotations:
       ran.openshift.io/ztp-deploy-wave: "20"

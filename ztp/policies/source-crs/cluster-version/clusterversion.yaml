@@ -4,7 +4,7 @@
 # The version must be a recommended update of the channel (oc adm upgrade on a cluster of that minor);
 # a newer release is one commit here, applied by a ClusterGroupUpgrade (README part 13).
 # The status is the check: compliant once the ClusterVersion history shows this version Completed.
-# Values for OpenShift 5.0 (sno-odh); sno-rhoai patches them for 4.22.
+# Values for OpenShift 5.0 (sno-odh, sno-rhoai).
 apiVersion: config.openshift.io/v1
 kind: ClusterVersion
 metadata:

@@ -1,5 +1,5 @@
 # OpenShift Data Foundation operator, used here only for its Multicloud Object Gateway (NooBaa): S3 object
-# storage for OpenShift AI (connections, pipelines, models), without Ceph. Channel of the 4.22 catalog.
+# storage for OpenShift AI (connections, pipelines, models), without Ceph. Channel of the 5.0 catalog.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -23,7 +23,7 @@ metadata:
   namespace: openshift-storage
 spec:
   name: odf-operator
-  channel: stable-4.22
+  channel: stable-5.0
   source: redhat-operators
   sourceNamespace: openshift-marketplace
   installPlanApproval: Automatic

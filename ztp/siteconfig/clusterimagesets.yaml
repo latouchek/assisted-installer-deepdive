@@ -10,6 +10,13 @@ spec:
 apiVersion: hive.openshift.io/v1
 kind: ClusterImageSet
 metadata:
+  name: img5.0.4-x86-64
+spec:
+  releaseImage: quay.io/openshift-release-dev/ocp-release:5.0.4-x86_64
+---
+apiVersion: hive.openshift.io/v1
+kind: ClusterImageSet
+metadata:
   name: img4.22.22-x86-64
 spec:
   releaseImage: quay.io/openshift-release-dev/ocp-release:4.22.22-x86_64
