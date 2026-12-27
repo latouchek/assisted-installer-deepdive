@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# Health of the whole lab: both hosts, network, services, hub, spokes. Read only, a few seconds.
+# Health of the whole lab: the three hosts, network, services, hub, spokes. Read only, a few seconds.
 #
 # Usage: scripts/lab-health.sh        (on the spokes host, as root)
 #   OK    checked and good           WARN  look at it, the lab works without it
 #   KO    broken, "fix:" says how    INFO  context
 # Exit code: number of KO. It never repairs anything.
-# Variables: HUB_HOST (192.168.8.80), SPOKES_HOST (192.168.8.83), KUBE_DIR (<repo>/kube), VLANS ("20 21 22 23 24 25"),
+# Variables: HUB_HOST (192.168.8.80), SPOKES_HOST (192.168.8.83), GPU_HOST (192.168.8.82, host of spoke04), KUBE_DIR (<repo>/kube), VLANS ("20 21 22 23 24 25"),
 #            LEASE_MAX (300 s: older heartbeat of a spoke = its state on the hub is stale)
 set -uo pipefail
 REPO_DIR=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
 HUB_HOST=${HUB_HOST:-192.168.8.80}
 SPOKES_HOST=${SPOKES_HOST:-192.168.8.83}
+GPU_HOST=${GPU_HOST:-192.168.8.82}
 KUBE_DIR=${KUBE_DIR:-$REPO_DIR/kube}
 VLANS=${VLANS:-20 21 22 23 24 25}
 LEASE_MAX=${LEASE_MAX:-300}
@@ -67,6 +68,24 @@ check_hub_host() {
     || ko "VM sno-hub $(get vm); fix: on $HUB_HOST, systemctl status gpu-vm-start, then virsh start sno-hub"
   [ -z "$(get failed)" ] || warn "failed units: $(get failed)"
   info "disk /: $(get disk) used; Assisted Installer pod: $(get ai) (needed only to deploy the hub or a compact cluster)"
+}
+
+check_gpu_host() {   # the host of spoke04 (README part 25)
+  echo "== GPU host $GPU_HOST"
+  local r
+  r=$(timeout 20 ssh -n -o BatchMode=yes -o ConnectTimeout=5 "root@$GPU_HOST" '
+    echo "up $(cut -d. -f1 /proc/uptime)"; echo "vm $(virsh domstate spoke04-node0 2>/dev/null | head -1)"
+    echo "gpu $(lspci -nnk -d 10de: | grep -c "driver in use: vfio-pci")"
+    echo "sushy $(systemctl is-active sushy-tools)"
+    echo "mem $(free -g | awk "/^Mem/{print \$7}")"; echo "disk $(df --output=pcent / | tail -1 | tr -d " ")"') \
+    || { ko "no ssh to root@$GPU_HOST; fix: is the host on?"; return; }
+  get() { sed -n "s/^$1 //p" <<<"$r"; }
+  boot_info "$(get up)"
+  [ "$(get vm)" = running ] && ok "VM spoke04-node0 running" \
+    || ko "VM spoke04-node0 $(get vm); fix: on $GPU_HOST, systemctl status gpu-vm-start, then virsh start spoke04-node0"
+  [ "$(get gpu)" = 2 ] && ok "GPU and its audio on vfio-pci" || ko "GPU not on vfio-pci; fix: scripts/host-pci-passthrough.sh status there"
+  [ "$(get sushy)" = active ] && ok "BMC emulator sushy-tools" || warn "sushy-tools $(get sushy): needed only to install spoke04"
+  info "memory available: $(get mem) GiB (the VM pins 50); disk /: $(get disk) used"
 }
 
 check_services() {
@@ -172,6 +191,7 @@ for c in oc jq curl virsh ssh ip; do command -v $c >/dev/null || { echo "missing
 date '+Lab health, %F %T %Z'
 check_spokes_host > "$OUT/1" 2>&1 &
 check_hub_host    > "$OUT/2" 2>&1 &
+check_gpu_host    > "$OUT/2b" 2>&1 &
 check_services    > "$OUT/3" 2>&1 &
 check_hub         > "$OUT/4" 2>&1 &
 check_spokes      > "$OUT/5" 2>&1 &

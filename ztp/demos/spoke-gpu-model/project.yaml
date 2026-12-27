@@ -1,0 +1,10 @@
+# Project of spoke04 that serves a model on its GeForce RTX 5080 (README part 25)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gpu-models
+  labels:
+    opendatahub.io/dashboard: "true"
+  annotations:
+    openshift.io/display-name: GPU models of spoke04
+    openshift.io/description: Models served on the GeForce RTX 5080, stored on the shared S3 of the lab

@@ -1,0 +1,54 @@
+# Copies the model from Hugging Face, at a pinned commit, to the bucket of the project on the shared S3 (connection
+# s3-shared, scripts/shared-s3.sh). A file already there with the same size is not sent again.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: copy-qwen3-14b-to-s3
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: copy
+          image: registry.access.redhat.com/ubi9/python-312:latest
+          command: ["bash", "-c", "pip install -q boto3 huggingface_hub && python3 -u -c \"$SCRIPT\""]
+          env:
+            - {name: MODEL, value: RedHatAI/Qwen3-14B-quantized.w4a16}
+            - {name: REVISION, value: f05f06ebe1847083444c638785f790d91853d690}
+            - {name: PREFIX, value: models/qwen3-14b-w4a16/f05f06ebe184}
+            - {name: AWS_CA_BUNDLE, value: /etc/lab-ca/odh-ca-bundle.crt}
+            - {name: HF_HOME, value: /work/hf}
+            - name: SCRIPT
+              value: |
+                import os, boto3
+                from botocore.exceptions import ClientError
+                from huggingface_hub import HfApi, hf_hub_download
+                m, r, p, b = (os.environ[k] for k in ('MODEL', 'REVISION', 'PREFIX', 'AWS_S3_BUCKET'))
+                s3 = boto3.client('s3', endpoint_url=os.environ['AWS_S3_ENDPOINT'])
+                for f in HfApi().model_info(m, revision=r, files_metadata=True).siblings:
+                    if not f.rfilename.endswith(('.json', '.safetensors', '.txt', '.jinja')): continue
+                    key = p + '/' + f.rfilename
+                    try:
+                        if s3.head_object(Bucket=b, Key=key)['ContentLength'] == f.size: print('there ', key); continue
+                    except ClientError: pass
+                    local = hf_hub_download(m, f.rfilename, revision=r, local_dir='/work/model')
+                    s3.upload_file(local, b, key); os.remove(local); print('copied', key, f.size)
+          envFrom:
+            - secretRef: {name: s3-shared}
+          resources:
+            requests: {cpu: 500m, memory: 1Gi}
+            limits: {cpu: "4", memory: 4Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            runAsNonRoot: true
+            seccompProfile: {type: RuntimeDefault}
+          volumeMounts:
+            - {name: work, mountPath: /work}
+            - {name: ca, mountPath: /etc/lab-ca}
+      volumes:
+        - name: work
+          emptyDir: {}
+        - name: ca
+          configMap: {name: odh-trusted-ca-bundle}
