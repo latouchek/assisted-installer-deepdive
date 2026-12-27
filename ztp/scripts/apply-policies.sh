@@ -9,7 +9,7 @@
 # exit 0 done or nothing to do, 1 failed, 2 not finished in time. Variables: KUBE_DIR, TIMEOUT (minutes, 60; 120 for an update)
 set -euo pipefail
 S=${1:?usage: $0 <spoke> [--yes] [policy...]}; shift
-YES=; [ "${1:-}" = --yes ] && { YES=1; shift; }
+YES=; args=(); for a in "$@"; do if [ "$a" = --yes ]; then YES=1; else args+=("$a"); fi; done; set -- ${args[@]+"${args[@]}"}   # --yes anywhere
 KUBE_DIR=${KUBE_DIR:-/opt/assisted-installer-deepdive/kube}; TIMEOUT=${TIMEOUT:-60}
 hub() { oc --kubeconfig "$KUBE_DIR/config-hub-cluster" "$@"; }
 hub get managedcluster "$S" -o name >/dev/null

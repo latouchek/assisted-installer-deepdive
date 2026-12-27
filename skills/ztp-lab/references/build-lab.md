@@ -48,6 +48,7 @@ flowchart TD
   SP --> RP
   PH --> GH
   SC --> S3
+  SC --> US[spoke-users.sh spoke03: logins of the workspaces]
 ```
 
 ## Hosts: discovered, then prepared
@@ -91,6 +92,8 @@ flowchart TD
 | Same commit on both hosts before the hub | The hub is deployed with the copy of its own host: on 2026-12-27 it was 23 pull requests behind |
 | `render-policies.sh --check` before `bootstrap-gitops.sh` | It needs the Argo CD of the hub, so not earlier; after, a wrong policy is found an hour later |
 | CA of the new spoke03 before the model of spoke04 | Two files of Git hold it (`references/gpu-spoke.md`, 9): without it the bucket is refused |
+| `spoke-users.sh` after `spoke-credentials.sh` | The policy names the Secret `htpass-secret`, which no Git file holds: without it `authentication` is Degraded. A wipe keeps the passwords (`credentials/users-spoke03`) |
+| `git status` after the `run.sh` of the demos | They rewrite public CA files that Git tracks: after a new hub or spoke03, put them in the pull request of the CA |
 | GPU of the hub after `prepare-hub.sh` | It is not needed to install the spokes |
 
 ## Which lab
