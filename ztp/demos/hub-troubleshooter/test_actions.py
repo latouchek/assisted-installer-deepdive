@@ -120,6 +120,22 @@ ev=models("off"); check('first model off: backup, said in the page',ask()==["sma
 check('not asked again for a while',ask()==["small"] and "http://a/v1" in app.DOWN); app.DOWN["http://a/v1"]=(0,""); app.probe=lambda b,timeout=4:["big"]; check('asked again later',ask()==["big"] and not app.DOWN)
 models(503); check('503: backup',ask()==["small"] and calls==["big","small"]); models(400); check('400: no second try',fails(urllib.error.HTTPError) and calls==["big"])
 models("cut"); check('cut in the middle: no mix of two answers',fails(TimeoutError) and calls==["big"])
+# the panel shows the GPU of the model that answers
+A,B=app.BACKENDS; A["thanos"],B["thanos"]="https://thanos.a","https://thanos.b"; app.DOWN.clear()
+app.LIVE={b["url"]:app.collections.deque() for b in (A,B)}; app.LIVE_STATE={b["url"]:{"error":"","kv_tokens":None} for b in (A,B)}
+check('GPU in use: the first model',app.in_use() is A and app.live_data()["where"]=="sp4")
+app.LIVE_STATE[A["url"]]["error"]="timeout"; check('its metrics fail: the backup',app.in_use() is B); app.LIVE_STATE[A["url"]]["error"]=""
+app.DOWN[A["url"]]=(time.time()+30,"x"); check('the model has just failed: the backup',app.live_data()["where"]=="the hub"); app.DOWN.clear()
+seen=[]
+class R(io.BytesIO):
+    def __enter__(self): return self
+    def __exit__(self,*a): pass
+def opened(req,context=None,timeout=0): seen.append((req.full_url,req.get_header("Authorization"))); return R(b'{"data":{"result":[{"metric":{"modelName":"G"},"value":[1,"2"],"values":[[1,"2"]]}]}}')
+o,app.urllib.request.urlopen=app.urllib.request.urlopen,opened; app.spoke_token=lambda c,fresh=False:"tok-"+c; app.HUB_TOKEN_FILE=T+'/hub'; open(T+'/hub','w').write('tok-hub')
+g=app.gpu_data(); check('its own cluster, its own token',g["where"]=="sp4" and not g["backup"] and all(u.startswith("https://thanos.a/") and t=="Bearer tok-sp4" for u,t in seen))
+seen.clear(); g=app.gpu_data(15,B); check('the hub with the token of the hub',g["backup"] and all(u.startswith("https://thanos.b/") and t=="Bearer tok-hub" for u,t in seen))
+t=app.gpu_metrics(); check('the tool gives both, the one in use first',t.index("GPU of sp4")<t.index("GPU of the hub") and t.count("your own answers run on it")==1)
+app.urllib.request.urlopen=o
 app.kget=lambda path,params=None,raw=False,**k: "line "+params["container"] if raw else {"spec":{"containers":[{"name":"main"}],"initContainers":[{"name":"init"}]}}
 r=app.pod_logs("t","p","guess"); check('wrong container name: the names and the log',"the containers are: main, init" in r and "line main" in r); check('init container allowed',"line init" in app.pod_logs("t","p","init"))
 print(n,'checks')

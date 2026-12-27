@@ -4768,6 +4768,12 @@ Failover, measured with an address where nothing answers: 5.6 s for the first qu
 failed is left alone for 30 s). An answer that has begun is never continued by the other model. The page shows which model
 answered. When the **API** of the hub is down, no model helps: the tools read through it.
 
+**The GPU panel follows the model that answers**: *GPU in use: spoke04*, RTX 5080, and *the hub (backup)*, RTX 3070, as soon as the
+model of spoke04 or its metrics stop answering. The tool `gpu_metrics` gives both GPUs. The metrics of spoke04 come from its own
+Thanos querier, with the token ACM keeps for the troubleshooter and the read-only role `cluster-monitoring-view`
+([hub/spoke-monitoring.yaml](demos/hub-troubleshooter/hub/spoke-monitoring.yaml), on `LLM_SPOKE` only). User workload monitoring is off on
+spoke04: tokens, KV cache and requests exist there only for the last hour, sampled by the app; the panel says so on 6 h.
+
 ### Step 94. Do it again, without inventing
 
 What had to be improvised for spoke04 is now a script, and the skills ([skills/](../skills)) say when to use it:

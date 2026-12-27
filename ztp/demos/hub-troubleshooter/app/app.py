@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Hub troubleshooter (README part 24, Steps 84-87): a web app on a spoke that helps troubleshoot the OpenShift platform of
-the hub and of its managed clusters (through ACM), with a live view of the GPU of the hub. A model served by OpenShift AI (Qwen3 14B on the GPU of spoke04; when it does not answer, Qwen3 4B on the GPU of the hub) calls read-only tools on the API of the hub
+the hub and of its managed clusters (through ACM), with a live view of the GPU in use. A model served by OpenShift AI (Qwen3 14B on the GPU of spoke04; when it does not answer, Qwen3 4B on the GPU of the hub) calls read-only tools on the API of the hub
 (cluster version, operators, nodes, pods, logs, events, MachineConfigPools, operators, ACM, Argo CD) and writes a
 diagnosis. It can also act, on a short list of actions, each one approved by the operator in the page (Step 87): the
 model only proposes, the code checks the target, runs the approved action with a second token and verifies the result.
@@ -19,7 +19,9 @@ Environment:
   HUB_NAME (hub-cluster), PORT (8088), BIND (127.0.0.1: only the oauth-proxy of the pod reaches the app)
   CLUSTER_PROXY                       the Route of the cluster-proxy of ACM on the hub: <url>/<cluster>/api/... reaches the API
                                       of a managed cluster with the token of its ManagedServiceAccount hub-troubleshooter
-  THANOS_URL, MODEL_NAMESPACE         the Thanos querier of the hub (GPU panel, tool gpu_metrics), the project of the model
+  THANOS_URL, MODEL_NAMESPACE         the Thanos querier of the hub (GPU panel, tool gpu_metrics), the project of the models
+  LLM_PRIMARY_THANOS_URL              the one of the cluster of the first model (default: its Route in the domain of LLM_PRIMARY_URL),
+                                      read with the token of the ManagedServiceAccount (hub/spoke-monitoring.yaml)
   VLLM_METRICS_URL                    /metrics of vLLM (default: OPENAI_BASE_URL without /v1, through the relay), read every
                                       2 s by the app: Prometheus scrapes it every 30 s and misses requests of a few seconds
 """
@@ -83,8 +85,10 @@ def make_backends():
         out.append({"url": url, "model": os.environ.get("LLM_PRIMARY_MODEL", "qwen3-14b"), "key": lambda: read_key(key),
                     "ctx": ssl.create_default_context(cafile=ca) if ca else ssl.create_default_context(),
                     "where": os.environ.get("LLM_PRIMARY_WHERE", "spoke04"), "extra": {"chat_template_kwargs": {"enable_thinking": False}},
-                    "timeout": 60})
-    out.append({"url": LLM_URL, "model": MODEL, "key": llm_key, "ctx": LLM_CTX, "where": "the hub", "extra": {}, "timeout": 300})
+                    "timeout": 60,
+                    "thanos": os.environ.get("LLM_PRIMARY_THANOS_URL") or "https://thanos-querier-openshift-monitoring."
+                    + (urllib.parse.urlparse(url).hostname or "").partition(".")[2]})
+    out.append({"url": LLM_URL, "model": MODEL, "key": llm_key, "ctx": LLM_CTX, "where": "the hub", "extra": {}, "timeout": 300, "thanos": THANOS_URL})
     return out
 
 
@@ -563,9 +567,17 @@ def model_serving():
 
 # The metrics of vLLM every 2 s, the last hour in memory: a request lasts 2 to 7 s, a scrape every 30 s catches it about
 # one time in five and underestimates its peak (README Step 86)
-LIVE = collections.deque(maxlen=3600 // LIVE_PERIOD)
+LIVE = {b["url"]: collections.deque(maxlen=3600 // LIVE_PERIOD) for b in BACKENDS}
 LIVE_LOCK = threading.Lock()
-LIVE_STATE = {"error": ""}
+LIVE_STATE = {b["url"]: {"error": "", "kv_tokens": None} for b in BACKENDS}
+
+
+def in_use():
+    """The model that answers a question asked now, hence the GPU the page shows: the first one that works."""
+    for b in BACKENDS[:-1]:
+        if time.time() >= DOWN.get(b["url"], (0, ""))[0] and not LIVE_STATE[b["url"]]["error"]:
+            return b
+    return BACKENDS[-1]
 
 
 def vllm_value(text, name):
@@ -574,13 +586,14 @@ def vllm_value(text, name):
     return sum(float(v) for v in vals) if vals else None
 
 
-def live_sampler():
-    prev = None
+def live_sampler(b):
+    prev, state = None, LIVE_STATE[b["url"]]
+    url = VLLM_METRICS_URL if b is BACKENDS[-1] else b["url"].rsplit("/v1", 1)[0] + "/metrics"
     while True:
         t0 = time.time()
         try:
-            req = urllib.request.Request(VLLM_METRICS_URL, headers={"Authorization": "Bearer " + llm_key()})
-            with urllib.request.urlopen(req, context=LLM_CTX, timeout=LIVE_PERIOD + 1) as r:
+            req = urllib.request.Request(url, headers={"Authorization": "Bearer " + b["key"]()})
+            with urllib.request.urlopen(req, context=b["ctx"], timeout=LIVE_PERIOD + 1) as r:
                 text = r.read().decode(errors="replace")
             gen = vllm_value(text, "vllm:generation_tokens_total")
             kv = vllm_value(text, "vllm:kv_cache_usage_perc")
@@ -590,21 +603,26 @@ def live_sampler():
             if prev and gen is not None and gen >= prev[1]:        # a restart of vLLM resets the counter
                 row["tokens"] = (gen - prev[1]) / (t0 - prev[0])
             prev = (t0, gen)
+            info = re.search(r"^vllm:cache_config_info{(.*)}", text, re.M)
+            size = {k: int(v) for k, v in re.findall(r'\b(block_size|num_gpu_blocks)="(\d+)"', info.group(1))} if info else {}
+            if len(size) == 2:
+                state["kv_tokens"] = size["block_size"] * size["num_gpu_blocks"]
             with LIVE_LOCK:
-                LIVE.append(row)
-            LIVE_STATE["error"] = ""
+                LIVE[b["url"]].append(row)
+            state["error"] = ""
         except Exception as e:
-            LIVE_STATE["error"] = short(f"{type(e).__name__}: {e}", 200)
+            state["error"] = short(f"{type(e).__name__}: {e}", 200)
             prev = None
         time.sleep(max(0.2, LIVE_PERIOD - (time.time() - t0)))
 
 
-def live_data(minutes=15):
+def live_data(minutes=15, b=None):
+    b = b or in_use()
     since = time.time() - minutes * 60
     with LIVE_LOCK:
-        rows = [r for r in LIVE if r["t"] >= since]
+        rows = [r for r in LIVE[b["url"]] if r["t"] >= since]
     series = {k: [[r["t"], r[k]] for r in rows if r[k] is not None] for k in ("kv", "running", "waiting", "tokens")}
-    return {"period": LIVE_PERIOD, "series": series, "now": rows[-1] if rows else {}, "error": LIVE_STATE["error"],
+    return {"period": LIVE_PERIOD, "series": series, "now": rows[-1] if rows else {}, "error": LIVE_STATE[b["url"]]["error"], "where": b["where"],
             "since": rows[0]["t"] if rows else None}
 
 
@@ -645,18 +663,20 @@ def fleet():
     return "\n".join(out) or "No ManagedCluster"
 
 
-def prom(query, minutes=None, points=90):
-    """A query (or a range query over the last minutes) on the Thanos querier of the hub."""
+def prom(query, minutes=None, points=90, b=None):
+    """A query (or a range query over the last minutes) on the Thanos querier of the cluster of a model (default: the hub)."""
+    b = b or BACKENDS[-1]
+    hub = b is BACKENDS[-1]
     params = {"query": query}
     path = "/api/v1/query"
     if minutes:
         end = time.time()
         params.update(start=f"{end - minutes * 60:.0f}", end=f"{end:.0f}", step=str(max(15, int(minutes * 60 / points))))
         path = "/api/v1/query_range"
-    token = open(HUB_TOKEN_FILE).read().strip()
-    req = urllib.request.Request(THANOS_URL + path + "?" + urllib.parse.urlencode(params),
+    token = read_key(HUB_TOKEN_FILE) if hub else spoke_token(b["where"])
+    req = urllib.request.Request(b["thanos"] + path + "?" + urllib.parse.urlencode(params),
                                  headers={"Authorization": "Bearer " + token})
-    with urllib.request.urlopen(req, context=HUB_CTX, timeout=20) as r:
+    with urllib.request.urlopen(req, context=HUB_CTX if hub else b["ctx"], timeout=20) as r:
         return json.load(r)["data"]["result"]
 
 
@@ -675,44 +695,57 @@ GPU_NOW = dict(GPU_SERIES, capacity="max(DCGM_FI_DEV_FB_CAPACITY_BYTES) / 2^30",
                sm="max(DCGM_FI_DEV_SM_CLOCK_HERTZ) / 1e6", replays="sum(DCGM_FI_DEV_PCIE_REPLAY_TOTAL)")
 
 
-def gpu_data(minutes=15):
-    out = {"series": {}, "now": {}, "gpu": ""}
+def gpu_data(minutes=15, b=None):
+    b = b or in_use()
+    out = {"series": {}, "now": {}, "gpu": "", "where": b["where"], "model": b["model"], "backup": b is not BACKENDS[0]}
     for k, q in GPU_SERIES.items():
-        res = prom(q, minutes)
+        res = prom(q, minutes, b=b)
         out["series"][k] = [[float(t), float(v)] for t, v in (res[0]["values"] if res else [])]
     for k, q in GPU_NOW.items():
-        res = prom(q)
+        res = prom(q, b=b)
         out["now"][k] = float(res[0]["value"][1]) if res else None
-    lab = prom("DCGM_FI_DEV_GPU_UTIL_RATIO")
+    lab = prom("DCGM_FI_DEV_GPU_UTIL_RATIO", b=b)
     if lab:
         m = lab[0]["metric"]
-        out["gpu"] = f"{m.get('modelName', 'GPU')} - PCI {m.get('pci_bus_id', '?')[-7:]} - model {MODEL_NAMESPACE}"
+        out["gpu"] = f"{m.get('modelName', 'GPU')} - PCI {m.get('pci_bus_id', '?')[-7:]}"
     return out
 
 
 def gpu_metrics():
-    g = gpu_data(15)
+    """Both GPUs: the one that answers this chat, then the other one."""
+    out, use = [], in_use()
+    for b in sorted(BACKENDS, key=lambda b: b is not use):
+        try:
+            out.append(gpu_text(b, b is use))
+        except Exception as e:
+            out.append(f"GPU of {b['where']}: metrics not readable, {type(e).__name__}: {short(e, 200)}")
+    return "\n\n".join(out)
+
+
+def gpu_text(b, used):
+    g = gpu_data(15, b)
     n = g["now"]
     def f(v, dp=0):
         return "?" if v is None else f"{v:.{dp}f}"
     peak = {k: max((v for _, v in g["series"].get(k, [])), default=None) for k in ("util", "tokens", "kv", "power")}
-    return (f"GPU of the hub: {g['gpu']} ({'your own answers run on it: recent tokens/s and utilization peaks may be this conversation' if len(BACKENDS) == 1 else 'it serves the backup model of this chat'}; "
+    return (f"GPU of {b['where']}: {g['gpu']}, model {b['model']} ({'your own answers run on it: recent tokens/s and utilization peaks may be this conversation' if used else 'not used by this chat now'}; "
             f"samples come every 30 s, so 'now' can lag)\n"
             f"Now: utilization {f(n['util'])} %, memory {f(n['mem'], 1)} of {f(n['capacity'], 1)} GiB (vLLM reserves ~95% at start), "
             f"power {f(n['power'])} W, temperature {f(n['temp'])} C, SM clock {f(n['sm'])} MHz, PCIe replays {f(n['replays'])}\n"
             f"vLLM: {f(n['running'])} request(s) running, {f(n['waiting'])} waiting, KV cache {f(n['kv'], 1)} %, "
             f"{f(n['tokens'])} tokens/s generated (1 min rate)\n"
             f"Peaks of the last 15 min (Prometheus, every 30 s): utilization {f(peak['util'])} %, {f(peak['tokens'])} tokens/s, "
-            f"KV cache {f(peak['kv'], 1)} %, power {f(peak['power'])} W\n" + live_peaks())
+            f"KV cache {f(peak['kv'], 1)} %, power {f(peak['power'])} W\n" + live_peaks(b))
 
 
-def live_peaks():
-    L = live_data(15)["series"]
+def live_peaks(b):
+    L = live_data(15, b)["series"]
+    size = LIVE_STATE[b["url"]]["kv_tokens"]
     if not L["kv"]:
         return "vLLM sampled every 2 s by this app: no sample yet"
     top = {k: max(v for _, v in L[k]) for k in ("kv", "running", "waiting", "tokens") if L[k]}
     return (f"Peaks of the last 15 min (vLLM sampled every 2 s, exact for short requests): KV cache {top.get('kv', 0):.1f} % "
-            f"of 18,128 tokens, {top.get('running', 0):.0f} request(s) running at once, {top.get('waiting', 0):.0f} waiting, "
+            f"of {f'{size:,}' if size else '?'} tokens, {top.get('running', 0):.0f} request(s) running at once, {top.get('waiting', 0):.0f} waiting, "
             f"{top.get('tokens', 0):.0f} tokens/s")
 
 
@@ -1123,7 +1156,7 @@ TOOLS = [
     fn("argocd_apps", "Argo CD Applications (OpenShift GitOps): sync and health status. It shows neither the pods nor the logs of Argo CD itself: find_pods, then pod_logs."),
     fn("model_serving", "OpenShift AI InferenceServices, whether they are Ready, and their pods."),
     fn("fleet", "The managed clusters of ACM (the spokes) with their availability and a health summary of each. Use it to know which clusters exist."),
-    fn("gpu_metrics", "Usage of the GPU of the hub now and over 15 min: utilization, memory, power, temperature, PCIe replays, and the vLLM requests, KV cache and tokens/s of the model."),
+    fn("gpu_metrics", "Usage of the GPUs that serve this chat (the one in use, then the other: spoke04 and the hub) now and over 15 min: utilization, memory, power, temperature, PCIe replays, and the vLLM requests, KV cache and tokens/s of the model."),
 ]
 # The tools that read one cluster take its name: the hub by default, or a managed cluster (through ACM)
 CLUSTER_TOOLS = {"cluster_overview", "cluster_operators", "problem_pods", "warning_events", "find_pods", "pod_details", "pod_logs",
@@ -1173,7 +1206,7 @@ SYSTEM = f"""You are the troubleshooting assistant of the OpenShift hub cluster 
 OpenShift 5.0 that runs Red Hat Advanced Cluster Management (GitOps ZTP of the spokes), OpenShift GitOps (Argo CD), TALM,
 OpenShift AI (it serves a model on its GPU) and the NVIDIA GPU Operator. You run on a spoke and you have read-only tools on the API
 of the hub and, through ACM, on the APIs of its managed clusters: the cluster tools take cluster=<name> ({HUB_NAME} by default);
-fleet lists the clusters and their health; gpu_metrics shows the GPU of the hub.
+fleet lists the clusters and their health; gpu_metrics shows the GPUs that serve the models of this chat.
 Rules:
 - Call tools to get facts before you answer; never invent names, versions, numbers or messages.
 - Say which cluster each finding comes from. A question about a spoke means cluster=<spoke> on the cluster tools.
@@ -1206,8 +1239,8 @@ def system_prompt():
     return SYSTEM.replace("@ACTIONS@", RULE_ACTIONS if actions_enabled() else RULE_READ_ONLY)
 
 
-CHECK_PROMPT = """Here are facts collected from the hub just now (fleet gives the managed clusters, gpu_metrics the GPU of the
-hub). Write a short health report of the hub and of its fleet:
+CHECK_PROMPT = """Here are facts collected from the hub just now (fleet gives the managed clusters, gpu_metrics the GPUs of the
+models). Write a short health report of the hub and of its fleet:
 1. Overall status in one line for the hub, and one line per managed cluster: Healthy, Degraded or Down.
 2. Problems, most serious first, each with its evidence (resource and message) and its likely cause.
 3. Next steps: oc commands to investigate or to fix (read-only first).
@@ -1491,20 +1524,20 @@ table.data{border-collapse:collapse;width:100%;font-size:12px;margin-bottom:12px
 <div class="chips" id="chips">
 <span>Diagnose the pods that have a problem</span><span>Which cluster of the fleet has a problem?</span>
 <span>Diagnose spoke03: operators, nodes and pods</span><span>Is ACM healthy and are the managed clusters available?</span>
-<span>How busy is the GPU of the hub?</span><span>What happened on the hub in the last hour?</span></div>
+<span>How busy is the GPU in use?</span><span>What happened on the hub in the last hour?</span></div>
 <div class="inputbar"><textarea id="q" placeholder="Ask for a diagnosis of the hub or of a spoke...  (Enter to send, Shift+Enter for a new line)"></textarea>
 <button id="send">Send</button><button id="check" class="check">Health check</button><button id="fixes" class="check" hidden>Find fixes</button><button id="new" class="ghost">New conversation</button></div>
 </div></footer>
 </section>
-<aside id="gpu" aria-label="GPU of the hub">
-<div class="gtitle">GPU of the hub</div><div class="gsub" id="gname">&hellip;</div>
+<aside id="gpu" aria-label="GPU in use">
+<div class="gtitle" id="gtitle">GPU in use</div><div class="gsub" id="gname">&hellip;</div>
 <div class="controls"><div class="seg" role="group" aria-label="Time range">
 <button data-m="15" aria-pressed="true">15 min</button><button data-m="60" aria-pressed="false">1 h</button><button data-m="360" aria-pressed="false">6 h</button></div>
 <button class="lnk" id="tableToggle" aria-pressed="false">Show data</button></div>
 <div class="tiles" id="tiles"></div>
 <div id="charts"></div>
 <div id="table" hidden></div>
-<div class="gfoot">GPU: DCGM exporter of the GPU Operator, Prometheus of the hub (every 30 s, refreshed every 15 s). Requests, KV cache and tokens/s: /metrics of vLLM read by this app every 2 s (the last hour; Prometheus beyond).</div>
+<div class="gfoot">GPU: DCGM exporter of the GPU Operator, Prometheus of its cluster (every 30 s, refreshed every 15 s). Requests, KV cache and tokens/s: /metrics of vLLM read by this app every 2 s (the last hour; Prometheus beyond).</div>
 </aside>
 </div>
 <script>
@@ -1630,7 +1663,7 @@ fetch('healthz').then(r => r.json()).then(h => {
 /* ---------------- GPU panel: one measure per chart, one axis each, one series color */
 const gpu = document.getElementById('gpu'), NS = 'http://www.w3.org/2000/svg';
 let minutes = 15, last = null, live = null;
-const liveOn = () => minutes <= 60 && live && !live.error && (live.series.kv || []).length > 1;
+const liveOn = () => minutes <= 60 && live && last && live.where === last.where && !live.error && (live.series.kv || []).length > 1;
 const CHARTS = [
   {k: 'util', title: 'GPU utilization', unit: '%', dp: 0, max: 100},
   {k: 'tokens', title: 'Generated tokens', unit: 'tokens/s', dp: 0, min: 10, live: true},
@@ -1690,10 +1723,12 @@ function draw(card, c, pts, ref) {
   hit.addEventListener('pointerleave', hide); hit.addEventListener('blur', hide);
 }
 function source(c) {   // the honest label of where a chart comes from
-  return c.live && liveOn() ? 'every 2 s, from vLLM' : 'Prometheus, every 30 s';
+  if (c.live && liveOn()) return 'every 2 s, from vLLM';
+  return c.live && last && !((last.series || {})[c.k] || []).length ? 'recorded for 1 h only on ' + last.where : 'Prometheus, every 30 s';
 }
 function render(g) {
-  document.getElementById('gname').textContent = g.gpu || 'GPU';
+  document.getElementById('gtitle').textContent = 'GPU in use: ' + (g.where || '?') + (g.backup ? ' (backup)' : '');
+  document.getElementById('gname').textContent = (g.gpu || 'GPU metrics not readable' + (g.error ? ': ' + g.error : '')) + ' \u00b7 ' + (g.model || '');
   const n = Object.assign({}, g.now || {}, liveOn() ? live.now : {});
   renderTiles(n);
   const C = document.getElementById('charts');
@@ -1749,7 +1784,7 @@ function renderTable(g) {
 }
 async function loadLive() {
   if (gpu.classList.contains('closed') || minutes > 60) return;
-  try { live = await (await fetch('api/gpu/live?minutes=' + minutes)).json(); renderLive(); } catch (e) { live = null; }
+  try { live = await (await fetch('api/gpu/live?minutes=' + minutes)).json(); if (last && live.where !== last.where) load(); else renderLive(); } catch (e) { live = null; }
 }
 async function load() {
   if (gpu.classList.contains('closed')) return;
@@ -1800,7 +1835,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             try:
                 self.send(200, json.dumps(gpu_data(minutes)), "application/json")
             except Exception as e:
-                self.send(502, json.dumps({"error": short(e, 300)}), "application/json")
+                b = in_use()
+                self.send(502, json.dumps({"error": short(e, 300), "where": b["where"], "model": b["model"], "backup": b is not BACKENDS[0]}), "application/json")
         elif path == "/healthz":
             h = {"user": self.headers.get("X-Forwarded-User", ""), "actions": actions_enabled()}
             try:
@@ -1869,5 +1905,6 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 if __name__ == "__main__":
     print(f"hub troubleshooter on :{PORT}, hub API {HUB_API}, models {', '.join(backend_name(b) for b in BACKENDS)}, vLLM metrics every {LIVE_PERIOD} s", flush=True)
-    threading.Thread(target=live_sampler, daemon=True).start()
+    for backend in BACKENDS:
+        threading.Thread(target=live_sampler, args=(backend,), daemon=True).start()
     Server((BIND, PORT), Handler).serve_forever()
