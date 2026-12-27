@@ -68,7 +68,7 @@ done
 same_ca() {
   local live f; live=$(sp spoke03 -n openshift-config-managed get configmap default-ingress-cert -o jsonpath='{.data.ca-bundle\.crt}' 2>/dev/null | tr -d ' \n'); [ -n "$live" ] || return 1
   for f in hub/openshift-ai.yaml policies/source-crs/rhoai/datasciencecluster-gpu.yaml; do
-    grep -qF "$(sed -n '/BEGIN CERT/,/END CERT/p' "$f" | tr -d ' \n')" <<<"$live" || return 1
+    grep -qF -- "$(sed -n '/BEGIN CERT/,/END CERT/p' "$f" | tr -d ' \n')" <<<"$live" || return 1
   done
 }
 echo "== 7. GPU, S3, models, applications"
