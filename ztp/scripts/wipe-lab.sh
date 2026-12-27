@@ -21,7 +21,7 @@ die() { log "ERROR: $*" >&2; exit 1; }
 HUB_HOST=${HUB_HOST:-192.168.8.80}
 HUB_REPO=${HUB_REPO:-/opt/assisted-installer-deepdive}
 CREDS_DIR=${CREDS_DIR:-/opt/assisted-installer-deepdive}
-TF=lab/terraform/spoke
+TF=${TF_DIR:-lab/terraform/spoke}      # the state is in the main checkout: TF_DIR from a worktree
 SPOKES=""; YES=0; DRY=0; HUB=1; SPOKE=1
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -42,6 +42,9 @@ on_hub() { if [ "$HUB_HOST" = local ]; then bash -c "$1"; else ssh -o BatchMode=
 workspace() { [ "$1" = spoke01 ] && echo default || echo "$1"; }
 tfvars() { [ -f "$TF/$1.tfvars" ] && echo "-var-file=$1.tfvars"; }
 
+# The libvirt of the host of the VM: spoke04 is on another host (libvirt_uri of its .tfvars)
+uri() { local u; u=$(sed -nE 's/^libvirt_uri *= *"([^"]+)".*/\1/p' "$TF/$1.tfvars" 2>/dev/null); echo "${u:-qemu:///system}"; }
+
 #### Inventory ####
 if [ $SPOKE = 1 ] && [ -z "$SPOKES" ]; then
   # Every workspace with resources (the current workspace is selected again afterwards)
@@ -55,8 +58,8 @@ fi
 echo "=== Wiping the lab ==="
 if [ $SPOKE = 1 ]; then
   for s in $SPOKES; do
-    uuid=$(virsh -c qemu:///system domuuid "$s-node0" 2>/dev/null || true)
-    echo "spoke $s: VM $s-node0 ${uuid:+(uuid $uuid)} $(virsh -c qemu:///system domstate "$s-node0" 2>/dev/null || echo '(no VM)'), workspace $(workspace "$s")"
+    uuid=$(virsh -c "$(uri "$s")" domuuid "$s-node0" 2>/dev/null || true)
+    echo "spoke $s: VM $s-node0 ${uuid:+(uuid $uuid)} $(virsh -c "$(uri "$s")" domstate "$s-node0" 2>/dev/null || echo '(no VM)'), workspace $(workspace "$s"), libvirt $(uri "$s")"
   done
   [ -n "$SPOKES" ] || echo "spokes: none (no terraform workspace with resources in $TF)"
 fi
@@ -72,15 +75,15 @@ fi
 for s in $SPOKES; do
   [ $SPOKE = 1 ] || break
   log "spoke $s"
-  uuid=$(virsh -c qemu:///system domuuid "$s-node0" 2>/dev/null || true)
+  uuid=$(virsh -c "$(uri "$s")" domuuid "$s-node0" 2>/dev/null || true)
   terraform -chdir="$TF" workspace select "$(workspace "$s")" >/dev/null
   # shellcheck disable=SC2046
   run terraform -chdir="$TF" destroy -auto-approve -input=false -no-color $(tfvars "$s") | tail -1
   # The ISO sushy-tools copied into the default pool when the hub inserted it: boot-<node>-iso-<VM uuid>.img
   if [ -n "$uuid" ]; then
-    for v in $(virsh -c qemu:///system vol-list default 2>/dev/null | awk -v u="$uuid" '$1 ~ "^boot-" && $1 ~ u {print $1}'); do
-      if [ $DRY = 1 ]; then run virsh -c qemu:///system vol-delete --pool default "$v"
-      else virsh -c qemu:///system vol-delete --pool default "$v" >/dev/null && log "  removed ISO $v"; fi
+    for v in $(virsh -c "$(uri "$s")" vol-list default 2>/dev/null | awk -v u="$uuid" '$1 ~ "^boot-" && $1 ~ u {print $1}'); do
+      if [ $DRY = 1 ]; then run virsh -c "$(uri "$s")" vol-delete --pool default "$v"
+      else virsh -c "$(uri "$s")" vol-delete --pool default "$v" >/dev/null && log "  removed ISO $v"; fi
     done
   fi
   run env CREDS_DIR="$CREDS_DIR" scripts/spoke-credentials.sh "$s" --remove

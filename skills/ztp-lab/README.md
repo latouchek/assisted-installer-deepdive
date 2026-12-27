@@ -11,6 +11,7 @@ through Git, follow and debug a ZTP installation, and use OpenShift AI on a spok
 | File | Content | Size (Gemma tokens) |
 | --- | --- | --- |
 | `SKILL.md` | Hard rules, lab constants, state of the lab, index of the procedures | ~4,500, loaded in every session |
+| `references/build-lab.md` | Build the whole lab, hosts to applications, or resume (0b) | ~1,200 |
 | `references/hub-variants.md` | Prepare the hub, disconnected lab, OKD (procedures 1, 1b, 1c) | ~2,100 |
 | `references/spokes.md` | Add, remove, replace a spoke; hci01; change the role of a cluster (2, 3, 1d, 1e) | ~2,100 |
 | `references/configuration.md` | Policies, TALM, versions; network of a spoke (4) | ~1,000 |

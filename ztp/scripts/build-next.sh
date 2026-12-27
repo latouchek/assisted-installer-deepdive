@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Where is the construction of the lab, from the hosts to the applications, and what is the next command? Read only.
+# The loop that builds the lab, or resumes it: run this, do NEXT, run it again until COMPLETE (skills/ztp-lab/references/build-lab.md).
+#
+# Usage: scripts/build-next.sh          exit 0 complete, 1 there is a NEXT. On the spokes host.
+# Clusters expected = the active lines of siteconfig/kustomization.yaml.
+# Variables: HUB_HOST (192.168.8.80), REPO (/opt/assisted-installer-deepdive), KUBE_DIR ($REPO/kube)
+set -uo pipefail
+cd "$(dirname "$(readlink -f "$0")")/.."
+HUB_HOST=${HUB_HOST:-192.168.8.80}; REPO=${REPO:-/opt/assisted-installer-deepdive}; KUBE_DIR=${KUBE_DIR:-$REPO/kube}
+SPOKES=$(sed -nE 's/^ *- ([a-z0-9-]+) *(#.*)?$/\1/p' siteconfig/kustomization.yaml)
+on_hub_host() { ssh -n -o BatchMode=yes -o ConnectTimeout=5 "root@$HUB_HOST" "$@"; }
+hub() { oc --kubeconfig "$KUBE_DIR/config-hub-cluster" --request-timeout=10s "$@"; }
+sp() { local c=$1; shift; oc --kubeconfig "$KUBE_DIR/config-$c" --request-timeout=10s "$@"; }
+done_() { echo "  done  $*"; }
+next() { echo "  TODO  $1"; echo "NEXT: $2"; exit 1; }
+quiet() { "$@" >/dev/null 2>&1; }
+
+echo "== 1. Hosts"
+bridged='ip -br link show br0 | grep -qw UP && virsh net-dumpxml lab-net | grep -q "bridge name=.br0"'
+quiet on_hub_host "$bridged" && done_ "hub host $HUB_HOST: br0, lab-net on it" || next "hub host $HUB_HOST: ssh, bridge br0 or lab-net" "README Steps 36 and 37 on $HUB_HOST (changes its network: ask first)"
+quiet bash -c "$bridged" && done_ "spokes host: br0, lab-net on it" || next "spokes host: bridge br0 or lab-net" "README Step 36 (changes its network: ask first)"
+[ "$(getent hosts api.hub-cluster.lab.test | wc -l)" -ge 1 ] && done_ "DNS of the hub" || next "api.hub-cluster.lab.test does not resolve" "README Step 38: lab/two-hosts/ (host files: ask first)"
+
+echo "== 2. Hub cluster"
+if ! quiet hub get --raw /readyz; then
+  if quiet on_hub_host 'virsh domstate sno-hub'; then
+    if quiet on_hub_host "pgrep -f deploy-cluster.sh"; then next "installation of the hub in progress" "wait: on $HUB_HOST, the log of scripts/deploy-sno-hub.sh (~56 min)"; fi
+    quiet on_hub_host "[ -s $REPO/kube/config-hub-cluster ]" && ! cmp -s <(on_hub_host "cat $REPO/kube/config-hub-cluster") "$KUBE_DIR/config-hub-cluster" \
+      && next "kubeconfig of the hub not on this host" "copy kube/config-hub-cluster and credentials/pwd-hub-cluster from $HUB_HOST (README Step 37)"
+    next "the VM sno-hub exists, its API does not answer" "scripts/lab-health.sh: repair, do not reinstall"
+  fi
+  next "no hub" "skill assisted-installer-lab on $HUB_HOST: scripts/ai-pod.sh up, scripts/preflight.sh sno-hub until 0 KO, scripts/deploy-sno-hub.sh detached (~56 min)"
+fi
+bad=$(hub get clusteroperators --no-headers | awk '$3!="True"||$5!="False"{print $1}' | paste -sd' ')
+[ -z "$bad" ] && done_ "API and ClusterOperators" || next "ClusterOperators not healthy: $bad" "scripts/lab-health.sh, then docs/troubleshooting.md"
+
+echo "== 3. ZTP hub"
+ready() { [ "$(hub get mch -A -o jsonpath='{.items[0].status.phase}' 2>/dev/null)" = Running ] \
+  && quiet hub get agentserviceconfig agent && quiet hub get provisioning.metal3.io provisioning-configuration && quiet hub get crd clustergroupupgrades.ran.openshift.io clusterinstances.siteconfig.open-cluster-management.io \
+  && hub -n openshift-gitops get deploy openshift-gitops-repo-server -o jsonpath='{.spec.template.spec.initContainers[*].name}' 2>/dev/null | grep -q policy-generator; }
+ready && done_ "ACM, SiteConfig, Assisted service, metal3, TALM, PolicyGenerator plugin" || next "operators of ZTP missing or not ready" "scripts/prepare-hub.sh (~10 min, can be run again)"
+
+echo "== 4. Machines of the spokes, before Argo CD creates the clusters"
+joined() { [ "$(hub get managedcluster "$1" -o jsonpath='{.status.conditions[?(@.type=="ManagedClusterJoined")].status}' 2>/dev/null)" = True ]; }
+started() { quiet hub -n "$1" get agentclusterinstall "$1"; }
+for s in $SPOKES; do
+  if joined "$s"; then done_ "$s installed"; elif started "$s"; then done_ "$s: installation started"
+  elif out=$(scripts/spoke-preflight.py "$s"); then done_ "$s: preflight 0 KO"
+  else grep -E 'KO ' <<<"$out" | sed 's/^/      /'; next "$s: preflight" "references/spokes.md procedure 2, steps 2 to 4, then scripts/spoke-preflight.py $s"; fi
+done
+
+echo "== 5. Argo CD on Git"
+quiet hub -n openshift-gitops get applications.argoproj.io clusters policies && done_ "Applications clusters, policies ($(hub -n openshift-gitops get applications.argoproj.io clusters -o jsonpath='{.spec.source.targetRevision}, {.status.sync.status}'))" \
+  || next "Argo CD does not read Git yet" "scripts/bootstrap-gitops.sh main (the installations start at once)"
+
+echo "== 6. Spokes"
+for s in $SPOKES; do
+  [ -n "$(hub get managedcluster "$s" -o json 2>/dev/null | jq -r '.metadata.labels | select(has("ztp-done")) | "y"')" ] && done_ "$s installed, policies applied" \
+    || next "$s is not finished" "scripts/spoke-wait.sh $s in the background (0 done, 1 failed, 2 stalled: references/debug.md)"
+  quiet sp "$s" get --raw /readyz && done_ "$s: credentials, API" || next "$s: no valid kube/config-$s, or it is off" "scripts/spoke-credentials.sh $s, then scripts/lab-health.sh"
+done
+
+echo "== 7. GPU, S3, models, applications"
+gpu() { [ "$("$@" get nodes -o jsonpath='{.items[0].status.allocatable.nvidia\.com/gpu}' 2>/dev/null)" -ge 1 ] 2>/dev/null; }
+isvc() { [ "$("$@" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
+gpu hub && done_ "GPU of the hub" || next "no GPU on the hub" "$REPO/docs/16-gpu-passthrough.md, then README Step 79"
+isvc hub -n gpu-models get inferenceservice qwen3-4b && done_ "qwen3-4b on the hub" || next "no model on the hub" "README Steps 79 to 81, then demos/hub-gpu-model/run.sh spoke03"
+if grep -qx spoke03 <<<"$SPOKES"; then
+  [ "$(sp spoke03 -n openshift-storage get noobaa noobaa -o jsonpath='{.status.phase}' 2>/dev/null)" = Ready ] && done_ "shared S3 on spoke03" || next "NooBaa of spoke03 is not Ready" "references/debug.md, layer TALM / policies"
+  if grep -qx spoke04 <<<"$SPOKES"; then
+    gpu sp spoke04 && done_ "GPU of spoke04" || next "no GPU on spoke04" "references/gpu-spoke.md: pods of nvidia-gpu-operator"
+    isvc sp spoke04 -n gpu-models get inferenceservice qwen3-14b && done_ "qwen3-14b on spoke04" || next "no model on spoke04" "demos/spoke-gpu-model/run.sh spoke04 (new CA of spoke03? references/gpu-spoke.md, 9)"
+  fi
+  quiet sp spoke03 -n hub-gpu-model get service hub-qwen3-4b && done_ "relay to the hub on spoke03" || next "no relay on spoke03" "demos/hub-gpu-model/run.sh spoke03"
+  [ "$(sp spoke03 -n hub-troubleshooter get deploy hub-troubleshooter -o jsonpath='{.status.readyReplicas}' 2>/dev/null)" = 1 ] && done_ "troubleshooter on spoke03" || next "no troubleshooter" "demos/hub-troubleshooter/run.sh spoke03"
+fi
+echo "COMPLETE: finish with scripts/clean-leftover-pods.sh, then scripts/lab-health.sh"

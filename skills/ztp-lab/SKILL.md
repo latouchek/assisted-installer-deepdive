@@ -1,7 +1,7 @@
 ---
 name: ztp-lab
 description: "GitOps ZTP lab: install, configure, debug and remove OpenShift spokes from a SNO hub (ACM, SiteConfig, TALM, Argo CD), and use OpenShift AI on them."
-version: 4.0.0
+version: 4.1.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -75,7 +75,7 @@ flowchart TD
   G -->|no| V[Prove it on the cluster itself, then lab-health.sh]
   F --> G
   V -->|not proven| R
-  V -->|proven| L[Loop 4: keep the lesson] --> Z[Report: numbers, what was not checked]
+  V -->|proven| P[clean-leftover-pods.sh] --> L[Loop 4: keep the lesson] --> Z[Report: numbers, what was not checked]
 ```
 
 **Do not write what exists.** Before a command of more than a line, a polling loop or a manifest, look here:
@@ -83,6 +83,8 @@ flowchart TD
 | You are about to | Use |
 | --- | --- |
 | check hosts, VMs, clusters, GPUs, models one by one | `scripts/lab-health.sh`; one spoke in detail: `scripts/status.sh <spoke>` |
+| build the hub and the spokes, or find where a construction stopped | `scripts/build-next.sh`: it names the next command (`references/build-lab.md`) |
+| delete failed pods | `scripts/clean-leftover-pods.sh` |
 | write the files of a new spoke | `scripts/new-spoke.sh <spoke> --ip ... --host ... [--gpu ...]` (one NIC, copied from spoke04) |
 | check the files, addresses, DNS, BMC of a new spoke | `scripts/spoke-preflight.py <spoke>` |
 | poll an installation | `scripts/spoke-wait.sh <spoke>`, in the background: it always ends (0 done, 1 failed, 2 stalled) |
@@ -112,6 +114,11 @@ three rounds in all: stop, report what was tried and what was seen, ask.** Never
 3. **Wait**: `scripts/spoke-wait.sh` or the `run.sh` of a demo, in the background; do something else, act on the exit code.
 4. **Keep the lesson**: a problem that cost time and is not in the repository → a check in a script if a machine can see
    it, otherwise a line in the troubleshooting table of the README part → `../skills/check-skills.sh` → same PR.
+5. **Build**: `scripts/build-next.sh` → do its NEXT → again, until COMPLETE.
+
+**Leftover pods are deleted, always** (rule of the user, no need to ask): after an installation, a reboot, an update or a repair,
+once `lab-health.sh` shows 0 KO, run `scripts/clean-leftover-pods.sh`. It deletes only failed pods whose work is done by a
+healthy owner. What it lists as `KEPT` is not a leftover: read its log and report it, never delete it to clean a report.
 
 For an application that uses a model: offline tests → deploy → ask it real questions whose answer you know → a wrong
 answer is first a missing fact: fix the tool, then the code, the prompt last → again.
@@ -124,6 +131,7 @@ This file holds what every task needs. The procedures are in `references/`: open
 
 | Task | Procedures | File |
 | --- | --- | --- |
+| **Build everything**, from the hosts to the applications, or resume a construction that stopped | 0b | `references/build-lab.md` |
 | Prepare the hub (once), disconnected lab, the lab with OKD | 1, 1b, 1c | `references/hub-variants.md` |
 | Add, remove or replace a spoke; the hyperconverged cluster hci01; change the role of a cluster | 2, 3, 1d, 1e | `references/spokes.md` |
 | A spoke with its own GPU on another host, the shared S3, a model on that GPU, which model an application should use | 2b, 9, 9b, 9c | `references/gpu-spoke.md` |
@@ -167,7 +175,7 @@ then the `WARN` that matter. The script repairs nothing: ask the user before a r
   run it again before touching pods, models or operators; most of them recover alone (a GPU model waits for the GPU
   Operator and for the KServe webhooks).
 - Applications `Unknown` for a spoke that is off are a consequence: repair the spoke, not Argo CD.
-- Pods in `ContainerStatusUnknown` are leftovers of a reboot when their Deployment is available.
+- Failed pods (`Error`, `ContainerStatusUnknown`): `scripts/clean-leftover-pods.sh`, once the cluster is healthy.
 
 **After a reboot of the spokes host**, in this order, once the user agrees:
 1. `../terraform/network/setup-ovs.sh`: the VLAN ports lose their addresses (idempotent; `lab-ovs.service` does it at
@@ -179,7 +187,7 @@ then the `WARN` that matter. The script repairs nothing: ask the user before a r
    no longer changes after ~15 min is a real problem. Two are known, with their fix in README part 14: Applications
    `Unknown` with `parseableType`, and DataScienceCluster `Not Ready` with `degraded: ogx`.
 
-If the hub is missing: deploy it on the hub host with the skill `assisted-installer-lab` (`ssh root@192.168.8.80`, `cd /opt/assisted-installer-deepdive && scripts/deploy-sno-hub.sh`, ~56 min), then copy `kube/config-hub-cluster` and `credentials/pwd-hub-cluster` to the same paths on the spokes host.
+If the hub is missing: `scripts/build-next.sh` (`references/build-lab.md`); it is deployed on the hub host with the skill `assisted-installer-lab` (`ssh root@192.168.8.80`, `cd /opt/assisted-installer-deepdive && scripts/deploy-sno-hub.sh`, ~56 min), then copy `kube/config-hub-cluster` and `credentials/pwd-hub-cluster` to the same paths on the spokes host.
 
 ## Other rules
 - A policy `Compliant` is not the end: check the spoke itself (nodes, ClusterVersion, DSC, StorageCluster).
