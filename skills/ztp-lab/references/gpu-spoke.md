@@ -35,6 +35,7 @@ the operator.
 `scripts/shared-s3.sh <cluster> <project>`: a bucket of its own on the NooBaa of spoke03, connection `s3-shared` in the project.
 Never install ODF or MinIO on another cluster for this. spoke03 off = no S3 for anybody, and a model read from it cannot
 restart. spoke03 installed again = new CA (`hub/openshift-ai.yaml`, `policies/source-crs/rhoai/datasciencecluster-gpu.yaml`)
+(`scripts/build-next.sh` compares them; after the merge: `oc apply -f hub/openshift-ai.yaml`, `scripts/apply-policies.sh spoke04`)
 and empty buckets: run `scripts/shared-s3.sh` and the copies again.
 
 ### 9b. A model on a GPU

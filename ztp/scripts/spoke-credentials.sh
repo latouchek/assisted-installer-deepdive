@@ -7,8 +7,8 @@
 #
 # Usage: scripts/spoke-credentials.sh [spoke]            default: spoke03
 #        scripts/spoke-credentials.sh <spoke> --remove   delete the files of a removed spoke
-# Variable: CREDS_DIR (default /opt/assisted-installer-deepdive). Needs oc logged in to the hub, except
-# with --remove.
+# Variable: CREDS_DIR (default /opt/assisted-installer-deepdive). The hub: KUBECONFIG when it is set,
+# otherwise <dir>/kube/config-hub-cluster.
 set -euo pipefail
 SPOKE=${1:-spoke03}
 ACTION=${2:-}
@@ -22,6 +22,7 @@ if [ "$ACTION" = --remove ]; then
   exit 0
 fi
 
+export KUBECONFIG=${KUBECONFIG:-$DIR/kube/config-hub-cluster}   # the hub, also in a shell without it
 oc whoami >/dev/null 2>&1 || { echo "oc is not logged in to the hub (KUBECONFIG)" >&2; exit 1; }
 oc -n "$SPOKE" get secret "$SPOKE"-admin-kubeconfig >/dev/null 2>&1 \
   || { echo "no Secret $SPOKE-admin-kubeconfig on the hub: is $SPOKE installed?" >&2; exit 1; }

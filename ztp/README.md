@@ -538,7 +538,9 @@ errors. GitOps ZTP does it in order instead:
 
 ### How it works: why Open Data Hub
 
-OpenShift AI (`rhods-operator`) is not published for OpenShift 5.0 yet (December 2026), and the 5.0
+(Written on 2026-12-06. OpenShift AI 3.6.0 is in the 5.0 catalog since: `scripts/catalog-channels.sh 5.0 rhods-operator`.)
+
+OpenShift AI (`rhods-operator`) was not published for OpenShift 5.0 at that date, and the 5.0
 community catalog does not have `opendatahub-operator` either. Open Data Hub is the upstream project of
 OpenShift AI: the policy adds the public community catalog of 4.22 and installs ODH 2.35, the generation
 of OpenShift AI 2.25. The same manifests run on OKD 5.0 in the deepdive guide. When OpenShift AI reaches
@@ -2531,6 +2533,9 @@ open from any machine of the LAN, a laptop for example.
 
 ### Step 36. Put both hosts on a bridge of the LAN
 
+Steps 36, 38 and 39 are done by `scripts/lab-hosts.py` of the repository root ([docs/00](../docs/00-lab-setup.md)), which finds the
+hosts, their cards and their GPUs. By hand:
+
 One host at a time. The script of the deepdive guide moves the LAN interface into a bridge `br0` that keeps
 its MAC address, hence its DHCP lease, and rolls back by itself if the host loses its address or its
 gateway, or if `--confirm` does not come within 5 minutes
@@ -2814,6 +2819,9 @@ and keeps the Assisted Installer, the mirror registry, Gitea, the image server, 
 scripts/wipe-lab.sh --dry-run
 scripts/wipe-lab.sh            # asks first; -y to skip the question
 ```
+
+A stopped Assisted Installer is started to remove the hub from it: a cluster left there makes the next `preflight.sh sno-hub`
+fail with `a cluster named hub-cluster already exists` (2026-12-27).
 
 Then docs/14 step 4 (the hub), Step 42 to 44 here, and the spoke VM again (part 9, Step 16 and Step 17).
 
@@ -4170,11 +4178,15 @@ the model registry are on the spokes (policy `sno-rhoai`); on the hub they are `
 
 ```bash
 export KUBECONFIG=/opt/assisted-installer-deepdive/kube/config-hub-cluster
+scripts/hub-openshift-ai.sh                      # does the four commands below and waits between them
 oc apply -f hub/openshift-ai-operator.yaml       # channel stable-3.x: OpenShift AI 3.6.0 on OpenShift 5.0
 oc get csv -n redhat-ods-operator                # Succeeded after ~50 s; the operator creates default-dsci itself
 oc apply -f hub/openshift-ai.yaml                # DSCInitialization, DataScienceCluster (dashboard, kserve)
 oc get datasciencecluster default-dsc -o jsonpath='{.status.phase}'    # Ready after ~100 s
 ```
+
+By hand, `no endpoints available for service "rhods-operator-service"` at the second `apply` means a few seconds too early:
+the CSV is `Succeeded` before the webhooks answer. The script waits for them.
 
 Measured (2026-12-26): the CSV in 50 s, the DSC `Ready` in 100 s. The cost on the hub is CPU: its requests went from
 54% to **81%** (12.6 of 15.5 CPU; the dashboard runs two replicas and a dozen UI pods), memory from 58% to 71%. What
@@ -4647,6 +4659,8 @@ S3 of spoke03 serves the three of them. Run on 2026-12-27.
 
 ### Step 88. Prepare the host
 
+`scripts/lab-hosts.py prepare <host> --apply --network --gpu`, a reboot, then the same command again. By hand:
+
 The GPU goes to the VM at boot: the host keeps no display (SSH only). The method is the one of
 [docs/16](../docs/16-gpu-passthrough.md); `host-pci-passthrough.sh` also handles Ubuntu (initramfs-tools, `update-grub`).
 Copy `scripts/`, `terraform/network/` and `ztp/lab/` of this repository to `/opt/assisted-installer-deepdive` of the host, then there:
@@ -4789,6 +4803,8 @@ What had to be improvised for spoke04 is now a script, and the skills ([skills/]
 | [scripts/clean-leftover-pods.sh](scripts/clean-leftover-pods.sh) `[--dry-run]` | deleting by hand the failed pods left by an installation or a reboot; it keeps those whose owner is not healthy, those without owner and the Jobs of users |
 | [scripts/new-spoke.sh](scripts/new-spoke.sh) `<spoke> --ip ... --host ...` | copying the files of spoke04 and replacing names, addresses and PCI functions by hand |
 | [scripts/apply-policies.sh](scripts/apply-policies.sh) `<spoke>` | writing a ClusterGroupUpgrade (part 13) after a change of policies |
+| [../scripts/detached.sh](../scripts/detached.sh) `<log> <command>` | `nohup` typed by hand: an agent wrote `EXIT_CODE=0` in the log before the installation had begun |
+| [scripts/catalog-channels.sh](scripts/catalog-channels.sh) `<5.0>` | guessing if the operators of a policy exist for another OpenShift version |
 | [../skills/check-skills.sh](../skills/check-skills.sh) | skills that name files that no longer exist |
 
 `spoke-wait.sh` was tested on an installed spoke and with a simulated hub that fails or stalls, not yet during an installation;

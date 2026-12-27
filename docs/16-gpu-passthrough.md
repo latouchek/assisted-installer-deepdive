@@ -128,7 +128,9 @@ VM started again without them. A boot of the hub host with the dock really off w
 checks that each device is on `vfio-pci` and that its whole IOMMU group is listed. Without it, `hostdevs` stays
 null: the plan has no `hostdevs` at all, as before the variable.
 
-**On a running VM**, without restarting it (what was done on the lab hub): hot plug, kept in the definition.
+**On a running VM**, without restarting it (what was done on the lab hub): hot plug, kept in the definition. Keep the
+machine type of the VM: the GPU works with `pc` (i440fx) as with `q35`, at the same speed. Changing it stops the VM and
+renames its network cards: never as a part of this step, only when the user asks for it (section 4).
 
 ```bash
 for f in 0 1; do cat > /root/gpu-fn$f.xml <<EOF
@@ -143,7 +145,7 @@ oc debug node/sno-hub -- chroot /host lspci -nn | grep -i nvidia     # 00:0c.0 G
 With machine type `pc` (i440fx, the default of `terraform/sno`) the guest sees a plain PCI device: the NVIDIA
 driver and CUDA work, with `NVRM: Failed to read PCI extended capability header at offset 0x100` at load
 (harmless). With `q35` the GPU sits behind a PCIe root port and the guest sees its link capabilities. The lab hub
-runs q35 since 2026-12-26 ([section 4](#4-q35-and-the-link-speed)). Neither raises the link above gen 1 by itself:
+ran q35 on 2026-12-26 ([section 4](#4-q35-and-the-link-speed)); installed again on 2026-12-27, it is on `pc`. Neither raises the link above gen 1 by itself:
 the cap of section 4 does.
 
 **Memory.** VFIO pins all the memory of the VM on the host (48 GiB for the hub): no ballooning, no KSM on it.

@@ -40,8 +40,10 @@ switch() {
   # shellcheck disable=SC1090
   source "$STATE"
   log "switch: $NIC into $BR (expected address $ADDR, gateway $GW)"
+  # Activating the port activates its bridge. A second "up" of the bridge would release the port, and the former
+  # profile, still in autoconnect, could take the NIC back: no DHCP answer, rollback (blank Fedora 44, 2026-12-27).
   nmcli connection up "$PORT" || true
-  nmcli connection up "$BR" || true
+  nmcli -g GENERAL.STATE device show "$BR" 2>/dev/null | grep -qE '^([4-9]0|100)' || nmcli connection up "$BR" || true
   for _ in $(seq 1 18); do
     if ip -4 -o addr show dev "$BR" | grep -q " $ADDR/" && ping -c1 -W2 "$GW" >/dev/null 2>&1; then
       nmcli connection modify "$OLD" connection.autoconnect no
@@ -95,7 +97,7 @@ nmcli connection add type bridge ifname "$BR" con-name "$BR" bridge.stp no bridg
 # the bus numbers and renames the NIC (enp46s0 -> enp47s0), and a port bound to the old name leaves the
 # bridge without uplink and the VMs off the LAN (docs/troubleshooting.md).
 nmcli connection add type ethernet con-name "$PORT" ethernet.mac-address "$MAC" master "$BR" slave-type bridge \
-  connection.autoconnect yes >/dev/null
+  connection.autoconnect yes connection.autoconnect-priority 100 >/dev/null
 log "profiles $BR and $PORT created (former profile: '$OLD', $ADDR via $GW)"
 
 systemd-run --quiet --unit "lan-bridge-deadman-$BR" --on-active="${DEADMAN:-300}" "$SELF" --rollback "$NIC" "$BR"
