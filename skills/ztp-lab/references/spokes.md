@@ -50,7 +50,7 @@ flowchart LR
 6. **Wait**: `scripts/spoke-wait.sh <spoke>` in the background. Exit 0: `scripts/spoke-credentials.sh <spoke>` (not before:
    the admin password does not exist until the installation is complete), then the cluster itself:
    `oc --kubeconfig $REPO_DIR/kube/config-<spoke> get nodes,clusterversion,clusteroperators,datasciencecluster`, and
-   `scripts/lab-health.sh`. `installer-*` pods in `Error` are leftovers.
+   `scripts/lab-health.sh`, then `scripts/clean-leftover-pods.sh`.
 7. The troubleshooter does not see a new spoke until `demos/hub-troubleshooter/run.sh spoke03` is run again.
 
 ### 3. Remove or replace a spoke (README part 8)

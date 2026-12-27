@@ -16,5 +16,7 @@ Rules that always apply:
 3. **Ask before destroying** a VM, cluster, namespace, workspace or user, or changing a file of the host.
 4. **Never claim a check you did not run**: say what you could not verify, separate checked facts from assumptions.
 5. **Never edit the `status` of a resource** or patch a policy to make it compliant.
-6. **Read the guides by part, never whole**: `ztp/README.md` is ~68,000 tokens. `grep -n '^## \|^### Step'` to find
+6. **Delete leftover pods**: after an installation, a reboot or a repair, once the cluster is healthy, run
+   `ztp/scripts/clean-leftover-pods.sh` (no need to ask). Never delete a failed pod that it keeps.
+7. **Read the guides by part, never whole**: `ztp/README.md` is ~68,000 tokens. `grep -n '^## \|^### Step'` to find
    the part, then `sed -n '<from>,<to>p'`.

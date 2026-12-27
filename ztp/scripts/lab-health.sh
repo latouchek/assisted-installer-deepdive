@@ -124,6 +124,8 @@ check_cluster() {   # <name> <kubeconfig>: what is the same on the hub and on a 
     && awk '$4=="Completed"||($4=="Error"&&$2~/^(installer|revision-pruner)-/){next}
             {split($3,a,"/")} $4!="Running"||a[1]!=a[2]{n++; if(n<=10) print "  WARN  pod "$1"/"$2" "$3" "$4}
             END{if(n>10) print "  WARN  ... "n-10" more pods"; if(!n) print "  OK    pods"}' <<<"$r" || ko "pods not readable"
+  r=$(k "$cfg" get pods -A --field-selector=status.phase=Failed --no-headers 2>/dev/null | wc -l)
+  [ "$r" = 0 ] || info "$r failed pod(s): scripts/clean-leftover-pods.sh deletes those that are leftovers"
   r=$(k "$cfg" get inferenceservice -A -o json 2>/dev/null) && jq -r '.items[]
     | (.metadata.namespace + "/" + .metadata.name) as $n | (.status.conditions // []) as $c
     | if any($c[]; .type=="Stopped" and .status=="True") then "  INFO  model \($n) stopped"

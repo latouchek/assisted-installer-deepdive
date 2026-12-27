@@ -188,6 +188,7 @@ policies/     day 2, read by Argo CD: the configuration of the clusters (PolicyG
 deployment/   the Argo CD objects that connect the hub to siteconfig/ and policies/
 scripts/      prepare-hub.sh, create-spoke-secrets.sh, bootstrap-gitops.sh, status.sh, lab-health.sh, spoke-credentials.sh,
               new-spoke.sh, spoke-preflight.py, spoke-wait.sh, render-policies.sh, apply-policies.sh, shared-s3.sh,
+              build-next.sh, clean-leftover-pods.sh,
               rhoai-project.sh, llm-key-secret.sh, rag-ingest.sh, law-rag-demo.sh
 skills/       ztp-lab, a skill that lets an AI agent drive this lab
 docs/         rag-on-openshift-ai.md: how the RAG of OpenShift AI works (components, upstream projects, flows)
@@ -4777,6 +4778,8 @@ What had to be improvised for spoke04 is now a script, and the skills ([skills/]
 | [scripts/spoke-preflight.py](scripts/spoke-preflight.py) `<spoke>` | checking by hand addresses, DNS, BMC, Secrets, memory before the merge (a MAC address of hci01 had been given to spoke04) |
 | [scripts/spoke-wait.sh](scripts/spoke-wait.sh) `<spoke>` | a polling loop written each time: this one ends, 0 done, 1 failed, 2 stalled, and names the layer to look at |
 | [scripts/render-policies.sh](scripts/render-policies.sh) `--check` | installing the PolicyGenerator plugin to see what Argo CD will render |
+| [scripts/build-next.sh](scripts/build-next.sh) | knowing the order of the whole construction: it finds the first stage that is not done, from the hosts to the applications, and names its command |
+| [scripts/clean-leftover-pods.sh](scripts/clean-leftover-pods.sh) `[--dry-run]` | deleting by hand the failed pods left by an installation or a reboot; it keeps those whose owner is not healthy, those without owner and the Jobs of users |
 | [scripts/new-spoke.sh](scripts/new-spoke.sh) `<spoke> --ip ... --host ...` | copying the files of spoke04 and replacing names, addresses and PCI functions by hand |
 | [scripts/apply-policies.sh](scripts/apply-policies.sh) `<spoke>` | writing a ClusterGroupUpgrade (part 13) after a change of policies |
 | [../skills/check-skills.sh](../skills/check-skills.sh) | skills that name files that no longer exist |

@@ -1,7 +1,7 @@
 ---
 name: assisted-installer-lab
 description: "Deploy, check and destroy OpenShift clusters on a local KVM lab with a podman Assisted Installer and its REST API: Single Node OpenShift or a compact 3-node cluster, operators at install time or day 2, OpenShift AI with S3 object storage (ODF MCG on SNO, full ODF on the compact cluster), disconnected (air-gapped) installations from a mirror registry. Use when asked to deploy/redeploy/destroy an SNO or compact cluster, install an operator, set up OpenShift AI or S3, show or run the Assisted Installer API calls by hand, or debug an installation."
-version: 2.16.0
+version: 2.17.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -75,6 +75,7 @@ pgrep -af 'deploy-cluster|day2.sh|mcg-s3-install'    # is it still running?
 ```mermaid
 flowchart TD
   A{Task} -->|spokes, ZTP, OpenShift AI on a spoke| Z[Skill ztp-lab]
+  A -->|the whole lab: hub and spokes| W[ztp/scripts/build-next.sh, skill ztp-lab 0b]
   A -->|state of the lab| L[ztp/scripts/lab-health.sh, then scripts/status.sh]
   A -->|deploy| P[0: scripts/preflight.sh]
   P -->|KO: fix it, again| P
@@ -85,10 +86,9 @@ flowchart TD
   A -->|GPU| G[9: scripts/host-pci-passthrough.sh]
 ```
 
-- **Do not write what exists**: a deployment, a wait, an operator, an S3 or a GPU already has its script in `scripts/`
-  (table of procedure 2, then `ls scripts`). A script that fails is repaired in the repository, not replaced by hand.
-- **Every loop ends**: repeat a check only after something changed. The same failure twice after the same fix, or three
-  rounds: stop, report what was tried, ask.
+- **Do not write what exists**: look in `scripts/` first. A script that fails is repaired there, not replaced by hand.
+- **Every loop ends**: the same failure twice after the same fix, or three rounds: stop, report, ask.
+- **Leftover pods are always deleted**, once the cluster is healthy: `ztp/scripts/clean-leftover-pods.sh`. `KEPT` ones are reported.
 - **Keep the lesson**: a new problem goes to `docs/troubleshooting.md`, or better into `scripts/preflight.sh` when a machine
   can see it, in the same PR; then `skills/check-skills.sh`.
 
@@ -116,6 +116,17 @@ pulls the newest Assisted Installer images. A restart forgets every cluster in t
 while one is installing. Cluster version: `OCP_VERSION=x.y scripts/deploy-...` (`docs/09-openshift-versions.md`).
 
 ### 2. Deploy
+
+```mermaid
+flowchart LR
+  R[ai-pod.sh up: API 200] --> P[preflight.sh topology] -->|KO: fix, again| P
+  P -->|0 KO| D[deploy script, detached] --> T[tail the log every 1-2 min]
+  T -->|EXIT=0| S[status.sh] --> C[ztp/scripts/clean-leftover-pods.sh] --> N{Hub of ZTP?}
+  T -->|EXIT=3| Y[day2.sh topology, one time] --> S
+  T -->|other EXIT| F[docs/troubleshooting.md, then stop and report]
+  N -->|yes| Z[copy kubeconfig and password to the spokes host, ztp/scripts/build-next.sh]
+```
+
 | Request | Command |
 | --- | --- |
 | SNO, default operators | `scripts/deploy-sno.sh` (~33 min) |
@@ -147,8 +158,8 @@ only. Run it for any question about the state of the lab, before a deployment or
 and after a repair; how to read it and what to do after a reboot: skill `ztp-lab`, part 0.
 **One cluster in detail**:
 `scripts/status.sh <sno|sno-ai|compact|compact-ai>`. Expected: nodes Ready, ClusterVersion Available, all CO
-Available/!Progressing/!Degraded, no pod outside Running/Completed (old `installer-*` in Error are
-fine). OpenShift AI: CSV `rhods-operator` Succeeded, DSC `Ready`, kserve `Managed/RawDeployment`.
+Available/!Progressing/!Degraded, no pod outside Running/Completed (old `installer-*` in Error:
+`ztp/scripts/clean-leftover-pods.sh`). OpenShift AI: CSV `rhods-operator` Succeeded, DSC `Ready`, kserve `Managed/RawDeployment`.
 ODF (`compact-ai`): StorageCluster `Ready`, Ceph `HEALTH_OK`, profile `lean`.
 
 ### 4. Operators (`docs/04-operators.md`)

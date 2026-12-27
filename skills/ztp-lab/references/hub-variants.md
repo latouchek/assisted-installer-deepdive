@@ -8,6 +8,17 @@ no secret printed, ask before destroying, never claim a check you did not run. P
 | --- | --- |
 | Disconnected lab | README part 17 and deepdive `docs/14-disconnected.md`. Mode of the lab: `oc -n openshift-gitops get applications.argoproj.io clusters -o jsonpath='{.spec.source.repoURL} {.spec.source.path}'` = `http://git.lab.test:3000/... ztp/siteconfig-disconnected` means disconnected. Then: images from Quay `registry.lab.test:8443/mirror`, ISOs `http://images.lab.test`, Git = Gitea mirror of GitHub (refreshed every 10 min, `mirror-sync` to force), the VMs reach the LAN only (boundary `airgap-boundary.sh` on both hosts), spoke pull secret `/opt/airgap/auth.json`, folders `siteconfig-disconnected/` and `policies-disconnected/`, workloads not deployed (label removed). The disconnected settings (`MIRROR_*`, `ZTP_MIRROR_RESOURCES_DIRS`) are in `config/local.env` of the **hub host** only |
 
+```mermaid
+flowchart LR
+  H{Hub} -->|OpenShift, connected| P[prepare-hub.sh] --> S[Machines, Secrets, preflight 0 KO] --> B[bootstrap-gitops.sh main]
+  H -->|disconnected| D[1b: prepare-hub.sh ON the hub host] -->|line 'disconnected: ISOs from'| SD[Secrets with the mirror auth] --> BD[bootstrap-gitops.sh on Gitea]
+  D -->|line missing| X[Stop: config/local.env of the hub host]
+  H -->|OKD| O[1c: build-okd-catalog.sh, prepare-hub.sh] --> SO[okd-auth.json] --> BO[bootstrap-gitops.sh, siteconfig-okd]
+  P -->|a wait times out| R[Fix that operator, run it again: idempotent] --> P
+```
+
+The whole construction, and what comes before and after: `references/build-lab.md`.
+
 ### 1. Prepare the hub (once, idempotent)
 `scripts/prepare-hub.sh` (~10 min): operators, MultiClusterHub with SiteConfig, AgentServiceConfig, metal3
 Provisioning, PolicyGenerator plugin in Argo CD. Then `scripts/bootstrap-gitops.sh <branch>`
