@@ -120,6 +120,21 @@ ev=models("off"); check('first model off: backup, said in the page',ask()==["sma
 check('not asked again for a while',ask()==["small"] and "http://a/v1" in app.DOWN); app.DOWN["http://a/v1"]=(0,""); app.probe=lambda b,timeout=4:["big"]; check('asked again later',ask()==["big"] and not app.DOWN)
 models(503); check('503: backup',ask()==["small"] and calls==["big","small"]); models(400); check('400: no second try',fails(urllib.error.HTTPError) and calls==["big"])
 models("cut"); check('cut in the middle: no mix of two answers',fails(TimeoutError) and calls==["big"])
+# Insights: a report, an old one, none, a cluster that does not answer
+now=lambda h: (app.datetime.datetime.now(app.datetime.timezone.utc)-app.datetime.timedelta(hours=h)).strftime('%Y-%m-%dT%H:%M:%SZ')
+H=lambda r,s="Enabled",d="x": {"description":d,"totalRisk":r,"state":s,"advisorURI":"https://a/"+d}
+REP={"hub-cluster":{"downloadedAt":now(1),"healthChecks":[H(2,d="mod"),H(4,d="crit"),H(3,"Disabled","off")]},"clean":{"downloadedAt":now(1)},"old":{"downloadedAt":now(30)},"new":None}
+def ins(path,params=None,**k):
+    c=app.target() or "hub-cluster"
+    if path.endswith("managedclusters"): return {"items":[{"metadata":{"name":n,"labels":{"local-cluster":"true"} if n=="local-cluster" else {}}} for n in ("local-cluster","clean","old","new","dead")]}
+    if c=="dead": raise urllib.error.HTTPError(path,403,"x",{},io.BytesIO(b""))
+    if path.endswith("datagathers"): return {"items":[{"metadata":{"creationTimestamp":now(1)},"status":{"conditions":[{"type":"Progressing","status":"False","reason":"GatheringFailed"}]}}]}
+    return {"status":{"insightsReport":REP[c]}}
+app.kget=ins; t=app.run_tool("insights",{}); L={l.split(":")[0]:l for l in t.splitlines() if not l.startswith(" ")}
+check('insights: each cluster once, the hub too',list(L)==["hub-cluster","clean","old","new","dead"])
+check('worst first, disabled left out',t.index("Critical: crit")<t.index("Moderate: mod") and "https://a/crit" in t and "off" not in t.replace("disabled","") and "1 disabled" in t)
+check('clean, old, none, unreadable are told apart',"no known problem" in L["clean"] and "OLD" in L["old"] and "NO REPORT" in L["new"] and "GatheringFailed" in L["new"] and "no known problem" not in L["new"] and "UNKNOWN" in L["dead"])
+check('always every cluster, nothing to run without a report',app.run_tool("insights",{"cluster":"new"})==t and "no command to run" in L["new"])
 # the panel shows the GPU of the model that answers
 A,B=app.BACKENDS; A["thanos"],B["thanos"]="https://thanos.a","https://thanos.b"; app.DOWN.clear()
 app.LIVE={b["url"]:app.collections.deque() for b in (A,B)}; app.LIVE_STATE={b["url"]:{"error":"","kv_tokens":None} for b in (A,B)}

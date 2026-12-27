@@ -140,6 +140,31 @@ them. **An agent never approves a proposal for the user** and never calls `/api/
 first by run.sh with `kube/config-<spoke>`; the ACM work agent may not write it). To add an action: `ACTION_HELP`, `prepare`,
 `execute` in `app.py`, its RBAC **and** its admission policy, `test_actions.py`; keep `PROTECTED` equal to the two policies.
 
+Change the troubleshooter (loop 6 of SKILL.md):
+
+```mermaid
+flowchart TD
+  A[Change a tool in app/app.py] --> B{Reads a new API?}
+  B -->|yes| C[access.yaml and spoke-access.yaml in demos/hub-troubleshooter/hub/, read only] --> D
+  B -->|no| D[test_actions.py: normal, empty, old, unreadable]
+  D -->|a check fails: run.sh refuses to deploy| A
+  D -->|all pass| E[run.sh spoke03]
+  E --> F[ask.sh spoke03 --facts tool]
+  F -->|a fact is missing or false| A
+  F -->|true| G[ask.sh spoke03: questions whose answer you know, and --check]
+  G -->|wrong| H{Why?}
+  H -->|the tool did not say it| A
+  H -->|the model chose a wrong argument| I[Remove the choice from the tool] --> A
+  H -->|the facts were there| J[Prompt, last] --> D
+  G -->|right| K[README Step, graph, check-skills.sh, PR]
+```
+
+Three rounds at most, then report. A case the lab does not have today is invented in the process of the test only
+(`ask.sh spoke03 --with-insights "..."`), never on a cluster.
+
+Insights (README Step 95): the tool `insights` reads the report each cluster holds (`InsightsOperator`, last `DataGather`). `NO REPORT`
+is not "no problem". ACM writes "healthy" in its log for a cluster without report: do not trust that line.
+
 The GPU panel shows the GPU of the model that answers (`in_use` in `app.py`, README Step 93), spoke04 or the hub.
 
 Live vLLM metrics (README Step 86): the app reads vLLM /metrics every 2 s through the relay (`/api/gpu/live`, last hour in

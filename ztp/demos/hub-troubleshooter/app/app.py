@@ -506,6 +506,53 @@ def operators():
     return f"{total} operators (CSV):\n" + "\n".join(rows)
 
 
+RISK = {1: "Low", 2: "Moderate", 3: "Important", 4: "Critical"}
+
+
+def insights():
+    """The recommendations of OpenShift Insights that each cluster already holds (its InsightsOperator). Nothing is sent or
+    asked to Red Hat from here. No report is not a good report: it is said in so many words. Always every cluster: with a
+    choice, the model read the hub only and answered for all."""
+    names = [HUB_NAME] + [c["metadata"]["name"] for c in items("/apis/cluster.open-cluster-management.io/v1/managedclusters")
+                          if (c["metadata"].get("labels") or {}).get("local-cluster") != "true"]
+    out = []
+    for name in names:
+        CTX.cluster = name
+        try:
+            out.append(insights_text(name))
+        except urllib.error.HTTPError as e:
+            out.append(f"{name}: UNKNOWN, Insights not readable (HTTP {e.code})")
+        except Exception as e:
+            out.append(f"{name}: UNKNOWN, Insights not readable ({short(e, 120)})")
+        finally:
+            CTX.cluster = ""
+    return "\n".join(out)
+
+
+def insights_text(name):
+    rep = (kget("/apis/operator.openshift.io/v1/insightsoperators/cluster").get("status") or {}).get("insightsReport") or {}
+    when = rep.get("downloadedAt")
+    if not when:
+        why = "no gathering has finished yet, the first one comes within 2 h"
+        try:
+            runs = sorted(items("/apis/insights.openshift.io/v1/datagathers"), key=lambda d: d["metadata"]["creationTimestamp"])
+            c = next((c for c in (runs[-1].get("status") or {}).get("conditions") or [] if c["type"] == "Progressing"), {}) if runs else {}
+            if c.get("reason"):
+                why = f"last gathering {age(runs[-1]['metadata']['creationTimestamp'])} ago: {c['reason']}" + ("" if c["reason"] == "GatheringSucceeded" else ", the cluster tries again 2 h after it")
+        except Exception:
+            pass                                      # the reason is a detail, the absence of a report is the fact
+        return (f"{name}: NO REPORT, this cluster was not analysed: do not call it free of known problems ({why}). "
+                "Nothing to do and no command to run: it comes by itself. If there is still none after a day: oc get clusteroperator insights")
+    head = f"{name}: report {age(when)} old" + ("" if recent(when, 6 * 3600) else " (OLD: one comes every 2 h, is console.redhat.com reachable?)")
+    checks = rep.get("healthChecks") or []
+    on = sorted((c for c in checks if c.get("state") != "Disabled"), key=lambda c: -c.get("totalRisk", 0))
+    off = f", {len(checks) - len(on)} disabled by the user" if len(checks) > len(on) else ""
+    if not on:
+        return f"{head}, no known problem{off}"
+    return f"{head}, {len(on)} recommendation(s){off}\n" + "\n".join(
+        f"  - {RISK.get(c.get('totalRisk'), '?')}: {short(c.get('description', ''), 260)} | {c.get('advisorURI', '')}" for c in on[:10])
+
+
 def acm_status():
     out = []
     for m in items("/apis/operator.open-cluster-management.io/v1/multiclusterhubs"):
@@ -1156,6 +1203,7 @@ TOOLS = [
     fn("argocd_apps", "Argo CD Applications (OpenShift GitOps): sync and health status. It shows neither the pods nor the logs of Argo CD itself: find_pods, then pod_logs."),
     fn("model_serving", "OpenShift AI InferenceServices, whether they are Ready, and their pods."),
     fn("fleet", "The managed clusters of ACM (the spokes) with their availability and a health summary of each. Use it to know which clusters exist."),
+    fn("insights", "Known problems and risky settings that Red Hat Insights found in the configuration of each cluster, with their risk and a link to the fix. Up to 2 h old: not for what is happening now. Gives every cluster."),
     fn("gpu_metrics", "Usage of the GPUs that serve this chat (the one in use, then the other: spoke04 and the hub) now and over 15 min: utilization, memory, power, temperature, PCIe replays, and the vLLM requests, KV cache and tokens/s of the model."),
 ]
 # The tools that read one cluster take its name: the hub by default, or a managed cluster (through ACM)
@@ -1179,7 +1227,7 @@ ACTION_TOOLS = [
 FUNCS = {"cluster_overview": cluster_overview, "cluster_operators": cluster_operators, "problem_pods": problem_pods,
          "warning_events": warning_events, "find_pods": find_pods, "pod_details": pod_details, "pod_logs": pod_logs, "workloads": workloads,
          "machine_config_pools": machine_config_pools, "operators": operators, "acm_status": acm_status,
-         "argocd_apps": argocd_apps, "model_serving": model_serving, "fleet": fleet, "gpu_metrics": gpu_metrics,
+         "argocd_apps": argocd_apps, "model_serving": model_serving, "fleet": fleet, "insights": insights, "gpu_metrics": gpu_metrics,
          "known_fixes": known_fixes, "propose_action": propose_action}
 
 
@@ -1206,7 +1254,7 @@ SYSTEM = f"""You are the troubleshooting assistant of the OpenShift hub cluster 
 OpenShift 5.0 that runs Red Hat Advanced Cluster Management (GitOps ZTP of the spokes), OpenShift GitOps (Argo CD), TALM,
 OpenShift AI (it serves a model on its GPU) and the NVIDIA GPU Operator. You run on a spoke and you have read-only tools on the API
 of the hub and, through ACM, on the APIs of its managed clusters: the cluster tools take cluster=<name> ({HUB_NAME} by default);
-fleet lists the clusters and their health; gpu_metrics shows the GPUs that serve the models of this chat.
+fleet lists the clusters and their health; insights gives the known problems Red Hat found in their configuration; gpu_metrics shows the GPUs that serve the models of this chat.
 Rules:
 - Call tools to get facts before you answer; never invent names, versions, numbers or messages.
 - Say which cluster each finding comes from. A question about a spoke means cluster=<spoke> on the cluster tools.
@@ -1245,12 +1293,14 @@ models). Write a short health report of the hub and of its fleet:
 2. Problems, most serious first, each with its evidence (resource and message) and its likely cause.
 3. Next steps: oc commands to investigate or to fix (read-only first).
 Use only these facts. Rate from the current state (ClusterVersion, ClusterOperators, nodes, pods, ACM, Argo CD,
-InferenceServices); warning events are history and alone do not make the hub Degraded. If everything is healthy,
+InferenceServices); warning events are history and alone do not make the hub Degraded. insights gives advice on the
+configuration, up to 2 h old: list its recommendations under Problems with their risk and link, but they do not make a cluster
+Degraded; a cluster with NO REPORT was not analysed, say it in one line. If everything is healthy,
 say so in two sentences, and mention the leftovers to clean up if any."""
 
 HEALTH_CHECK = [("cluster_overview", {}), ("cluster_operators", {}), ("problem_pods", {}), ("warning_events", {"limit": 12, "minutes": 30}),
                 ("machine_config_pools", {}), ("operators", {}), ("acm_status", {}), ("argocd_apps", {}), ("model_serving", {}),
-                ("fleet", {}), ("gpu_metrics", {})]
+                ("fleet", {}), ("insights", {}), ("gpu_metrics", {})]
 
 
 def llm_stream(messages, tools=None, force=""):
@@ -1524,7 +1574,7 @@ table.data{border-collapse:collapse;width:100%;font-size:12px;margin-bottom:12px
 <div class="chips" id="chips">
 <span>Diagnose the pods that have a problem</span><span>Which cluster of the fleet has a problem?</span>
 <span>Diagnose spoke03: operators, nodes and pods</span><span>Is ACM healthy and are the managed clusters available?</span>
-<span>How busy is the GPU in use?</span><span>What happened on the hub in the last hour?</span></div>
+<span>How busy is the GPU in use?</span><span>Does Red Hat Insights know a problem on a cluster?</span><span>What happened on the hub in the last hour?</span></div>
 <div class="inputbar"><textarea id="q" placeholder="Ask for a diagnosis of the hub or of a spoke...  (Enter to send, Shift+Enter for a new line)"></textarea>
 <button id="send">Send</button><button id="check" class="check">Health check</button><button id="fixes" class="check" hidden>Find fixes</button><button id="new" class="ghost">New conversation</button></div>
 </div></footer>
