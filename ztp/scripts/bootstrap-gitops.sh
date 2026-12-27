@@ -14,6 +14,7 @@ REPO=${GIT_REPO:-https://github.com/latouchek/assisted-installer-deepdive.git}
 SITECONFIG_PATH=${SITECONFIG_PATH:-ztp/siteconfig}
 # Folder of the policies: ztp/policies, or ztp/policies-disconnected
 POLICIES_PATH=${POLICIES_PATH:-ztp/policies}
+export KUBECONFIG=${KUBECONFIG:-${KUBE_DIR:-/opt/assisted-installer-deepdive/kube}/config-hub-cluster}   # the hub, also in a shell without it
 oc whoami >/dev/null
 
 # Repository and branch are set before the Applications are created: with automated sync, Argo CD

@@ -65,9 +65,8 @@ the same VMs: one or the other.
 Deployment ~33-46 min (day 2 included; the update, ~1 h, is separate), `day2.sh` / MCG alone ~6 min: longer than an agent's command timeout. Launch detached, then
 poll the log with short commands; never `sleep` for minutes, never relaunch while it runs:
 ```bash
-nohup bash -c 'scripts/deploy-sno-ai.sh; echo EXIT=$?' > deploy.log 2>&1 &
-tail -3 deploy.log                                   # every 1-2 min; done when EXIT=<code> shows up (0 = OK)
-pgrep -af 'deploy-cluster|day2.sh|mcg-s3-install'    # is it still running?
+scripts/detached.sh deploy.log scripts/deploy-sno-ai.sh   # not nohup by hand: its exit code is easily lost
+scripts/detached.sh --status deploy.log                   # every 1-2 min: 3 running, 0 OK, 1 failed
 ```
 
 ## Start here: the graph of every task

@@ -42,4 +42,4 @@ hub it runs as a service of the multicluster engine, and Kubernetes objects repl
 
 Catalog of OpenShift 5.0 at that date, for the hub operators: ACM `release-5.0` (5.0.1; ACM and the
 multicluster engine now follow the OpenShift version numbers), OpenShift GitOps `gitops-1.22`, TALM
-`stable` (5.0.0), LVM Storage `stable-5.0`. OpenShift AI (`rhods-operator`) is not published for 5.0 yet.
+`stable` (5.0.0), LVM Storage `stable-5.0`. OpenShift AI (`rhods-operator`) was not published for 5.0 at that date; it is since (3.6.0).
