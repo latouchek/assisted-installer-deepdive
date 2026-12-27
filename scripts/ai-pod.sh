@@ -11,7 +11,7 @@
 # configmap-disconnected.yml goes with pod-disconnected.yml: images from MIRROR_REGISTRY, and the @...@ values
 # filled in from config/lab.env, the oc-mirror resources (MIRROR_RESOURCES_DIR) and the CA (MIRROR_CA_FILE).
 # render writes the files 'up' would use to assisted-installer/rendered/ (ignored by git), without starting anything.
-# The pod keeps nothing: down forgets every cluster, up downloads the ISOs again (docs/00-lab-setup.md).
+# up on a stopped pod starts it again with its clusters. down removes it: it forgets every cluster, and the next up downloads the ISOs again (docs/00-lab-setup.md).
 set -euo pipefail
 source "$(dirname "$0")/lib/common.sh"
 source "$REPO_DIR/config/lab.env"
@@ -51,7 +51,15 @@ PY
 }
 
 up() {
-  local cm pod
+  local cm pod state
+  # After a reboot of the host the pod exists, stopped: "play kube" refuses it. Start it, with the clusters it holds
+  if podman pod exists assisted-installer; then
+    state=$(podman pod inspect assisted-installer | jq -r 'if type == "array" then .[0] else . end | .State')
+    [ "$state" = Running ] && { log "Already running (restart = a new pod, without its clusters)"; return; }
+    log "The pod exists ($state): starting it, with the clusters it held (restart = a new pod, without them)"
+    podman pod start assisted-installer >/dev/null
+    return
+  fi
   cm=$(mktemp --suffix=.yml); pod=$(mktemp --suffix=.yml)
   trap 'rm -f "$cm" "$pod"' RETURN
   if [ -n "$DISCONNECTED" ]; then

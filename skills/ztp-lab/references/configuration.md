@@ -45,3 +45,32 @@ of `machineNetwork`. Day-2 network = NodeNetworkConfigurationPolicies from a pol
 `oc get nncp`, `oc get nns <node> -o json`, `/proc/net/bonding/bond2` (via `oc debug node`), ping `10.21.0.<n>`
 and `192.168.122.<n>` from the host. VLAN dead after a host reboot: the host VLAN ports lost their addresses,
 `/opt/assisted-installer-deepdive/terraform/network/setup-ovs.sh` (changes host networking: ask first).
+
+### Change the OpenShift version of the spokes (loop 7)
+
+```mermaid
+flowchart TD
+  A[scripts/catalog-channels.sh version] -->|an operator is absent| X[Stop: tell the user, another version or another operator]
+  A -->|all OK| R{Release published, and a boot image of this minor in hub/agentserviceconfig.yaml?}
+  R -->|no| O[Add it, check the URL] --> G
+  R -->|yes| G[grep the old version in policies, siteconfig, demos, skills, README]
+  G --> E[Change on a branch, in a separate worktree]
+  E --> K[render-policies.sh --check, check-skills.sh]
+  K -->|KO| E
+  K -->|0 KO| P[Pull request: what was not tested; the user merges]
+  P --> N{The cluster exists?}
+  N -->|no| B[build-next.sh]
+  N -->|yes, next release| T[Day 2 update, README part 13]
+  N -->|yes, and no update path| Y[Ask: installing it again destroys it]
+```
+
+| Do not forget | Where |
+| --- | --- |
+| Release | `siteconfig/clusterimagesets.yaml`, `siteconfig/<spoke>/clusterinstance.yaml` |
+| Target of the update policy: an old one asks a new cluster to go back | `policies/source-crs/cluster-version/clusterversion.yaml` and the patches of the profile |
+| Channels of LVM Storage, ODF, OpenShift AI | `policies/source-crs/`, patches of the profiles |
+| Driver of the GPU: RHCOS 9 and RHCOS 10 need different ones | `policies/source-crs/gpu/clusterpolicy.yaml` |
+| A profile that shares a file with yours, on another version | patch it with its own channel (`policies/hci.yaml`) |
+
+Before the hub is ready, `render-policies.sh --check` cannot run: render with a local PolicyGenerator, say so in the pull request, and run
+the check before `scripts/bootstrap-gitops.sh`. "In the catalog" is not "works": say what only the installation will prove.

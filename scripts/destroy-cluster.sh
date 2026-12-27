@@ -27,6 +27,13 @@ run() { if [ $DRY = 1 ]; then echo "  [dry-run] $*"; else "$@"; fi; }
 
 # Inventory
 AI_UP=0; ai_ready && AI_UP=1
+# A stopped Assisted Installer still holds the cluster: left there, it blocks the next deployment (preflight.sh)
+AI_POD=0; podman pod exists assisted-installer 2>/dev/null && AI_POD=1
+if [ $AI_UP = 0 ] && [ $AI_POD = 1 ] && [ $DRY = 0 ]; then
+  echo ">> starting the Assisted Installer, to remove the cluster from it"
+  podman pod start assisted-installer >/dev/null 2>&1
+  for _ in $(seq 30); do ai_ready && { AI_UP=1; break; }; sleep 3; done
+fi
 if [ $AI_UP = 1 ]; then
   CLUSTER_IDS=$(curl -s "$API/clusters" | jq -r --arg n "$CLUSTER_NAME" '.[] | select(.name == $n) | .id')
   INFRAENV_IDS=$(curl -s "$API/infra-envs" | jq -r --arg n "${CLUSTER_NAME}_infra-env" '.[] | select(.name == $n) | .id')
@@ -39,8 +46,12 @@ echo "=== Destroying cluster '$CLUSTER_NAME' ($TOPO) ==="
 echo "Terraform ($TF_DIR):"; echo "${TF_RES:-(no resource)}" | sed 's/^/  /'
 if [ $AI_UP = 1 ]; then
   echo "Assisted Installer: clusters=[${CLUSTER_IDS//$'\n'/ }] infra-envs=[${INFRAENV_IDS//$'\n'/ }]"
+elif [ $AI_POD = 1 ] && [ $DRY = 1 ]; then
+  echo "Assisted Installer: stopped, it will be started to remove the cluster from it"
+elif [ $AI_POD = 1 ]; then
+  echo "Assisted Installer: does not answer ($AI_URL), the cluster stays in it"
 else
-  echo "Assisted Installer: not reachable ($AI_URL), API step skipped"
+  echo "Assisted Installer: no pod on this host, nothing to remove from it"
 fi
 for f in "${FILES[@]}"; do echo "File: $f"; done
 echo
@@ -85,5 +96,8 @@ if [ $DRY = 0 ]; then
     virsh -c "$LIBVIRT_URI" dominfo "$n" >/dev/null 2>&1 && warn "domain $n still exists" || echo "OK: VM $n removed"
   done
   [ $AI_UP = 1 ] && echo "OK: clusters left in the Assisted Installer: $(curl -s "$API/clusters" | jq length)"
+fi
+if [ $DRY = 0 ] && [ $AI_UP = 0 ] && [ $AI_POD = 1 ]; then
+  echo "KO: '$CLUSTER_NAME' may still be in the Assisted Installer: scripts/ai-pod.sh up, then this script again"; exit 1
 fi
 echo "Done."

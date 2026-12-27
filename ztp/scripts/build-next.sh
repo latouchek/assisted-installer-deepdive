@@ -30,7 +30,10 @@ if ! quiet hub get --raw /readyz; then
       && next "kubeconfig of the hub not on this host" "copy kube/config-hub-cluster and credentials/pwd-hub-cluster from $HUB_HOST (README Step 37)"
     next "the VM sno-hub exists, its API does not answer" "scripts/lab-health.sh: repair, do not reinstall"
   fi
-  next "no hub" "skill assisted-installer-lab on $HUB_HOST: scripts/ai-pod.sh up, scripts/preflight.sh sno-hub until 0 KO, scripts/deploy-sno-hub.sh detached (~56 min)"
+  # The hub is deployed with the copy of the repository of its host: an old one has old scripts and rules
+  [ "$(git -C "$REPO" rev-parse HEAD 2>/dev/null)" = "$(on_hub_host "git -C $REPO rev-parse HEAD" 2>/dev/null)" ] && done_ "same commit on both hosts" \
+    || next "$HUB_HOST and this host do not have the same commit" "git -C $REPO pull --ff-only origin main, on the one that is behind (local changes there: ask)"
+  next "no hub" "skill assisted-installer-lab on $HUB_HOST: scripts/ai-pod.sh up, scripts/preflight.sh sno-hub until 0 KO, scripts/detached.sh /var/log/deploy-sno-hub.log scripts/deploy-sno-hub.sh (~56 min)"
 fi
 bad=$(hub get clusteroperators --no-headers | awk '$3!="True"||$5!="False"{print $1}' | paste -sd' ')
 [ -z "$bad" ] && done_ "API and ClusterOperators" || next "ClusterOperators not healthy: $bad" "scripts/lab-health.sh, then docs/troubleshooting.md"
@@ -52,7 +55,7 @@ done
 
 echo "== 5. Argo CD on Git"
 quiet hub -n openshift-gitops get applications.argoproj.io clusters policies && done_ "Applications clusters, policies ($(hub -n openshift-gitops get applications.argoproj.io clusters -o jsonpath='{.spec.source.targetRevision}, {.status.sync.status}'))" \
-  || next "Argo CD does not read Git yet" "scripts/bootstrap-gitops.sh main (the installations start at once)"
+  || next "Argo CD does not read Git yet" "scripts/render-policies.sh --check until 0 KO, then scripts/bootstrap-gitops.sh main (the installations start at once)"
 
 echo "== 6. Spokes"
 for s in $SPOKES; do

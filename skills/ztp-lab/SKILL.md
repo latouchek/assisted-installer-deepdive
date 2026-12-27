@@ -73,6 +73,7 @@ flowchart TD
   D --> G{Changes Git?}
   G -->|yes| H[Loop 2: change] --> V
   G -->|an application with a model| M[Loop 6: application] --> V
+  G -->|another OpenShift version| O[Loop 7: version] --> V
   G -->|no| V[Prove it on the cluster itself, then lab-health.sh]
   F --> G
   V -->|not proven| R
@@ -85,6 +86,8 @@ flowchart TD
 | --- | --- |
 | check hosts, VMs, clusters, GPUs, models one by one | `scripts/lab-health.sh`; one spoke in detail: `scripts/status.sh <spoke>` |
 | build the hub and the spokes, or find where a construction stopped | `scripts/build-next.sh`: it names the next command (`references/build-lab.md`) |
+| run a step longer than a few minutes | `../scripts/detached.sh <log> <command>`, then `--status <log>`: never `nohup` by hand |
+| know if an operator exists for an OpenShift version | `scripts/catalog-channels.sh <5.0> [operator]`: no cluster needed |
 | delete failed pods | `scripts/clean-leftover-pods.sh` |
 | write the files of a new spoke | `scripts/new-spoke.sh <spoke> --ip ... --host ... [--gpu ...]` (one NIC, copied from spoke04) |
 | check the files, addresses, DNS, BMC of a new spoke | `scripts/spoke-preflight.py <spoke>` |
@@ -120,6 +123,8 @@ three rounds in all: stop, report what was tried and what was seen, ask.** Never
 5. **Build**: `scripts/build-next.sh` → do its NEXT → again, until COMPLETE.
 6. **Application with a model** (graph: `references/openshift-ai.md`): offline tests → deploy → real questions whose answer you
    know → a wrong answer is first a missing fact: fix the tool, then the code, the prompt last → again.
+7. **OpenShift version** (graph: `references/configuration.md`): catalog → boot image → every place that names the old one → 0 KO →
+   PR → build or update.
 
 **Leftover pods are deleted, always** (rule of the user, no need to ask): after an installation, a reboot, an update or a repair,
 once `lab-health.sh` shows 0 KO, run `scripts/clean-leftover-pods.sh`. It deletes only failed pods whose work is done by a
@@ -137,7 +142,7 @@ This file holds what every task needs. The procedures are in `references/`: open
 | Prepare the hub (once), disconnected lab, the lab with OKD | 1, 1b, 1c | `references/hub-variants.md` |
 | Add, remove or replace a spoke; the hyperconverged cluster hci01; change the role of a cluster | 2, 3, 1d, 1e | `references/spokes.md` |
 | A spoke with its own GPU on another host, the shared S3, a model on that GPU, which model an application should use | 2b, 9, 9b, 9c | `references/gpu-spoke.md` |
-| Configuration of a spoke (policies, TALM, versions), its network (bond, VLAN) | 4, network | `references/configuration.md` |
+| Configuration of a spoke (policies, TALM, versions, **change of OpenShift version**), its network (bond, VLAN) | 4, network | `references/configuration.md` |
 | Debug an installation: the first layer that is not done | 5 | `references/debug.md` |
 | Workloads from Git (ApplicationSets, Placements) | 6 | `references/workloads.md` |
 | OpenShift AI: RAG, legal knowledge base, workbenches demo, a project through the API, any model from any source (model serving: pipeline, WUI, Git), a model on the GPU of the hub used by a spoke, the troubleshooter app of the hub and its spokes with a GPU panel and actions on approval | 7, 7b, 7c, 7e, 7f, 8 | `references/openshift-ai.md` |
