@@ -72,10 +72,11 @@ flowchart TD
   E -->|not found| F[Say so to the user, propose a plan, wait for the agreement]
   D --> G{Changes Git?}
   G -->|yes| H[Loop 2: change] --> V
+  G -->|an application with a model| M[Loop 6: application] --> V
   G -->|no| V[Prove it on the cluster itself, then lab-health.sh]
   F --> G
   V -->|not proven| R
-  V -->|proven| P[clean-leftover-pods.sh] --> L[Loop 4: keep the lesson] --> Z[Report: numbers, what was not checked]
+  V -->|proven| P[clean-leftover-pods.sh] --> L[Loop 4: keep the lesson, the graphs and the loops] --> Z[Report: numbers, what was not checked]
 ```
 
 **Do not write what exists.** Before a command of more than a line, a polling loop or a manifest, look here:
@@ -96,6 +97,7 @@ flowchart TD
 | prepare a host for a GPU, put it on the LAN | `../scripts/host-pci-passthrough.sh`, `../terraform/network/lan-bridge.sh` (NetworkManager) or `../terraform/network/lan-bridge-netplan.sh` (Ubuntu) |
 | write an InferenceService, a vLLM runtime, a copy job to S3 | `demos/spoke-gpu-model/run.sh <spoke>` (GPU), `demos/model-serving` (CPU, any source) |
 | write an assistant for the clusters | `demos/hub-troubleshooter/run.sh <spoke>` |
+| change that assistant, or ask it a question from a shell | loop 6; `demos/hub-troubleshooter/ask.sh <spoke> "question"` |
 | create a project, a connection, a workbench | `scripts/rhoai-project.sh <spoke> [project]`; a user's workspace: `references/waas.md` |
 
 A script that fails is repaired in the repository (branch, PR), not replaced by commands typed by hand.
@@ -113,15 +115,15 @@ three rounds in all: stop, report what was tried and what was seen, ask.** Never
    `git -C $REPO_DIR pull --ff-only origin main` (from a worktree, ask the user to run it).
 3. **Wait**: `scripts/spoke-wait.sh` or the `run.sh` of a demo, in the background; do something else, act on the exit code.
 4. **Keep the lesson**: a problem that cost time and is not in the repository → a check in a script if a machine can see
-   it, otherwise a line in the troubleshooting table of the README part → `../skills/check-skills.sh` → same PR.
+   it, otherwise a line in the troubleshooting table of the README part → the graph,
+   the loop and the table that describe what changed (a new loop gets its graph) → `../skills/check-skills.sh` → same PR.
 5. **Build**: `scripts/build-next.sh` → do its NEXT → again, until COMPLETE.
+6. **Application with a model** (graph: `references/openshift-ai.md`): offline tests → deploy → real questions whose answer you
+   know → a wrong answer is first a missing fact: fix the tool, then the code, the prompt last → again.
 
 **Leftover pods are deleted, always** (rule of the user, no need to ask): after an installation, a reboot, an update or a repair,
 once `lab-health.sh` shows 0 KO, run `scripts/clean-leftover-pods.sh`. It deletes only failed pods whose work is done by a
 healthy owner. What it lists as `KEPT` is not a leftover: read its log and report it, never delete it to clean a report.
-
-For an application that uses a model: offline tests → deploy → ask it real questions whose answer you know → a wrong
-answer is first a missing fact: fix the tool, then the code, the prompt last → again.
 
 ## Index of the procedures
 

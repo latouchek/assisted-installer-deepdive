@@ -18,5 +18,8 @@ Rules that always apply:
 5. **Never edit the `status` of a resource** or patch a policy to make it compliant.
 6. **Delete leftover pods**: after an installation, a reboot or a repair, once the cluster is healthy, run
    `ztp/scripts/clean-leftover-pods.sh` (no need to ask). Never delete a failed pod that it keeps.
-7. **Read the guides by part, never whole**: `ztp/README.md` is ~68,000 tokens. `grep -n '^## \|^### Step'` to find
+7. **Keep the graphs and loops true**: a change of a procedure, a script, an order or a test updates, in the same pull
+   request, the graph, the loop and the table "you are about to / use" that describe it; a procedure with steps to
+   repeat and no graph gets one. Then `skills/check-skills.sh`. Nothing to change: say so in the pull request.
+8. **Read the guides by part, never whole**: `ztp/README.md` is ~68,000 tokens. `grep -n '^## \|^### Step'` to find
    the part, then `sed -n '<from>,<to>p'`.

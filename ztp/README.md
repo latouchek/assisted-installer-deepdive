@@ -4793,6 +4793,32 @@ What had to be improvised for spoke04 is now a script, and the skills ([skills/]
 `spoke-wait.sh` was tested on an installed spoke and with a simulated hub that fails or stalls, not yet during an installation;
 `apply-policies.sh` up to the server-side dry run: every policy was Compliant that day.
 
+### Step 95. The troubleshooter reads the reports of Red Hat Insights
+
+Every 2 hours OpenShift sends data on its configuration to Red Hat and gets back the known problems that apply to it. The tool `insights`
+reads the report **that each cluster already holds** (`InsightsOperator`): the troubleshooter sends nothing to Red Hat. It is part of the
+health check, or ask: *Does Red Hat Insights know a problem on a cluster?*
+
+| Answer of the tool | Meaning |
+| --- | --- |
+| `report 21m old, no known problem` | analysed, nothing found |
+| `2 recommendation(s)` | the worst first, with the risk (Low to Critical) and the link to the fix |
+| `NO REPORT` | **not analysed**: not the same as healthy. Normal on a new cluster or without Internet access |
+| `OLD` | no new report for more than 6 h: is console.redhat.com reachable? |
+| `UNKNOWN` | the cluster did not answer |
+
+It does not see an incident: a report can be 2 hours old. On 2026-12-27 the hub and spoke03 had no known problem, and spoke04 no report, its
+first gathering having failed during the installation. A recommendation could therefore only be tested with an invented one.
+
+Two faults found by asking the live app, both corrected in the tool: with a choice of cluster, the model read the hub only and
+answered for all, so the tool always gives every cluster; for the missing report it invented `oc` commands, so the tool now says that
+there is nothing to run.
+
+```bash
+demos/hub-troubleshooter/ask.sh spoke03 --facts insights                            # what the tool returns, without the model
+demos/hub-troubleshooter/ask.sh spoke03 "Does Red Hat Insights know a problem on a cluster?"
+```
+
 ### Troubleshooting spoke04
 
 | Symptom | Cause | Fix |

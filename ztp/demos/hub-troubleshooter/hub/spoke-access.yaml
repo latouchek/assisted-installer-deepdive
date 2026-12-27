@@ -43,6 +43,12 @@ spec:
           - apiGroups: [config.openshift.io]
             resources: [clusterversions, clusteroperators, infrastructures]
             verbs: [get, list, watch]
+          - apiGroups: [operator.openshift.io]          # tool insights: the report the cluster holds
+            resources: [insightsoperators]
+            verbs: [get, list]
+          - apiGroups: [insights.openshift.io]
+            resources: [datagathers]
+            verbs: [get, list]
           - apiGroups: [machineconfiguration.openshift.io]
             resources: [machineconfigpools]
             verbs: [get, list, watch]
