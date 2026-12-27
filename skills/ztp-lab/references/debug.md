@@ -33,6 +33,9 @@ Known problems: README part 14.
 | Seen before | Meaning |
 | --- | --- |
 | Policy `Compliant` and nothing works | The policy checks the object, not its effect. Add the effect to the policy (`policies/source-crs/gpu/gpu-allocatable.yaml`: the GPU in the status of the node) |
+| New single-node spoke at 80% `finalizing`, pods `Pending` with no `FailedScheduling` event, `installer-*` pods in `Error` | The control plane restarts piece by piece and the scheduler waits for the lock of the former one (137 s). spoke03, 2026-12-27: ~12 min, over by itself. `oc -n openshift-kube-scheduler get lease kube-scheduler -o yaml`: an old `renewTime` and a scheduler younger than 4 min = wait. Older: a real fault |
+| `<profile>-cluster-version` `NonCompliant` on a spoke already at the right version | Left out of the installation on purpose, `desiredUpdate` is just empty. Nothing is broken; `scripts/apply-policies.sh <spoke> <policy>` shows what it would write |
+| A VM of a GPU spoke `paused` for a few seconds at each start | All its memory is pinned and the GPU attached first: normal. Longer: `virsh domstate <vm> --reason` |
 | `Host couldn't synchronize with any NTP server` | One minute after the boot of the discovery ISO: normal |
 | `ErrImagePull ... tls: bad record MAC` | One damaged download: the kubelet retries. Again and again on one host: its memory |
 | BMH `registration error`, `NotFound` | `lab/setup-sushy.sh` was run with a shorter list of VMs: it replaces the list |
