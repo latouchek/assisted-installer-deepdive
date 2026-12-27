@@ -86,7 +86,7 @@ flowchart TD
   A -->|GPU| G[9: scripts/host-pci-passthrough.sh]
 ```
 
-- **Do not write what exists**: look in `scripts/` first. A script that fails is repaired there, not replaced by hand.
+- **Do not write what exists**: look in `scripts/` first. Repair a failing script there.
 - **Every loop ends**: the same failure twice after the same fix, or three rounds: stop, report, ask.
 - **Leftover pods are always deleted**, once the cluster is healthy: `ztp/scripts/clean-leftover-pods.sh`. `KEPT` ones are reported.
 - **Keep the lesson**: a new problem goes to `docs/troubleshooting.md`, or better into `scripts/preflight.sh` when a machine
