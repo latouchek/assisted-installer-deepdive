@@ -39,7 +39,7 @@ flowchart TD
     RP[render-policies.sh --check: 0 KO] --> BG[bootstrap-gitops.sh main] --> W3[spoke-wait.sh spoke03, ~55 min] & W4[spoke-wait.sh spoke04, ~56 min] --> SC[spoke-credentials.sh]
   end
   subgraph APP [7 Applications]
-    GH[GPU Operator and OpenShift AI of the hub] --> M4[qwen3-4b]
+    GH[GPU Operator of the hub: docs/16, then hub-openshift-ai.sh] --> M4[qwen3-4b]
     S3[S3 of spoke03 Ready] --> CA[New CA of spoke03 in Git: pull request, the user merges] --> M14[demos/spoke-gpu-model/run.sh spoke04]
     M4 --> RL[demos/hub-gpu-model/run.sh spoke03] --> TR[demos/hub-troubleshooter/run.sh spoke03]
     M14 --> TR

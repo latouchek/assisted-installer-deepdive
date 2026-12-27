@@ -4175,11 +4175,15 @@ the model registry are on the spokes (policy `sno-rhoai`); on the hub they are `
 
 ```bash
 export KUBECONFIG=/opt/assisted-installer-deepdive/kube/config-hub-cluster
+scripts/hub-openshift-ai.sh                      # does the four commands below and waits between them
 oc apply -f hub/openshift-ai-operator.yaml       # channel stable-3.x: OpenShift AI 3.6.0 on OpenShift 5.0
 oc get csv -n redhat-ods-operator                # Succeeded after ~50 s; the operator creates default-dsci itself
 oc apply -f hub/openshift-ai.yaml                # DSCInitialization, DataScienceCluster (dashboard, kserve)
 oc get datasciencecluster default-dsc -o jsonpath='{.status.phase}'    # Ready after ~100 s
 ```
+
+By hand, `no endpoints available for service "rhods-operator-service"` at the second `apply` means a few seconds too early:
+the CSV is `Succeeded` before the webhooks answer. The script waits for them.
 
 Measured (2026-12-26): the CSV in 50 s, the DSC `Ready` in 100 s. The cost on the hub is CPU: its requests went from
 54% to **81%** (12.6 of 15.5 CPU; the dashboard runs two replicas and a dozen UI pods), memory from 58% to 71%. What

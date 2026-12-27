@@ -88,6 +88,7 @@ flowchart TD
 | build the hub and the spokes, or find where a construction stopped | `scripts/build-next.sh`: it names the next command (`references/build-lab.md`) |
 | run a step longer than a few minutes | `../scripts/detached.sh <log> <command>`, then `--status <log>`: never `nohup` by hand |
 | know if an operator exists for an OpenShift version | `scripts/catalog-channels.sh <5.0> [operator]`: no cluster needed |
+| install OpenShift AI on the hub | `scripts/hub-openshift-ai.sh` |
 | delete failed pods | `scripts/clean-leftover-pods.sh` |
 | write the files of a new spoke | `scripts/new-spoke.sh <spoke> --ip ... --host ... [--gpu ...]` (one NIC, copied from spoke04) |
 | check the files, addresses, DNS, BMC of a new spoke | `scripts/spoke-preflight.py <spoke>` |
