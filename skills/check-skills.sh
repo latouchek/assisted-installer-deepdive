@@ -20,7 +20,7 @@ for f in skills/*/references/*.md; do
   grep -q "references/$(basename "$f")" "$(dirname "$f")/../SKILL.md" || ko "$f is not in the index of its SKILL.md"
 done
 # The table "you are about to / use" stays complete: a script or a demo that no skill names will be written again
-for p in scripts/*.sh ztp/scripts/*.sh ztp/scripts/*.py ztp/demos/*/; do
+for p in airgap/*.sh scripts/*.sh ztp/scripts/*.sh ztp/scripts/*.py ztp/demos/*/; do
   n=$(basename "$p"); [ -d "$p" ] && n="demos/$n"
   grep -rqF --include='*.md' "$n" skills || ko "$p is named in no skill"
 done

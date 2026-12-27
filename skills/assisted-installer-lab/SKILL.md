@@ -10,7 +10,7 @@ metadata:
   hermes:
     tags: [OpenShift, SNO, AssistedInstaller, KVM, libvirt, Terraform, OLM, Operators, OpenShiftAI, RHOAI, ODF, NooBaa, S3]
     category: devops
-    related_skills: [ztp-lab]
+    related_skills: [ztp-lab, local-registry]
 ---
 
 # Assisted Installer lab (KVM + Terraform + REST API)
@@ -200,7 +200,8 @@ Delete temporary JSON files that contain the pull secret.
 - Check after the installation: `oc -n openshift-marketplace get catalogsource` (`redhat-operators`, image on the
   mirror, `READY`), `oc get operatorhub cluster -o jsonpath='{.spec}'` (`disableAllDefaultSources: true`), every pod
   image from `registry.lab.test:8443` or the release digests.
-- Mirroring (`airgap/mirror.sh`), the services (`airgap/setup-*.sh`) and the boundary (`airgap-boundary.sh on|off`)
+- The registry itself (state, images, new version): skill `local-registry`.
+- The services (`airgap/setup-*.sh`) and the boundary (`airgap-boundary.sh on|off`)
   are host operations of several hours or that change the network: only when the user asks.
 
 ### 9. GPU passthrough (`docs/16-gpu-passthrough.md`)

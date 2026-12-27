@@ -2,7 +2,8 @@
 
 This repository drives a live OpenShift lab: its scripts create and destroy VMs and clusters. Before acting, read the
 skill of the task: [`skills/assisted-installer-lab`](skills/assisted-installer-lab/SKILL.md) (the hub, Assisted
-Installer) or [`skills/ztp-lab`](skills/ztp-lab/SKILL.md) (GitOps ZTP, spokes, OpenShift AI, Workspace as a Service).
+Installer), [`skills/ztp-lab`](skills/ztp-lab/SKILL.md) (GitOps ZTP, spokes, OpenShift AI, Workspace as a Service) or
+[`skills/local-registry`](skills/local-registry/SKILL.md) (local registry: its images, its state, offline installations).
 They use the scripts and the guides of the repository; do not rewrite those to get past an error. Each skill opens with a
 graph (which path), a table "you are about to / use" (which script) and loops with an end (when to stop): follow them before
 writing a command of your own.
