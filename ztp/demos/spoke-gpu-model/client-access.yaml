@@ -1,0 +1,36 @@
+# Who may call the model: the ServiceAccount model-clients, by its token (README part 24 explains the Role)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: model-clients
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: qwen3-14b-view
+rules:
+  - apiGroups: [serving.kserve.io]
+    resources: [inferenceservices]
+    resourceNames: [qwen3-14b]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: model-clients-qwen3-14b
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: qwen3-14b-view
+subjects:
+  - kind: ServiceAccount
+    name: model-clients
+    namespace: gpu-models
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: model-clients-token
+  annotations:
+    kubernetes.io/service-account.name: model-clients
+type: kubernetes.io/service-account-token

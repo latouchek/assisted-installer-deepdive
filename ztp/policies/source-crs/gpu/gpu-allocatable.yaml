@@ -1,0 +1,22 @@
+# Check only: the node offers a GPU. The status of the ClusterPolicy is not enough: the operator says "ready" for a few
+# seconds before Node Feature Discovery has labelled the node (no GPU node yet), and TALM went on to the next wave with
+# no driver (spoke04, 2026-12-27). The template finds the node by itself, as odf-mcg/node-label.yaml does.
+apiVersion: policy.open-cluster-management.io/v1
+kind: ConfigurationPolicy
+metadata:
+  name: gpu-allocatable
+spec:
+  remediationAction: inform
+  severity: medium
+  object-templates-raw: |
+    {{- range (lookup "v1" "Node" "" "").items }}
+    - complianceType: musthave
+      objectDefinition:
+        apiVersion: v1
+        kind: Node
+        metadata:
+          name: {{ .metadata.name }}
+        status:
+          allocatable:
+            nvidia.com/gpu: "1"
+    {{- end }}

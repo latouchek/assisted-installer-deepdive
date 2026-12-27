@@ -1,0 +1,39 @@
+# Qwen3-14B, 4-bit weights by Red Hat AI (w4a16, 9.9 GB, Apache 2.0), on the GeForce RTX 5080 (16 GB) of spoke04, read
+# from the shared S3 of the lab. 40 layers x 8 KV heads x 128 x 2 x 2 bytes = 160 KiB of KV cache per token: 16k tokens
+# need 2.5 GiB. Behind a token (security.opendatahub.io/enable-auth), exposed by a Route.
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: qwen3-14b
+  labels:
+    opendatahub.io/dashboard: "true"
+    networking.kserve.io/visibility: exposed
+  annotations:
+    openshift.io/display-name: Qwen3 14B (RTX 5080 of spoke04)
+    openshift.io/description: RedHatAI/Qwen3-14B-quantized.w4a16 at f05f06ebe184, vLLM, from the shared S3
+    serving.kserve.io/deploymentMode: Standard
+    security.opendatahub.io/enable-auth: "true"
+    opendatahub.io/hardware-profile-name: nvidia-rtx-5080
+    opendatahub.io/hardware-profile-namespace: gpu-models
+spec:
+  predictor:
+    minReplicas: 1
+    maxReplicas: 1
+    deploymentStrategy:
+      type: Recreate                  # one GPU: the new pod waits for the old one to free it
+    model:
+      runtime: vllm-cuda
+      modelFormat:
+        name: vLLM
+      storage:
+        key: s3-shared                # the connection: endpoint, bucket, keys
+        path: models/qwen3-14b-w4a16/f05f06ebe184
+      args:
+        - --max-model-len=16384
+        - --gpu-memory-utilization=0.92
+        - --enable-auto-tool-choice
+        - --tool-call-parser=hermes
+        - --reasoning-parser=qwen3
+      resources:
+        requests: {cpu: "2", memory: 8Gi, nvidia.com/gpu: "1"}
+        limits: {cpu: "8", memory: 20Gi, nvidia.com/gpu: "1"}

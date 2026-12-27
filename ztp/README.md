@@ -51,6 +51,7 @@ your own fork of this repository and give its URL to the bootstrap script (`GIT_
 | [22. Workspace as a Service](#22-workspace-as-a-service) | [69](#step-69-users) Users · [70](#step-70-the-workspaces-in-git) Workspaces in Git · [71](#step-71-the-same-through-the-api) API · [72](#step-72-the-users-side) The user's side | A workspace per user, by Git or by the API, with quotas and isolation |
 | [23. Any model, any source](#23-any-model-any-source-serving-a-model-of-hugging-face) | [73](#step-73-the-pipeline-from-hugging-face-to-three-endpoints) Pipeline · [74](#step-74-the-same-in-the-dashboard-wui) Dashboard · [75](#step-75-the-same-from-git-ztp) Git · [76](#step-76-a-model-registry-by-policy) Model registry · [77](#step-77-an-app-that-uses-the-model-on-the-hub) App on the hub · [78](#step-78-move-the-app-from-the-hub-to-the-spoke-with-acm) Move it with ACM | A model of Hugging Face served from hf://, S3 and oci://, three ways |
 | [24. A model on the GPU of the hub](#24-a-model-on-the-gpu-of-the-hub-used-by-the-spokes) | [79](#step-79-openshift-ai-on-the-hub) OpenShift AI on the hub · [80](#step-80-a-model-for-8-gb) A model for 8 GB · [81](#step-81-serve-it-on-the-gpu) Serve it on the GPU · [82](#step-82-the-spoke-a-relay-a-connection-a-workbench) The spoke · [83](#step-83-gen-ai-studio-on-the-spoke) Gen AI Studio · [84](#step-84-an-app-on-the-spoke-that-troubleshoots-the-hub) Troubleshooter app · [85](#step-85-the-troubleshooter-reads-the-spokes-through-acm-and-shows-the-gpu) Fleet and GPU panel · [86](#step-86-why-the-kv-cache-stays-low-and-the-metrics-of-vllm-every-2-s) KV cache, vLLM every 2 s · [87](#step-87-the-troubleshooter-acts-when-you-approve) actions on approval | Qwen3 4B on the RTX 3070 of the hub, used from the workbench, the playground and a troubleshooting chat on spoke03 |
+| [25. A spoke with its own GPU, one S3 for all](#25-a-spoke-with-its-own-gpu-one-s3-for-all) | [88](#step-88-prepare-the-host) Host · [89](#step-89-the-vm-its-bmc-dns-secrets) VM, BMC, DNS, secrets · [90](#step-90-the-cluster-and-its-profile-in-git) Git · [91](#step-91-the-shared-s3) Shared S3 · [92](#step-92-a-14b-model-on-the-gpu-from-the-shared-s3) Model | spoke04 on a third host with an RTX 5080, OpenShift AI, Qwen3 14B read from the S3 of spoke03 |
 
 ---
 
@@ -75,6 +76,7 @@ The guide is also a log: each scenario was run on this lab, and each part keeps 
 | Workspace as a Service | 22 | A workspace per user (project, quota, storage, bucket, workbench) from Git or from the API; users, isolation, lifecycle, timings |
 | Any model, any source | 23 | A model of Hugging Face outside the catalog, checked, copied, packaged and served from `hf://`, S3 and `oci://` by one runtime; three ways: a pipeline, the dashboard (videos), Git |
 | A model on the GPU of the hub | 24 | OpenShift AI on the hub serves a 4-bit model on its GPU behind a token; the OpenShift AI of a spoke uses it from a workbench and Gen AI Studio; choosing a model for 8 GB, the KV cache, a TLS relay; an app on the spoke that troubleshoots the hub and its spokes (through ACM) with read-only tools, with a live GPU panel; recorded |
+| A spoke with its own GPU, one S3 for all | 25 | A third host (Ubuntu, netplan), the GPU Operator by policy, a readiness check that lies, one object storage shared by three clusters over HTTPS |
 
 ## 1. What ZTP does
 
@@ -4616,3 +4618,135 @@ disappears. It needs a change of the policy and its rollout; the relay needs not
 | GPU panel: `metrics unavailable`, or empty charts | No `cluster-monitoring-view` for the ServiceAccount, or the DCGM metrics under other names | `oc apply -f demos/hub-troubleshooter/hub/access.yaml`; `count by (__name__)({__name__=~"DCGM.*"})` in the console of the hub |
 | GPU panel: KV cache and tokens/s near 0, rare small peaks | Short requests and a scrape every 30 s (Step 86) | The 2 s charts of the panel (15 min, 1 h); `/api/gpu/live` in the app |
 | GPU panel: the 2 s charts say "Prometheus" | No sample of vLLM yet, or `/metrics` of vLLM not readable through the relay | `curl` `/api/gpu/live` in the pod: its `error` field |
+
+---
+
+## 25. A spoke with its own GPU, one S3 for all
+
+Part 24 put a small model on the GPU of the hub. Here a **third host** joins the lab with a **GeForce RTX 5080** (16 GB) and
+runs one spoke, **spoke04**, with its own OpenShift AI. And the object storage stops being a thing of each cluster: the
+S3 of spoke03 serves the three of them. Run on 2026-12-27.
+
+```
+ 192.168.8.80              192.168.8.83                      192.168.8.82
+ hub-cluster (RTX 3070)    spoke03                           spoke04 (RTX 5080)
+   gpu-models ───────────>   NooBaa, Route s3-openshift-  <───── gpu-models: vLLM, Qwen3 14B
+   Secret s3-shared          storage.apps.spoke03.lab.test        Secret s3-shared
+```
+
+| Item | Value |
+| --- | --- |
+| GPU host | `192.168.8.82`, Ryzen 9 3900X (24 threads), 60 GiB, Ubuntu 26.04, netplan |
+| spoke04 | SNO, `192.168.8.43`, one NIC, OpenShift 4.22.25, 22 vCPU / 50 GiB (pinned by VFIO), disks 200 + 150 GiB, q35 |
+| Profile | `sno-rhoai-gpu`: LVM Storage, NFD, NVIDIA GPU Operator, OpenShift AI 3.6 (`stable-3.x`: dashboard, workbenches, KServe) |
+| Not on spoke04 | ODF, pipelines, model registry, Gen AI Studio: they stay on spoke03 |
+
+### Step 88. Prepare the host
+
+The GPU goes to the VM at boot: the host keeps no display (SSH only). The method is the one of
+[docs/16](../docs/16-gpu-passthrough.md); `host-pci-passthrough.sh` also handles Ubuntu (initramfs-tools, `update-grub`).
+Copy `scripts/`, `terraform/network/` and `ztp/lab/` of this repository to `/opt/assisted-installer-deepdive` of the host, then there:
+
+```bash
+cat > config/local.env <<'E'
+PCI_PASSTHROUGH="0000:2b:00.0 0000:2b:00.1"
+PCI_PASSTHROUGH_VM=spoke04-node0
+E
+terraform/network/lan-bridge-netplan.sh enp42s0              # br0, rolls back by itself after 5 min unless:
+terraform/network/lan-bridge-netplan.sh --confirm enp42s0    # from a new SSH session
+scripts/host-pci-passthrough.sh setup && systemctl reboot
+scripts/host-pci-passthrough.sh status                       # driver vfio-pci, 16GT/s x16, 0 PCIe errors
+```
+
+- `lab-net` is a libvirt network in mode `bridge` on `br0` (Step 36).
+- The host must resolve `lab.test`: sushy-tools downloads the discovery ISO from a Route of the hub.
+  `/etc/systemd/resolved.conf.d/lab.conf`: `DNS=192.168.8.83`, `Domains=~lab.test`.
+- A direct x16 slot needs no cap of the link speed, unlike the OCuLink dock of the hub.
+
+### Step 89. The VM, its BMC, DNS, secrets
+
+From the spokes host. Terraform drives the libvirt of the other host over SSH (`libvirt_uri` in the tfvars):
+
+```bash
+terraform -chdir=lab/terraform/spoke workspace select -or-create spoke04
+terraform -chdir=lab/terraform/spoke apply -var-file=spoke04.tfvars
+cp lab/dnsmasq-spoke04.conf /etc/dnsmasq.d/ztp-spoke04.conf && systemctl restart dnsmasq
+scripts/create-spoke-secrets.sh spoke04
+```
+
+On the GPU host: copy `/etc/sushy/bmc-password` of the spokes host to the same path first (the Secret of the hub is made from
+that file), install `htpasswd` (`apache2-utils`), then `SUSHY_LISTEN_IP=192.168.8.82 lab/setup-sushy.sh spoke04-node0`.
+
+### Step 90. The cluster and its profile in Git
+
+[siteconfig/spoke04](siteconfig/spoke04) and [policies/sno-rhoai-gpu.yaml](policies/sno-rhoai-gpu.yaml), merged by a pull
+request. The cluster is installed directly at 4.22.25, so its profile has no update policy.
+
+| Time after the merge was synced | What |
+| --- | --- |
+| +8 min | inspection done |
+| +14 min | installation started |
+| +20 min | node rebooted on its disk |
+| +51 min | cluster installed, ACM Available |
+| +56 min | TALM finished the six policies (`ztp-done`) |
+| +57 min | GPU usable, `sno-gpu-driver` really compliant |
+
+**The driver.** On OpenShift 4.22 (RHCOS 9.8) the driver pinned by the GPU Operator works as it is (595.91.07): the override of
+the hub is only for RHCOS 10.
+
+**A readiness check that lies.** `sno-gpu-driver` was `Compliant` 30 s after its start, with no driver: the `ClusterPolicy`
+says `ready` as long as no node has the label of NFD, that is before NFD has looked at the node. TALM went on to the next wave.
+The policy now also checks the GPU itself, `nvidia.com/gpu: "1"` in the status of the node
+([gpu-allocatable.yaml](policies/source-crs/gpu/gpu-allocatable.yaml)). Not yet seen at an installation: rendered and accepted
+by the hub, on a cluster where the GPU was already there.
+
+### Step 91. The shared S3
+
+One cluster runs the object storage, the others are clients:
+
+```bash
+scripts/shared-s3.sh hub-cluster gpu-models      # a bucket on spoke03, the connection s3-shared in the project
+scripts/shared-s3.sh spoke04 gpu-models
+```
+
+Each project gets its own bucket and keys (an ObjectBucketClaim in the namespace `shared-s3` of spoke03). The clients trust the
+ingress CA of spoke03 through `trustedCABundle.customCABundle` of their DSCInitialization; OpenShift AI gives it to KServe
+(`cabundle_configmap` in the Secret `storage-config`). The CA is a public certificate, in Git; renew it if spoke03 is
+installed again.
+
+What it costs: **when spoke03 is off, no cluster has S3**, and a model read from S3 does not start again until it is back (a
+model already running goes on: its weights are in the GPU). The storage is the 50 GiB volume of NooBaa on spoke03.
+
+### Step 92. A 14B model on the GPU, from the shared S3
+
+```bash
+demos/spoke-gpu-model/run.sh spoke04
+```
+
+[demos/spoke-gpu-model](demos/spoke-gpu-model): the bucket, a Job that copies `RedHatAI/Qwen3-14B-quantized.w4a16` at a pinned
+commit from Hugging Face to it, then the InferenceService `qwen3-14b` (`storage.key: s3-shared`) behind a token.
+Why this one for 16 GB: 9.9 GB of 4-bit weights, and 160 KiB of KV cache per token, so 2.5 GiB for 16,384 tokens.
+
+**Measured** (2026-12-27):
+
+| What | Value |
+| --- | --- |
+| Hugging Face to the bucket, 9.9 GB | 2 min 29 s |
+| Bucket to spoke04 (storage-initializer) | 39 s, ~250 MB/s over the LAN |
+| First start, from the InferenceService to Ready | 8 min 53 s (the vLLM image is pulled; engine warm-up 3 min 18 s) |
+| Memory of the GPU | weights 9.39 GiB, KV cache 2.59 GiB: 16,960 tokens, one request of the full context at a time |
+| Speed, one request, 600 tokens | 92 tokens/s |
+| GPU under load | 240 W, 51 °C, PCIe gen 4 x16, no `Xid` in the guest, no PCIe error on the host |
+| Without a token | HTTP 401 |
+
+The KV cache just holds one full context: for several long requests at once, lower `--max-model-len`.
+
+### Troubleshooting spoke04
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `Agent` `insufficient`: `Host couldn't synchronize with any NTP server` | chronyd of the discovery image has just started | Wait: about a minute |
+| Installation at 80% for 28 min, `installer-*` pods in `Error`, API timeouts | The API answered too slowly at the start; cause not found (host idle, disk fast) | None needed: the operators retried |
+| `nvidia-driver-daemonset`: `ErrImagePull ... tls: bad record MAC` | A download damaged on the way, seen once; checksums over the LAN and a short memory test found nothing | The kubelet retries. If it comes back: memtest86+ on the host (non-ECC memory) |
+| `clusterpolicy` `notReady`: `failed calling webhook servicemonitor-injector.opendatahub.io` | The operator of OpenShift AI is still starting | Wait |
+| `sno-gpu-driver` compliant and no GPU | See Step 90 | The check of the node |

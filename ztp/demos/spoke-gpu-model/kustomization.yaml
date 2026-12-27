@@ -1,0 +1,10 @@
+# Applied by run.sh, after the copy of the model
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: gpu-models
+resources:
+  - project.yaml
+  - serving-runtime.yaml
+  - hardware-profile.yaml
+  - client-access.yaml
+  - inference.yaml

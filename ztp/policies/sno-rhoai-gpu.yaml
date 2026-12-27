@@ -50,6 +50,7 @@ policies:
     manifests:
       - path: source-crs/gpu/nfd-instance.yaml
       - path: source-crs/gpu/clusterpolicy.yaml
+      - path: source-crs/gpu/gpu-allocatable.yaml   # the GPU itself, not only the word of the operator
   - name: sno-gpu-rhoai-operator
     policyAnnotations:
       ran.openshift.io/ztp-deploy-wave: "50"
