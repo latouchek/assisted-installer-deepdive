@@ -8,7 +8,7 @@
 # boundary), DNS records and sushy-tools: a new hub and new spokes can be deployed right after.
 #
 # Usage: scripts/wipe-lab.sh [-y|--yes] [-n|--dry-run] [--spokes "spoke03 ..."] [--keep-hub] [--keep-spokes]
-# Variables: HUB_HOST (default 192.168.8.80, "local" if the hub runs on this host), HUB_REPO (the deepdive
+# Variables: HUB_HOST (default: the one of scripts/lab-hosts.py; "local" if the hub runs on this host), HUB_REPO (the deepdive
 # repository on the hub host, default /opt/assisted-installer-deepdive), CREDS_DIR (default the same path here).
 #
 # A spoke wiped while the hub keeps its ClusterInstance (--keep-hub) is installed again by ZTP as soon as its VM
@@ -18,7 +18,7 @@ cd "$(dirname "$0")/.."
 log() { printf '%s %s\n' "$(date +%T)" "$*"; }
 die() { log "ERROR: $*" >&2; exit 1; }
 
-HUB_HOST=${HUB_HOST:-192.168.8.80}
+. ../scripts/lib/hosts.sh
 HUB_REPO=${HUB_REPO:-/opt/assisted-installer-deepdive}
 CREDS_DIR=${CREDS_DIR:-/opt/assisted-installer-deepdive}
 TF=${TF_DIR:-lab/terraform/spoke}      # the state is in the main checkout: TF_DIR from a worktree
@@ -36,7 +36,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 run() { if [ $DRY = 1 ]; then echo "  [dry-run] $*"; else "$@"; fi; }
-on_hub() { if [ "$HUB_HOST" = local ]; then bash -c "$1"; else ssh -o BatchMode=yes "root@$HUB_HOST" "$1" </dev/null; fi; }
+on_hub() { if [ "$HUB_HOST" = local ] || [ "$HUB_HOST" = "${CONTROL_HOST:-}" ]; then bash -c "$1"; else ssh -o BatchMode=yes "root@$HUB_HOST" "$1" </dev/null; fi; }
 
 # Workspace of a spoke: spoke01 is the default workspace, the others have their own and a .tfvars file
 workspace() { [ "$1" = spoke01 ] && echo default || echo "$1"; }

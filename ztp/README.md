@@ -2533,6 +2533,9 @@ open from any machine of the LAN, a laptop for example.
 
 ### Step 36. Put both hosts on a bridge of the LAN
 
+Steps 36, 38 and 39 are done by `scripts/lab-hosts.py` of the repository root ([docs/00](../docs/00-lab-setup.md)), which finds the
+hosts, their cards and their GPUs. By hand:
+
 One host at a time. The script of the deepdive guide moves the LAN interface into a bridge `br0` that keeps
 its MAC address, hence its DHCP lease, and rolls back by itself if the host loses its address or its
 gateway, or if `--confirm` does not come within 5 minutes
@@ -4651,6 +4654,8 @@ S3 of spoke03 serves the three of them. Run on 2026-12-27.
 | Not on spoke04 | ODF, pipelines, model registry, Gen AI Studio: they stay on spoke03 |
 
 ### Step 88. Prepare the host
+
+`scripts/lab-hosts.py prepare <host> --apply --network --gpu`, a reboot, then the same command again. By hand:
 
 The GPU goes to the VM at boot: the host keeps no display (SSH only). The method is the one of
 [docs/16](../docs/16-gpu-passthrough.md); `host-pci-passthrough.sh` also handles Ubuntu (initramfs-tools, `update-grub`).

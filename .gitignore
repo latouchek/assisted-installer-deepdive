@@ -39,3 +39,7 @@ ztp/demos/hub-gpu-model/videos/
 ztp/demos/hub-troubleshooter/.session.json
 ztp/demos/hub-troubleshooter/videos/
 ztp/demos/model-serving/videos/
+
+# The hosts of this lab, written by scripts/lab-hosts.py
+config/lab-hosts.json
+config/lab-hosts.env

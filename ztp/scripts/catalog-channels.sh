@@ -4,12 +4,12 @@
 #
 # Usage: scripts/catalog-channels.sh <5.0> [operator ...]     default: the operators of redhat-operators in policies/
 # Exit 1 when an operator is absent. ~400 MB downloaded, the text is kept 7 days in CACHE.
-# Variables: AUTH (pull secret), CACHE (/var/tmp/catalog-<version>), LAB_DNS (192.168.8.83)
+# Variables: AUTH (pull secret), CACHE (/var/tmp/catalog-<version>), LAB_DNS (the one of scripts/lab-hosts.py)
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
 [[ "${1:-}" =~ ^[0-9]+\.[0-9]+$ ]] || { sed -n '5,7p' "$0"; exit 2; }
 V=$1; shift
-AUTH=${AUTH:-/opt/assisted-installer-deepdive/pull-secret.json}; CACHE=${CACHE:-/var/tmp/catalog-$V}; LAB_DNS=${LAB_DNS:-192.168.8.83}
+AUTH=${AUTH:-/opt/assisted-installer-deepdive/pull-secret.json}; CACHE=${CACHE:-/var/tmp/catalog-$V}; [ -n "${LAB_DNS:-}" ] || . ../scripts/lib/hosts.sh
 INDEX=registry.redhat.io/redhat/redhat-operator-index:v$V
 if [ -z "$(find "$CACHE/configs" -maxdepth 0 -mtime -7 2>/dev/null)" ]; then
   tmp=$(mktemp -d /var/tmp/catalog.XXXXXX); trap 'rm -rf "$tmp"' EXIT

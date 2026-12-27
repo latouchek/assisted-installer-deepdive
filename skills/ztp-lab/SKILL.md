@@ -85,6 +85,7 @@ flowchart TD
 | You are about to | Use |
 | --- | --- |
 | check hosts, VMs, clusters, GPUs, models one by one | `scripts/lab-health.sh`; one spoke in detail: `scripts/status.sh <spoke>` |
+| prepare a host (KVM, pool, Open vSwitch, bridge, DNS, GPU on VFIO), or write the address of a host, card or GPU anywhere | `scripts/lab-hosts.py discover`, then `prepare` (repository root; it sends `scripts/host-prepare.sh`): `references/build-lab.md`, Hosts |
 | build the hub and the spokes, or find where a construction stopped | `scripts/build-next.sh`: it names the next command (`references/build-lab.md`) |
 | run a step longer than a few minutes | `../scripts/detached.sh <log> <command>`, then `--status <log>`: never `nohup` by hand |
 | know if an operator exists for an OpenShift version | `scripts/catalog-channels.sh <5.0> [operator]`: no cluster needed |
@@ -194,7 +195,7 @@ then the `WARN` that matter. The script repairs nothing: ask the user before a r
    no longer changes after ~15 min is a real problem. Two are known, with their fix in README part 14: Applications
    `Unknown` with `parseableType`, and DataScienceCluster `Not Ready` with `degraded: ogx`.
 
-If the hub is missing: `scripts/build-next.sh` (`references/build-lab.md`); it is deployed on the hub host with the skill `assisted-installer-lab` (`ssh root@192.168.8.80`, `cd /opt/assisted-installer-deepdive && scripts/deploy-sno-hub.sh`, ~56 min), then copy `kube/config-hub-cluster` and `credentials/pwd-hub-cluster` to the same paths on the spokes host.
+If the hub is missing: `scripts/build-next.sh` (`references/build-lab.md`); it is deployed on the hub host with the skill `assisted-installer-lab` (on `HUB_HOST` of `config/lab-hosts.env`, `cd /opt/assisted-installer-deepdive && scripts/deploy-sno-hub.sh`, ~56 min), then copy `kube/config-hub-cluster` and `credentials/pwd-hub-cluster` to the same paths on the spokes host.
 
 ## Other rules
 - A policy `Compliant` is not the end: check the spoke itself (nodes, ClusterVersion, DSC, StorageCluster).

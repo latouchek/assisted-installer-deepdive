@@ -8,7 +8,8 @@
 #         service sushy-tools. Run it again after re-creating a VM: its UUID changes.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-LISTEN_IP=${SUSHY_LISTEN_IP:-10.17.3.1}
+# the address of this host on the LAN (config/local.env, written by scripts/lab-hosts.py prepare)
+LISTEN_IP=${SUSHY_LISTEN_IP:-$(. "$HERE/../../config/local.env" 2>/dev/null; echo "${LAB_HOST_IP:-10.17.3.1}")}
 PORT=${SUSHY_PORT:-8100}
 VMS=("${@:-spoke01-node0}")
 

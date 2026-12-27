@@ -25,9 +25,8 @@ stage it calls `done`. A long step (hub, spoke) runs detached: the same NEXT whi
 
 ```mermaid
 flowchart TD
-  subgraph H [1 Hosts]
-    B[br0 and lab-net on each host] --> DNS[DNS of the lab on both hosts]
-    G1[GPU on vfio-pci, reboot] -.-> B
+  subgraph H [1 Hosts: the graph below]
+    LD[lab-hosts.py discover: who is there, who does what] --> LP[lab-hosts.py prepare: 0 KO, 0 to do on each host] --> DNS[lab-hosts.py git: the files of the spokes match]
   end
   subgraph HUB [2 and 3 Hub]
     CM[Same commit of the repository on both hosts] --> AI[ai-pod.sh up] --> PF[preflight.sh sno-hub: 0 KO] --> DEP[deploy-sno-hub.sh by detached.sh, ~56 min] --> CR[kubeconfig copied to the spokes host] --> PH[prepare-hub.sh, ~10 min]
@@ -51,12 +50,43 @@ flowchart TD
   SC --> S3
 ```
 
+## Hosts: discovered, then prepared
+
+No address, card or disk is written anywhere: `scripts/lab-hosts.py` (repository root) reads each host, computes who does what from the
+sizes of `terraform/sno/hub.tfvars` and of the `.tfvars` of the spokes in service, and `config/lab-hosts.env` gives the result to
+the other scripts.
+
+```mermaid
+flowchart TD
+  D[scripts/lab-hosts.py discover, read only] --> P{A placement fits?}
+  P -->|a host is missing| K[The user: ssh-copy-id, or LAB_HOSTS] --> D
+  P -->|KO: memory, GPU| U[The user: another host, smaller .tfvars, or one spoke less] --> D
+  P -->|KO: a cluster would move| M[LAB_PLACE keeps it; never move it without agreement] --> D
+  P -->|yes| S[Show the plan and the output of: lab-hosts.py prepare] --> A{Agreement?}
+  A -->|no| X[Stop]
+  A -->|yes| R[lab-hosts.py prepare --apply: packages, KVM, libvirt, pool, Open vSwitch, time, DNS, firewall]
+  R -->|TODO: bridge| N[Agreement, then --apply --network: one host at a time, rolls back by itself] --> R
+  R -->|TODO: reserve the GPU| G[Agreement, then --apply --gpu] --> B[Agreement, then reboot that host] --> R
+  R -->|KO: BIOS, disk space, pull secret| H[Only a person can: say exactly what] --> R
+  R -->|same line, 3rd time| L[Stop: /var/log/lab-host-prepare.log of the host]
+  R -->|0 KO, 0 to do on every host| T{lab-hosts.py git}
+  T -->|TODO| W[git --write on a branch, spoke-preflight.py, pull request] --> E
+  T -->|OK| E[build-next.sh]
+```
+
+- A host is used only if it is Fedora, RHEL or its rebuilds, Debian or Ubuntu, not an appliance (TrueNAS, Proxmox), not a laptop,
+  not on Wi-Fi, and trusted by SSH already. An unknown device is never contacted.
+- The GPU: NVIDIA, alone in its IOMMU group, not a part of the processor. Two cards of the same model both leave the host.
+- It never formats a disk (an empty one is only reported), reboots, moves a VM, or replaces a line of `config/local.env`.
+- Tested from blank on Fedora 44 and Ubuntu 26.04, reboot included. Not on RHEL, nor with a real card on a blank host.
+
 | Order that matters | Why |
 | --- | --- |
 | Machines and Secrets (4) before Argo CD (5) | `bootstrap-gitops.sh` starts every cluster of `siteconfig/kustomization.yaml` at once; a missing VM or Secret becomes a BMC error |
 | spoke03 and spoke04 at the same time | Two hosts: no competition for memory. Never two spokes on the spokes host |
 | S3 of spoke03 before the model of spoke04 | The model is read from it. spoke03 installed again = new CA: `references/gpu-spoke.md`, 9 |
 | Both models before the troubleshooter | Its `run.sh` reads their URL and token |
+| Hosts at 0 to do before the hub | On 2026-12-27 two hosts had lost the addresses of their VLANs at a reboot, and the hub was created without its GPU: nothing had said so |
 | Same commit on both hosts before the hub | The hub is deployed with the copy of its own host: on 2026-12-27 it was 23 pull requests behind |
 | `render-policies.sh --check` before `bootstrap-gitops.sh` | It needs the Argo CD of the hub, so not earlier; after, a wrong policy is found an hour later |
 | CA of the new spoke03 before the model of spoke04 | Two files of Git hold it (`references/gpu-spoke.md`, 9): without it the bucket is refused |
@@ -90,7 +120,7 @@ flowchart TD
 "Nothing left" = no VM and no disk of the lab on the three hosts, and no `hub-cluster` in the Assisted Installer. Twice at most, then report.
 
 `scripts/build-next.sh` knows the connected OpenShift lab only. `scripts/wipe-lab.sh` destroys the spokes and the hub, with the
-buckets of the shared S3 and the models in them, `spoke04` included (on `192.168.8.82`). Run it from the main checkout: the
+buckets of the shared S3 and the models in them, `spoke04` included (on the GPU host). Run it from the main checkout: the
 Terraform state is there, from a worktree it finds no spoke. One spoke only: `--keep-hub --spokes <spoke>`.
 
 Details of each stage: README parts 3 and 16 (hub, two hosts), 4 and 5 (machine, cluster), 24 (hub GPU), 25 (spoke04).
