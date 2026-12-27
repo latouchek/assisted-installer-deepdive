@@ -5,6 +5,7 @@
 #   3. Assisted Installer service of MCE (hub/agentserviceconfig.yaml)
 #   4. metal3, to drive BMCs (hub/provisioning.yaml)
 #   5. PolicyGenerator plugin in Argo CD (hub/argocd-policy-generator-patch.yaml)
+#   6. the administrator login of the lab, if one was chosen (lab-admin.sh)
 # Each step waits for its result and can be run again. Needs oc logged in to the hub as cluster-admin.
 #
 # Disconnected lab (docs/14-disconnected.md of the repository): with MIRROR_REGISTRY set in config/local.env,
@@ -167,5 +168,10 @@ log "   plugin image $img ($acm)"
 wait_for 600 "Argo CD repo server with the plugin" bash -c \
   'oc -n openshift-gitops get deployment openshift-gitops-repo-server -o jsonpath="{.spec.template.spec.initContainers[*].name}" | grep -q policy-generator-install &&
    oc -n openshift-gitops rollout status deployment/openshift-gitops-repo-server --timeout=10s'
+
+log "6. The administrator login of the lab"
+CREDS=${CREDS_DIR:-/opt/assisted-installer-deepdive}
+if [ -s "$CREDS/credentials/lab-admin" ]; then scripts/lab-admin.sh || log "   not applied: run scripts/lab-admin.sh again (the hub is ready without it)"
+else log "   none chosen: scripts/lab-admin.sh set, in a terminal, by the user (kubeadmin until then)"; fi
 
 log "Hub ready for GitOps ZTP. Argo CD: https://$(oc -n openshift-gitops get route openshift-gitops-server -o jsonpath='{.spec.host}')"

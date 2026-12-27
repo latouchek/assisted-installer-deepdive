@@ -26,6 +26,7 @@ into the browser.
 
 | Account | File | Host |
 | --- | --- | --- |
+| `admin`, the same login on every cluster, chosen once with `ztp/scripts/lab-admin.sh set` | your choice; `credentials/lab-admin`, kept by a wipe | spokes host |
 | `kubeadmin` of the hub | `credentials/pwd-hub-cluster` of this repository | spokes host and hub host |
 | `kubeadmin` of a spoke | `credentials/pwd-<spoke>`, written by `ztp/scripts/spoke-credentials.sh <spoke>` | spokes host |
 | `admin` of Quay | `/opt/airgap/quay/admin-password` | hub host |
@@ -69,6 +70,10 @@ use the same pattern, `https://console-openshift-console.apps.<cluster>.lab.test
 
 The console of the hub. Its perspective switcher (top left) holds the Fleet management perspective that ACM
 adds. The blue banner reminds you that `kubeadmin` is a temporary account: fine for a lab.
+
+**One login for every cluster**: `ztp/scripts/lab-admin.sh set`, in a terminal of the spokes host, asks for a password once. On the login page
+of a cluster, choose **lab-admin**, then `admin` and that password. The hub gets it from the script (`prepare-hub.sh` applies it to a new hub),
+the spokes from the policy `lab-admin`. To change it: the same command. To test it: `ztp/scripts/lab-admin.sh --check`.
 
 ![Overview of the hub](images/web-consoles/hub-console-overview.png)
 

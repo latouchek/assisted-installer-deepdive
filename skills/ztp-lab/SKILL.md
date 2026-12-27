@@ -93,6 +93,7 @@ flowchart TD
 | write a ClusterGroupUpgrade | `scripts/apply-policies.sh <spoke>` (shows), `--yes` (applies, waits) |
 | create a bucket, install ODF on another cluster | `scripts/shared-s3.sh <cluster> <project>` |
 | read the kubeconfig or password of a new spoke | `scripts/spoke-credentials.sh <spoke>` |
+| set or change the administrator login of the clusters | `scripts/lab-admin.sh`; the user types the password (`set`), never the agent |
 | create the Secrets of a spoke | `scripts/create-spoke-secrets.sh <spoke>` |
 | prepare a host for a GPU, put it on the LAN | `../scripts/host-pci-passthrough.sh`, `../terraform/network/lan-bridge.sh` (NetworkManager) or `../terraform/network/lan-bridge-netplan.sh` (Ubuntu) |
 | write an InferenceService, a vLLM runtime, a copy job to S3 | `demos/spoke-gpu-model/run.sh <spoke>` (GPU), `demos/model-serving` (CPU, any source) |
