@@ -44,10 +44,10 @@ flowchart TD
   end
   DNS --> AI
   PH --> VM
-  PH -.-> LA[login of the lab: applied by prepare-hub.sh if credentials/lab-admin exists, else the user runs lab-admin.sh set]
   SP --> BG
   PH --> GH
   SC --> S3
+  PH -.-> LA[login of the lab: applied by prepare-hub.sh if credentials/lab-admin exists, else the user runs lab-admin.sh set]
 ```
 
 | Order that matters | Why |
