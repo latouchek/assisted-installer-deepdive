@@ -94,7 +94,7 @@ flowchart TD
 | `render-policies.sh --check` before `bootstrap-gitops.sh` | It needs the Argo CD of the hub, so not earlier; after, a wrong policy is found an hour later |
 | CA of the new spoke03 before the model of spoke04 | Two files of Git hold it (`references/gpu-spoke.md`, 9): without it the bucket is refused |
 | `spoke-users.sh` after `spoke-credentials.sh` | The policy names the Secret `htpass-secret`, which no Git file holds: without it `authentication` is Degraded. A wipe keeps the passwords (`credentials/users-spoke03`) |
-| `git status` after the `run.sh` of the demos | They rewrite public CA files that Git tracks: after a new hub or spoke03, put them in the pull request of the CA |
+| `git status` after the `run.sh` of the demos | They rewrite public CA files that Git tracks: after a new hub or spoke03, put them in the pull request of the CA. `demos/model-serving/chat-app/run.sh` does it too, when it is used |
 | GPU of the hub after `prepare-hub.sh` | It is not needed to install the spokes |
 
 ## Which lab

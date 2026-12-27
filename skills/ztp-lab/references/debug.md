@@ -37,6 +37,7 @@ Known problems: README part 14.
 | `<profile>-cluster-version` `NonCompliant` on a spoke already at the right version | Left out of the installation on purpose, `desiredUpdate` is just empty. Nothing is broken; `scripts/apply-policies.sh <spoke> <policy>` shows what it would write |
 | `package ... not found in catalog` within minutes of a start of the cluster | The catalog is still loading (`oc get catalogsource -n openshift-marketplace -o yaml`: `lastObservedState`). `scripts/install-operator.sh` waits for it; run it again |
 | Workbench in `ImagePullBackOff`, `authentication required` on the internal registry, after an installation | Its pod was created before the registry (policy `sno-rhoai-registry`), so without a pull secret, and it never gets one: `oc -n <ws> get pod workbench-0 -o jsonpath='{.spec.imagePullSecrets}'` empty = delete the pod (ask; the storage is a PVC), it comes back with it |
+| `oc get app` or `oc get application` on the hub shows nothing of Argo CD | ACM has a resource of the same name: `oc -n openshift-gitops get applications.argoproj.io` |
 | A VM of a GPU spoke `paused` for a few seconds at each start | All its memory is pinned and the GPU attached first: normal. Longer: `virsh domstate <vm> --reason` |
 | `Host couldn't synchronize with any NTP server` | One minute after the boot of the discovery ISO: normal |
 | `ErrImagePull ... tls: bad record MAC` | One damaged download: the kubelet retries. Again and again on one host: its memory |
