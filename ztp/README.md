@@ -4423,8 +4423,8 @@ spoke03, where the app runs, the call goes through the hub: one path for every m
 Secret of that namespace (403); through the cluster-proxy, the nodes, the ClusterVersion and a pod log of spoke03 are
 readable, its Secrets and a delete are refused (403); a cluster name that is not a DNS label is refused by the app.
 
-The cluster tools (`cluster_overview`, `cluster_operators`, `problem_pods`, `warning_events`, `pod_details`, `pod_logs`,
-`workloads`, `machine_config_pools`, `operators`, `model_serving`) take `cluster=<name>` (the hub by default); `fleet`
+The cluster tools (`cluster_overview`, `cluster_operators`, `problem_pods`, `warning_events`, `find_pods`, `pod_details`,
+`pod_logs`, `workloads`, `machine_config_pools`, `operators`, `model_serving`) take `cluster=<name>` (the hub by default); `fleet`
 lists the managed clusters with a health summary of each (nodes, unhealthy ClusterOperators, pods with a problem,
 evicted leftovers apart); the health check adds the fleet and the GPU and reports one line per cluster.
 
@@ -4560,6 +4560,15 @@ What it took:
 3. **"Restart etcd" answered by an offer to clean pods.** A rule tells the model to refuse and to propose nothing instead.
 4. **A spoke "Degraded, 17 pods with problems"** an hour after its reboot: restarts long over. A restart counts now only
    when the container is not ready, or ready for less than 15 min.
+
+5. **"The pod openshift-gitops-repo-server does not exist"**: pod names end with a generated suffix, and the model had no
+   tool to look them up. `find_pods` finds them from a part of the name, `pod_details` and `pod_logs` answer a wrong name
+   with the pods it may mean, and `restart_pod` takes a part of a name when one running pod only has it (several: refused,
+   with the list). The card shows the exact name: **read it before you approve**. The model may pick one of two similar
+   pods (`ogx` on a spoke has two), and it sometimes miscopies the suffix in its text; the card comes from the cluster.
+6. **"[Action proposed]" and no button**: the model wrote it without calling the tool, or refused to restart a healthy pod.
+   A reminder in words was not enough: the code asks one more time with the call of `propose_action` forced
+   (`tool_choice`). Refused by the checks, the answer ends with *No action was proposed and nothing has changed*.
 
 Checked on 2026-12-26: a pod restart (6 s) and a leftover cleanup on spoke03, in a test namespace, proposed by the model
 and approved; every protected namespace that has a pod refused to the account by a dry run (13 on the hub, 14 on spoke03);

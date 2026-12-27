@@ -26,6 +26,9 @@ def check(name,c):
 def refused(*a):
     try: app.prepare(*a); return False
     except app.Refused: return True
+def refused_exact():
+    try: app.check_restart('t','web'); return False
+    except app.Refused: return True
 reset()
 check('protected namespace',refused('restart_pod','','openshift-etcd','e'))
 check('bare pod',refused('restart_pod','','t','bare')); check('job pod',refused('restart_pod','','t','job'))
@@ -48,6 +51,17 @@ reset(); d=app.register(app.prepare('clean_leftover_pods','sp1'),'alice'); check
 ev,_=go(d['id'],'alice'); check('leftover deleted on its cluster',ev[-1]['ok'] and writes[0][2]=='sp1' and 'a' in W)
 reset(); d=app.register(app.prepare('restart_pod','','t','web-abc-1'),'alice'); app.PROPOSALS[d['id']]['expires']=0; check('expired',denied(d['id'],'alice'))
 app.CTX.user,app.CTX.offers,app.CTX.emit='alice',[],lambda e:None
+f=lambda **a: app.run_tool('find_pods',a)
+check('find by part of the name','pod=web-abc-1:' in f(name='web-abc') and f(name='web').index('web-abc-1')<f(name='web').index('web-abc-2'))
+check('find by words','pod=web-abc-1:' in f(name='the web pod 1')); check('find in another namespace','other namespaces' in f(name='web-abc-1',namespace='x'))
+check('find nothing',f(name='zzz').startswith('No pod matches') and f(name='').startswith('No pod matches'))
+check('details and logs suggest',all('pod=web-abc-1:' in app.run_tool(n,{"namespace":"t","pod":"web"}) for n in ('pod_details','pod_logs')))
+d=app.prepare('restart_pod','','t','web'); check('restart finds the one running pod',(d['name'],d['targets'][0]['uid'],d['commands'])==('web-abc-1','u1',['oc -n t delete pod web-abc-1']))
+d=app.prepare('restart_pod','','','web'); check('restart finds the namespace',d['namespace']=='t' and 't/web-abc-1' in d['title'])
+W["b2"]=pod("t","web-abc-3","u6"); r=app.run_tool('propose_action',{"action":"restart_pod","namespace":"t","name":"web","reason":"x"})
+check('restart of several refused, listed','web-abc-1' in r and 'web-abc-3' in r and 'Nothing was proposed' in r and not app.CTX.offers); del W["b2"]
+check('part of a protected pod refused',refused('restart_pod','','openshift-etcd','e') and refused('restart_pod','','','e')); check('other namespace refused',refused('restart_pod','','x','web'))
+check('execution takes exact names only',refused_exact())
 r=app.run_tool('propose_action',{"action":"restart_pod","namespace":"t","name":"web-abc-1","reason":"x"}); check('model only proposes','NOT done yet' in r and not writes)
 srv=app.Server(('127.0.0.1',18099),app.Handler); threading.Thread(target=srv.serve_forever,daemon=True).start()
 pid=app.CTX.offers[0]
@@ -60,4 +74,20 @@ check('http no header',post(U)[0]==403); check('http no user',post(X)[0]==403)
 check('http other origin',post({**U,**X,"Origin":"https://evil.test"})[0]==403 and not writes)
 s,b=post({**U,**X,"Origin":"http://127.0.0.1:18099"}); check('http approved',s==200 and '"ok": true' in b and len(writes)==1)
 os.remove(T+'/tok'); check('read only without token',post({**U,**X})[0]==403 and app.run_tool('propose_action',{}).startswith('Unknown') and 'cannot change anything' in app.system_prompt())
+# the model claims a proposal: reminded one time, then the code tells the truth
+real=app.llm_stream; asked=[]; forces=[]
+def script(*turns):
+    turns=list(turns); asked.clear(); forces.clear()
+    def stream(messages,tools=None,force=""): asked.append(messages[-1]["content"]); forces.append(force); yield {"choices":[{"delta":turns.pop(0)}]}
+    app.llm_stream=stream; ev=[]; reset(); app.actions_enabled=lambda: True
+    app.run({"mode":"ask","question":"Restart the pod web in t"},ev.append,"alice"); return "".join(e["text"] for e in ev if e["type"]=="token"),[e for e in ev if e["type"]=="action"]
+call={"tool_calls":[{"index":0,"id":"1","function":{"name":"propose_action","arguments":'{"action":"restart_pod","namespace":"t","name":"web","reason":"asked"}'}}]}
+txt,cards=script({"content":"[Action proposed] Restarting web"},call); check('false claim, then a real card',forces==['','propose_action'] and len(cards)==1 and len(asked)==2 and 'Nothing has changed yet' in txt and not writes)
+txt,cards=script({"content":"I will propose the restart."},{"content":"[Action proposed]"}); check('false claim twice, corrected',not cards and len(asked)==2 and txt.endswith('No action was proposed and nothing has changed.**'))
+txt,cards=script({"content":"No action can be proposed for etcd."}); check('a refusal is left alone',len(asked)==1 and not cards)
+look={"tool_calls":[{"index":0,"id":"0","function":{"name":"find_pods","arguments":'{"name":"web","namespace":"t"}'}}]}
+txt,cards=script(look,{"content":"It is healthy, no need to restart it."},call); check('restart of a healthy pod is the choice of the operator',len(cards)==1 and len(asked)==3)
+check('restart request or question',all(app.RESTART_RE.search(q) for q in ('Restart the pod x','Can you restart x?','Redémarre x')) and not any(app.RESTART_RE.search(q) for q in ('Why did the pod restart?','Which pods restarted today?')))
+check('claims seen',all(app.CLAIM_RE.search(q) for q in ('**Action Proposal**','[proposed action] x','I will now propose x')) and not app.CLAIM_RE.search('no action can be proposed'))
+app.llm_stream=real
 print(n,'checks')
