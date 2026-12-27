@@ -1,0 +1,113 @@
+# Images of the OpenShift 5.0 spokes (spoke03, spoke04): the release they install, the operators of policies/ (LVM Storage,
+# NMState, OpenShift AI, NFD, NVIDIA GPU Operator, ODF with its dependencies: oc-mirror v2 does not resolve them), the
+# driver of the GPU for RHCOS 10, the images of the models. airgap/mirror.sh spoke-5.0
+# targetCatalog: the hub set mirrors the same catalog, v5.0, with other packages: under one name, the last run would
+# replace the catalog of the other.
+# defaultChannel: needed when the default channel of the catalog is not mirrored; set on every package.
+kind: ImageSetConfiguration
+apiVersion: mirror.openshift.io/v2alpha1
+mirror:
+  platform:
+    graph: true
+    channels:
+    - name: stable-5.0
+      minVersion: 5.0.4
+      maxVersion: 5.0.4
+      type: ocp
+  operators:
+  - catalog: registry.redhat.io/redhat/redhat-operator-index:v5.0
+    targetCatalog: redhat/redhat-operator-index-spoke
+    packages:
+    - name: lvms-operator
+      channels:
+      - name: stable-5.0
+        minVersion: 5.0.0
+      defaultChannel: stable-5.0
+    - name: kubernetes-nmstate-operator
+      channels:
+      - name: stable
+      defaultChannel: stable
+    - name: nfd
+      channels:
+      - name: stable
+      defaultChannel: stable
+    - name: rhods-operator
+      channels:
+      - name: stable-3.x
+        minVersion: 3.6.0
+      defaultChannel: stable-3.x
+    - name: odf-operator
+      channels:
+      - name: stable-5.0
+        minVersion: 5.0.4-rhodf
+      defaultChannel: stable-5.0
+    - name: odf-dependencies
+      channels:
+      - name: stable-5.0
+        minVersion: 5.0.4-rhodf
+      defaultChannel: stable-5.0
+    - name: ocs-operator
+      channels:
+      - name: stable-5.0
+        minVersion: 5.0.4-rhodf
+      defaultChannel: stable-5.0
+    - name: ocs-client-operator
+      channels:
+      - name: stable-5.0
+        minVersion: 5.0.4-rhodf
+      defaultChannel: stable-5.0
+    - name: ocs-tls-profiles
+      channels:
+      - name: stable-5.0
+        minVersion: 5.0.4-rhodf
+      defaultChannel: stable-5.0
+    - name: mcg-operator
+      channels:
+      - name: stable-5.0
+        minVersion: 5.0.4-rhodf
+      defaultChannel: stable-5.0
+    - name: rook-ceph-operator
+      channels:
+      - name: stable-5.0
+        minVersion: 5.0.4-rhodf
+      defaultChannel: stable-5.0
+    - name: cephcsi-operator
+      channels:
+      - name: stable-5.0
+        minVersion: 5.0.4-rhodf
+      defaultChannel: stable-5.0
+    - name: odf-csi-addons-operator
+      channels:
+      - name: stable-5.0
+        minVersion: 5.0.4-rhodf
+      defaultChannel: stable-5.0
+    - name: odf-external-snapshotter-operator
+      channels:
+      - name: stable-5.0
+        minVersion: 5.0.4-rhodf
+      defaultChannel: stable-5.0
+    - name: odf-prometheus-operator
+      channels:
+      - name: stable-5.0
+        minVersion: 5.0.4-rhodf
+      defaultChannel: stable-5.0
+    - name: recipe
+      channels:
+      - name: stable-5.0
+        minVersion: 5.0.4-rhodf
+      defaultChannel: stable-5.0
+  - catalog: registry.redhat.io/redhat/certified-operator-index:v5.0
+    packages:
+    - name: gpu-operator-certified
+      channels:
+      - name: v26.7
+      defaultChannel: v26.7
+  additionalImages:
+  - name: nvcr.io/nvidia/driver:615.71.10-rhel10
+  - name: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:dd52343af134f3cd55b95c699e4ce8a7fe3cdf5ceb7d4117259c8aa34603e35d
+  - name: registry.redhat.io/rhaii-fast/vllm-cpu-rhel9@sha256:c5af8896570f0ed54825cdf933642461ef625a760fb3fd1c8be2ec159225ea56
+  - name: registry.redhat.io/ubi9/nginx-126:latest
+  - name: registry.redhat.io/ubi9/python-312:latest
+  - name: registry.access.redhat.com/ubi9/python-312:latest
+  - name: registry.redhat.io/openshift4/ose-cli-rhel9:latest
+  - name: registry.redhat.io/rhoai/odh-openvino-model-server-rhel9@sha256:d2e40c07901f48324fae651d757345b44ce6602cec041c64aee2b699a95e4185
