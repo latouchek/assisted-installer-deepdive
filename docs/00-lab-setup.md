@@ -19,6 +19,19 @@ locally in a podman pod. Nothing here needs console.redhat.com, except to downlo
    └──────────────────────────────────────────────────────────────────────────┘
 ```
 
+## The short way: discovered and prepared by a script
+
+```bash
+scripts/lab-hosts.py discover              # reads this host and those it trusts by SSH; who can do what, with which GPU
+scripts/lab-hosts.py prepare               # what is missing on each one; changes nothing
+scripts/lab-hosts.py prepare --apply       # does it: packages, KVM, libvirt, pool, Open vSwitch, time, DNS, firewall
+scripts/lab-hosts.py prepare --apply --network    # the LAN card into a bridge (a few seconds without network, rolls back by itself)
+scripts/lab-hosts.py prepare --apply --gpu        # the GPU to vfio-pci; then reboot that host and run prepare again
+```
+
+One address, `<host>` after `prepare`, limits it to that host. The result is in `config/lab-hosts.json` and `config/lab-hosts.env`, not in
+Git. Tested on blank Fedora 44 and Ubuntu 26.04 machines. By hand, or to understand each step: the rest of this page.
+
 ## Host requirements
 
 | Item | Value used in this repo |

@@ -4,12 +4,13 @@
 #
 # Usage: scripts/build-next.sh          exit 0 complete, 1 there is a NEXT. On the spokes host.
 # Clusters expected = the active lines of siteconfig/kustomization.yaml.
-# Variables: HUB_HOST (192.168.8.80), REPO (/opt/assisted-installer-deepdive), KUBE_DIR ($REPO/kube)
+# The hosts come from scripts/lab-hosts.py of the repository (config/lab-hosts.env), never from this file.
+# Variables: HUB_HOST, REPO (/opt/assisted-installer-deepdive), KUBE_DIR ($REPO/kube)
 set -uo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
-HUB_HOST=${HUB_HOST:-192.168.8.80}; REPO=${REPO:-/opt/assisted-installer-deepdive}; KUBE_DIR=${KUBE_DIR:-$REPO/kube}
+REPO=${REPO:-/opt/assisted-installer-deepdive}; KUBE_DIR=${KUBE_DIR:-$REPO/kube}
 SPOKES=$(sed -nE 's/^ *- ([a-z0-9-]+) *(#.*)?$/\1/p' siteconfig/kustomization.yaml)
-on_hub_host() { ssh -n -o BatchMode=yes -o ConnectTimeout=5 "root@$HUB_HOST" "$@"; }
+on_hub_host() { [ "$HUB_HOST" = "${CONTROL_HOST:-}" ] && { bash -c "$*"; return; }; ssh -n -o BatchMode=yes -o ConnectTimeout=5 "root@$HUB_HOST" "$@"; }
 hub() { oc --kubeconfig "$KUBE_DIR/config-hub-cluster" --request-timeout=10s "$@"; }
 sp() { local c=$1; shift; oc --kubeconfig "$KUBE_DIR/config-$c" --request-timeout=10s "$@"; }
 done_() { echo "  done  $*"; }
@@ -17,10 +18,13 @@ next() { echo "  TODO  $1"; echo "NEXT: $2"; exit 1; }
 quiet() { "$@" >/dev/null 2>&1; }
 
 echo "== 1. Hosts"
-bridged='ip -br link show br0 | grep -qw UP && virsh net-dumpxml lab-net | grep -q "bridge name=.br0"'
-quiet on_hub_host "$bridged" && done_ "hub host $HUB_HOST: br0, lab-net on it" || next "hub host $HUB_HOST: ssh, bridge br0 or lab-net" "README Steps 36 and 37 on $HUB_HOST (changes its network: ask first)"
-quiet bash -c "$bridged" && done_ "spokes host: br0, lab-net on it" || next "spokes host: bridge br0 or lab-net" "README Step 36 (changes its network: ask first)"
-[ "$(getent hosts api.hub-cluster.lab.test | wc -l)" -ge 1 ] && done_ "DNS of the hub" || next "api.hub-cluster.lab.test does not resolve" "README Step 38: lab/two-hosts/ (host files: ask first)"
+HOSTS=../scripts/lab-hosts.py
+[ -s ../config/lab-hosts.env ] || next "the hosts are not known" "../scripts/lab-hosts.py discover (read only), show the plan to the user"
+. ../scripts/lib/hosts.sh
+done_ "plan: hub on $HUB_HOST, spokes on $SPOKES_HOST${GPU_HOST:+, GPU spoke on $GPU_HOST}"
+if out=$($HOSTS prepare); then done_ "hosts prepared: $LAB_HOSTS_ALL"
+else grep -E '^(==|TODO|KO)' <<<"$out" | sed 's/^/      /'; next "a host is not ready" "ask, then ../scripts/lab-hosts.py prepare --apply; --network and --gpu only for the lines that name them (references/build-lab.md, Hosts)"; fi
+quiet $HOSTS git && done_ "files of the spokes match the hosts" || next "the files of the spokes in Git name other hosts" "../scripts/lab-hosts.py git --write on a branch, then a pull request (the user merges)"
 
 echo "== 2. Hub cluster"
 if ! quiet hub get --raw /readyz; then

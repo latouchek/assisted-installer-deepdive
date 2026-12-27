@@ -5,13 +5,11 @@
 #   OK    checked and good           WARN  look at it, the lab works without it
 #   KO    broken, "fix:" says how    INFO  context
 # Exit code: number of KO. It never repairs anything.
-# Variables: HUB_HOST (192.168.8.80), SPOKES_HOST (192.168.8.83), GPU_HOST (192.168.8.82, host of spoke04), KUBE_DIR (<repo>/kube), VLANS ("20 21 22 23 24 25"),
+# Variables: HUB_HOST, SPOKES_HOST, GPU_HOST (host of spoke04): found by scripts/lab-hosts.py; KUBE_DIR (<repo>/kube), VLANS ("20 21 22 23 24 25"),
 #            LEASE_MAX (300 s: older heartbeat of a spoke = its state on the hub is stale)
 set -uo pipefail
 REPO_DIR=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
-HUB_HOST=${HUB_HOST:-192.168.8.80}
-SPOKES_HOST=${SPOKES_HOST:-192.168.8.83}
-GPU_HOST=${GPU_HOST:-192.168.8.82}
+. "$REPO_DIR/scripts/lib/hosts.sh"
 KUBE_DIR=${KUBE_DIR:-$REPO_DIR/kube}
 VLANS=${VLANS:-20 21 22 23 24 25}
 LEASE_MAX=${LEASE_MAX:-300}
@@ -73,6 +71,7 @@ check_hub_host() {
 }
 
 check_gpu_host() {   # the host of spoke04 (README part 25)
+  [ -n "${GPU_HOST:-}" ] && [ "$GPU_HOST" != "$SPOKES_HOST" ] || return 0
   echo "== GPU host $GPU_HOST"
   local r
   r=$(timeout 20 ssh -n -o BatchMode=yes -o ConnectTimeout=5 "root@$GPU_HOST" '

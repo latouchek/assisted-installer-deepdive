@@ -14,6 +14,7 @@ BMC_PASSWORD_FILE=${BMC_PASSWORD_FILE:-/etc/sushy/bmc-password}
 
 [ -s "$PULL_SECRET_FILE" ] || { echo "pull secret not found: $PULL_SECRET_FILE" >&2; exit 1; }
 [ -s "$BMC_PASSWORD_FILE" ] || { echo "BMC password not found: $BMC_PASSWORD_FILE (lab/setup-sushy.sh)" >&2; exit 1; }
+export KUBECONFIG=${KUBECONFIG:-${KUBE_DIR:-/opt/assisted-installer-deepdive/kube}/config-hub-cluster}   # the hub, also in a shell without it
 oc whoami >/dev/null
 
 # The namespace is also in Git (siteconfig/<cluster>/namespace.yaml): whichever comes first creates it.

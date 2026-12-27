@@ -10,6 +10,7 @@ for f in skills/*/SKILL.md skills/*/references/*.md; do
   # Paths that begin with a known folder; the ones with <...>, *, { or $ are patterns, not files
   while read -r p; do
     for base in . ztp "skills/$skill"; do [ -e "$base/$p" ] && continue 2; done
+    git check-ignore -q "$p" && continue      # written on each site, never in Git (config/lab-hosts.env)
     ko "$f names $p: no such file"
   done < <(grep -oE '(^|[^A-Za-z0-9_./<>{}*$~-])(\.\./)?(scripts|demos|siteconfig|policies|lab|hub|docs|manifests|terraform|workloads|waas|references|ztp|airgap|config)/[A-Za-z0-9_./<>{}*$-]+' "$f" \
              | sed -E 's/^[^A-Za-z.]//; s/^\.\.\///; s/[.:]+$//' | grep -vE '[<>{}*$]|local\.env|[/-]$' | sort -u)

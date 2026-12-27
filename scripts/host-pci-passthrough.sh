@@ -14,7 +14,7 @@
 # setup writes (run as root; reboot the host afterwards, after shutting the VM down: virsh shutdown <vm>):
 #   /etc/modprobe.d/vfio-gpu.conf      vfio-pci ids=<vendor:device>,..., loaded before nvidia and snd_hda_intel
 #   /etc/dracut.conf.d/vfio-gpu.conf   vfio-pci in the initramfs (nvidia.ko of akmod-nvidia is there too)
-#   kernel arguments                   pcie_aspm=off vfio-pci.ids=... rd.driver.pre=vfio-pci (grubby, every entry,
+#   kernel arguments                   (intel_iommu=on iommu=pt when the IOMMU of an Intel host is off) pcie_aspm=off vfio-pci.ids=... rd.driver.pre=vfio-pci (grubby, every entry,
 #                                      /etc/default/grub and /etc/kernel/cmdline for the next kernels)
 #   gpu-aspm-off.service               clears ASPM L0s/L1 on the devices and their upstream port before libvirt:
 #                                      a BIOS that keeps PCIe control (_OSC) ignores pcie_aspm=off, and with ASPM on
@@ -24,7 +24,7 @@
 #                                      when they are there and answer, without them otherwise (dock powered off, cable
 #                                      unplugged, link down): the definition gains or loses its hostdevs at each boot.
 #                                      It replaces the autostart of libvirt for that VM (disabled), and never fails
-# On Ubuntu/Debian (no grubby, no dracut): vfio-pci goes in /etc/initramfs-tools/modules, the kernel arguments in
+# On Ubuntu/Debian without dracut (before 26.04): vfio-pci goes in /etc/initramfs-tools/modules, the kernel arguments in
 # /etc/default/grub (update-grub), and update-initramfs rebuilds the initramfs.
 # then rebuilds the initramfs of the default kernel. A backup of /etc/default/grub and /etc/kernel/cmdline is kept
 # next to them (*.bak-<date>).
@@ -44,8 +44,11 @@ ids() {  # vendor:device of every device, unique, in the order of PCI_PASSTHROUG
 }
 IDS=$(ids)
 ARGS="pcie_aspm=off vfio-pci.ids=$IDS rd.driver.pre=vfio-pci"
+DRACUT=0; command -v dracut >/dev/null && DRACUT=1     # Fedora, RHEL, and Ubuntu since 26.04 (its update-initramfs calls dracut)
 DEBIAN=0; command -v grubby >/dev/null || { command -v update-initramfs >/dev/null && DEBIAN=1; }
-[ $DEBIAN = 1 ] && ARGS="pcie_aspm=off vfio-pci.ids=$IDS"     # rd.driver.pre is an argument of dracut
+[ $DRACUT = 0 ] && ARGS="pcie_aspm=off vfio-pci.ids=$IDS"     # rd.driver.pre is an argument of dracut
+# An Intel IOMMU (ACPI table DMAR) can be there and stay off in the kernel: no IOMMU group, no passthrough. AMD is on by itself.
+if [ -e /sys/firmware/acpi/tables/DMAR ] && { [ -z "$(ls /sys/kernel/iommu_groups 2>/dev/null)" ] || grep -q intel_iommu=on /proc/cmdline; }; then ARGS="intel_iommu=on iommu=pt $ARGS"; fi
 SPEED=${PCI_PASSTHROUGH_LINK_SPEED:-}
 VM=${PCI_PASSTHROUGH_VM:-sno-hub}
 case "$SPEED" in   # Target Link Speed field of the Link Control 2 register (bits 3:0)
@@ -92,10 +95,8 @@ setup() {
 for p in \$(printf '%s\\n' \"\${ports[@]}\" | sort -u); do setpci -s \"\$p\" CAP_EXP+30.w=000$LNK:000f; done"
   write /etc/modprobe.d/vfio-gpu.conf "# PCI passthrough ($IDS): reserved for a VM, vfio-pci before the host drivers (scripts/host-pci-passthrough.sh)
 options vfio-pci ids=$IDS
-softdep nvidia pre: vfio-pci
-softdep nvidia_drm pre: vfio-pci
-softdep snd_hda_intel pre: vfio-pci"
-  [ $DEBIAN = 1 ] || write /etc/dracut.conf.d/vfio-gpu.conf "# vfio-pci in the initramfs, so it binds the passthrough devices before nvidia.ko (scripts/host-pci-passthrough.sh)
+$(for m in nvidia nvidia_drm snd_hda_intel $(for d in "${DEVS[@]}"; do lspci -k -s "$d" | sed -nE 's/^\s*Kernel modules: //p' | tr -d ','; done); do echo "$m"; done | grep -vx vfio-pci | sort -u | sed 's/.*/softdep & pre: vfio-pci/')"
+  [ $DRACUT = 0 ] || write /etc/dracut.conf.d/vfio-gpu.conf "# vfio-pci in the initramfs, so it binds the passthrough devices before nvidia.ko (scripts/host-pci-passthrough.sh)
 force_drivers+=\" vfio vfio_iommu_type1 vfio_pci \""
   write /usr/local/sbin/gpu-aspm-off.sh "#!/bin/bash
 # Turn PCIe ASPM (L0s/L1) off on the link of the passthrough devices ($IDS), before the VMs start.
@@ -229,17 +230,26 @@ WantedBy=multi-user.target"
   fi
   if [ $DEBIAN = 1 ]; then
     local m
-    for m in vfio vfio_iommu_type1 vfio_pci; do
+    [ $DRACUT = 1 ] || for m in vfio vfio_iommu_type1 vfio_pci; do
       grep -qx "$m" /etc/initramfs-tools/modules || run sed -i "\$a $m" /etc/initramfs-tools/modules
     done
     run update-grub
-    run update-initramfs -u
-    [ $DRY = 1 ] || log "done: shut the VMs down (virsh shutdown <vm>), reboot, then: $0 status"
+    run update-initramfs -u || die "update-initramfs failed: do not reboot"
+    checked "$(readlink -f /boot/initrd.img)"
     return
   fi
-  local k; k=$(grubby --default-kernel | sed 's|/boot/vmlinuz-||')
-  run dracut -f "/boot/initramfs-$k.img" "$k"
-  [ $DRY = 1 ] || log "done: shut the VMs down (virsh shutdown <vm>), reboot, then: $0 status"
+  local k; k=$(grubby --default-kernel); k=${k##*/vmlinuz-}     # /boot can be a folder of the root file system: only the name counts
+  run dracut -f "/boot/initramfs-$k.img" "$k" || die "dracut failed: do not reboot"
+  checked "/boot/initramfs-$k.img"
+}
+
+# Without vfio-pci in the initramfs the driver of the host takes the GPU first, and nothing says so: look before saying done
+checked() {
+  [ $DRY = 1 ] && return
+  local list; if [ $DRACUT = 1 ]; then list=$(lsinitrd "$1" 2>/dev/null); else list=$(lsinitramfs "$1"); fi
+  grep -q 'vfio-pci\.ko' <<<"$list" || die "no vfio-pci in $1: the GPU would stay with the host"
+  mkdir -p /var/lib/lab-host; echo "$IDS" > /var/lib/lab-host/vfio-ids       # read by scripts/host-prepare.sh
+  log "done: shut the VMs down (virsh shutdown <vm>), reboot, then: $0 status"
 }
 
 case $MODE in
