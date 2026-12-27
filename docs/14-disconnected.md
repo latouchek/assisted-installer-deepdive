@@ -159,12 +159,17 @@ AI, ODF and its dependencies, the images of `rhoai-demo`). The minimum versions 
 oc-mirror adds every newer release of each channel.
 
 ```bash
-airgap/mirror.sh hub --dry-run       # the list of images: hub 726, spoke 810
+airgap/mirror.sh hub --dry-run       # the list of images: hub 726, spoke 810 (4.22), spoke-5.0 484
 systemd-run --unit airgap-mirror --setenv HOME=/root $PWD/airgap/mirror.sh all
 journalctl -fu airgap-mirror         # one line per try
 ```
 
-About 475 GB and several hours. When a set is complete, its cluster resources are copied to
+[airgap/imageset-spoke-5.0.yaml](../airgap/imageset-spoke-5.0.yaml) (`airgap/mirror.sh spoke-5.0`) holds what the OpenShift 5.0 spokes need. Its
+catalog has its own name, `redhat/redhat-operator-index-spoke:v5.0`: the hub set mirrors the same catalog with other packages. The
+folders `siteconfig-disconnected/` and `policies-disconnected/` still name the 4.22 release and catalog: change them before a
+disconnected installation of a 5.0 spoke, and add the Service Mesh images of the ingress operator of 5.0 (digests to read on a 5.0 spoke).
+
+About 475 GB and several hours for `hub` and the former `spoke` (4.22); `spoke-5.0` alone took about 360 GB in 2 h 20 (2026-12-27). When a set is complete, its cluster resources are copied to
 `/opt/airgap/cluster-resources/<set>`:
 
 | File | What | Used by |
