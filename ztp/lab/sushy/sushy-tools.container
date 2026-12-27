@@ -3,8 +3,9 @@
 # The hub talks to it like to the BMC of a physical server: power, boot device, virtual media.
 [Unit]
 Description=Redfish BMC emulator for the libvirt VMs (sushy-tools)
-Wants=network-online.target libvirtd.service
-After=network-online.target libvirtd.service
+Wants=network-online.target
+# No Wants=libvirtd.service: on a host with virtqemud (Fedora) it stops virtqemud and takes its place
+After=network-online.target libvirtd.service virtqemud.socket
 
 [Container]
 Image=quay.io/metal3-io/sushy-tools:latest

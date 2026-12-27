@@ -13,6 +13,8 @@ flowchart LR
   A -->|no| D
   D --> N
   N -->|same NEXT, 3rd time| X[Stop: report, ask]
+  D -->|a long step| W[scripts/detached.sh, then --status every few minutes] -->|exit 0| N
+  W -->|exit 1| F[Loop 1: repair] --> N
   N -->|COMPLETE| C[scripts/clean-leftover-pods.sh] --> H[scripts/lab-health.sh: 0 KO] --> R[Report]
 ```
 
@@ -28,23 +30,25 @@ flowchart TD
     G1[GPU on vfio-pci, reboot] -.-> B
   end
   subgraph HUB [2 and 3 Hub]
-    AI[Assisted Installer pod] --> PF[preflight.sh sno-hub: 0 KO] --> DEP[deploy-sno-hub.sh, ~56 min] --> CR[kubeconfig copied to the spokes host] --> PH[prepare-hub.sh, ~10 min]
+    CM[Same commit of the repository on both hosts] --> AI[ai-pod.sh up] --> PF[preflight.sh sno-hub: 0 KO] --> DEP[deploy-sno-hub.sh by detached.sh, ~56 min] --> CR[kubeconfig copied to the spokes host] --> PH[prepare-hub.sh, ~10 min]
   end
   subgraph M [4 Machines, before Argo CD]
     VM[terraform, setup-sushy.sh, dnsmasq] --> SEC[create-spoke-secrets.sh] --> SP[spoke-preflight.py: 0 KO for each spoke]
   end
   subgraph Z [5 and 6 ZTP]
-    BG[bootstrap-gitops.sh main] --> W3[spoke-wait.sh spoke03, ~55 min] & W4[spoke-wait.sh spoke04, ~56 min] --> SC[spoke-credentials.sh]
+    RP[render-policies.sh --check: 0 KO] --> BG[bootstrap-gitops.sh main] --> W3[spoke-wait.sh spoke03, ~55 min] & W4[spoke-wait.sh spoke04, ~56 min] --> SC[spoke-credentials.sh]
   end
   subgraph APP [7 Applications]
-    GH[GPU Operator and OpenShift AI of the hub] --> M4[qwen3-4b]
-    S3[S3 of spoke03 Ready] --> M14[demos/spoke-gpu-model/run.sh spoke04]
+    US[spoke-users.sh spoke03: logins of the workspaces]
+    GH[GPU Operator of the hub, then hub-openshift-ai.sh] --> M4[qwen3-4b]
+    S3[S3 of spoke03 Ready] --> CA[New CA of spoke03 in Git: pull request, the user merges] --> M14[demos/spoke-gpu-model/run.sh spoke04]
     M4 --> RL[demos/hub-gpu-model/run.sh spoke03] --> TR[demos/hub-troubleshooter/run.sh spoke03]
     M14 --> TR
   end
-  DNS --> AI
+  DNS --> CM
+  SC --> US
   PH --> VM
-  SP --> BG
+  SP --> RP
   PH --> GH
   SC --> S3
 ```
@@ -52,9 +56,15 @@ flowchart TD
 | Order that matters | Why |
 | --- | --- |
 | Machines and Secrets (4) before Argo CD (5) | `bootstrap-gitops.sh` starts every cluster of `siteconfig/kustomization.yaml` at once; a missing VM or Secret becomes a BMC error |
+| `setup-sushy.sh` after every creation of a VM, on the host of that VM | A new VM has a new UUID, the BMC answers HTTP 500 with the old one. `SUSHY_LISTEN_IP=<address of that host> lab/setup-sushy.sh <vm>`; it writes `/etc/sushy` and restarts sushy-tools: ask for it together with the go of stage 4, not in the middle |
 | spoke03 and spoke04 at the same time | Two hosts: no competition for memory. Never two spokes on the spokes host |
 | S3 of spoke03 before the model of spoke04 | The model is read from it. spoke03 installed again = new CA: `references/gpu-spoke.md`, 9 |
 | Both models before the troubleshooter | Its `run.sh` reads their URL and token |
+| Same commit on both hosts before the hub | The hub is deployed with the copy of its own host: on 2026-12-27 it was 23 pull requests behind |
+| `render-policies.sh --check` before `bootstrap-gitops.sh` | It needs the Argo CD of the hub, so not earlier; after, a wrong policy is found an hour later |
+| CA of the new spoke03 before the model of spoke04 | Two files of Git hold it (`references/gpu-spoke.md`, 9): without it the bucket is refused |
+| `spoke-users.sh` after `spoke-credentials.sh` | The policy names the Secret `htpass-secret`, which no Git file holds: without it `authentication` is Degraded. A wipe keeps the passwords (`credentials/users-spoke03`) |
+| `git status` after the `run.sh` of the demos | They rewrite public CA files that Git tracks: after a new hub or spoke03, put them in the pull request of the CA |
 | GPU of the hub after `prepare-hub.sh` | It is not needed to install the spokes |
 
 ## Which lab
@@ -64,9 +74,25 @@ flowchart TD
   A{What did the user ask?} -->|the lab as it was| B[This file]
   A -->|no Internet| C[references/hub-variants.md 1b, then stages 4 to 6 here]
   A -->|no Red Hat product| D[references/hub-variants.md 1c]
-  A -->|start again| E[scripts/wipe-lab.sh --dry-run, show it, wait for the agreement] --> B
+  A -->|start again| E[Wipe: the graph below] --> B
+  A -->|another OpenShift version| V[references/configuration.md, loop 7, before stage 5] --> B
   A -->|only one more spoke| F[references/spokes.md]
 ```
+
+## Wipe, to start again
+
+```mermaid
+flowchart TD
+  I[Inventory: workspaces, workbenches also the stopped ones, buckets] --> D[scripts/wipe-lab.sh --dry-run]
+  D --> Q[Show the user what is lost and what could not be read] -->|agreement| W[scripts/wipe-lab.sh -y]
+  Q -->|no| X[Stop]
+  W -->|KO: still in the Assisted Installer| P[scripts/ai-pod.sh up, then destroy-cluster.sh sno-hub] --> C
+  W -->|Done| C{Nothing left?}
+  C -->|VM, disk or cluster of the lab still there| W
+  C -->|clean| B[scripts/build-next.sh says: no hub]
+```
+
+"Nothing left" = no VM and no disk of the lab on the three hosts, and no `hub-cluster` in the Assisted Installer. Twice at most, then report.
 
 `scripts/build-next.sh` knows the connected OpenShift lab only. `scripts/wipe-lab.sh` destroys the spokes and the hub, with the
 buckets of the shared S3 and the models in them, `spoke04` included (on `192.168.8.82`). Run it from the main checkout: the

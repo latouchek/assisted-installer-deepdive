@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Runs a long step detached: it survives the end of the SSH session, and the log ends with its real exit code.
+#
+#   scripts/detached.sh <log> <command> [argument ...]     starts it (refused while the one of the same log runs)
+#   scripts/detached.sh --status <log>                     running, or finished; exit 0 = finished with 0, 1 = failed, 3 = running
+#
+# On another host: ssh root@<host> 'cd /opt/assisted-installer-deepdive && scripts/detached.sh /var/log/hub.log scripts/deploy-sno-hub.sh'
+# Why not nohup by hand: inside double quotes "...; echo EXIT=$?" is filled in before the command runs, always 0.
+set -euo pipefail
+usage() { sed -n '4,5p' "$0"; exit 2; }
+[ $# -ge 2 ] || usage
+if [ "$1" = --status ]; then
+  LOG=$2; [ -f "$LOG" ] || { echo "no log $LOG"; exit 1; }
+  if ! flock -n "$LOG.lock" true 2>/dev/null; then echo "running, last line: $(tail -n 1 "$LOG")"; exit 3; fi
+  code=$(sed -nE '$s/^EXIT=([0-9]+) .*/\1/p' "$LOG")
+  [ -n "$code" ] || { echo "stopped without an exit code (killed, or the host went down): $LOG"; exit 1; }
+  tail -n 1 "$LOG"; [ "$code" = 0 ] && exit 0 || exit 1
+fi
+LOG=$1; shift
+exec 9> "$LOG.lock"          # taken here and inherited: --status is right from the first second
+flock -n 9 || { echo "already running, see $LOG" >&2; exit 1; }
+setsid bash -c '
+  echo "START $(date -Iseconds) $*"; rc=0; "$@" 9>&- || rc=$?; echo "EXIT=$rc $(date -Iseconds)"' _ "$@" > "$LOG" 2>&1 < /dev/null &
+echo "started, log $LOG; then: scripts/detached.sh --status $LOG"
