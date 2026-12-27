@@ -10,10 +10,11 @@ through Git, follow and debug a ZTP installation, and use OpenShift AI on a spok
 
 | File | Content | Size (Gemma tokens) |
 | --- | --- | --- |
-| `SKILL.md` | Hard rules, lab constants, state of the lab, index of the procedures | ~3,900, loaded in every session |
+| `SKILL.md` | Hard rules, lab constants, state of the lab, index of the procedures | ~4,500, loaded in every session |
 | `references/hub-variants.md` | Prepare the hub, disconnected lab, OKD (procedures 1, 1b, 1c) | ~2,100 |
 | `references/spokes.md` | Add, remove, replace a spoke; hci01; change the role of a cluster (2, 3, 1d, 1e) | ~2,100 |
 | `references/configuration.md` | Policies, TALM, versions; network of a spoke (4) | ~1,000 |
+| `references/gpu-spoke.md` | A spoke with its own GPU, the shared S3, a model on that GPU, which model for an application (2b, 9, 9b, 9c) | ~1,300 |
 | `references/debug.md` | First layer that is not done (5) | ~400 |
 | `references/workloads.md` | Workloads from Git (6) | ~700 |
 | `references/openshift-ai.md` | RAG, legal knowledge base, workbenches demo, any model from any source, projects through the API (7, 7b, 7c, 7e, 8) | ~3,000 |
@@ -25,6 +26,11 @@ a session started at ~24,000 tokens before doing anything, and the agent compres
 get lost. That single-file version is kept in the history of the repository:
 [`skills/ztp-lab/SKILL.md` at commit 315490b](https://github.com/latouchek/assisted-installer-deepdive/blob/315490b/skills/ztp-lab/SKILL.md).
 Same procedures, word for word: version 3.0.0 only moves them.
+
+Version 4.0.0 adds three things, so that an agent repeats what was done here instead of designing it again:
+**graphs** (Mermaid, one for all the tasks in `SKILL.md`, one per procedure: which path), a table **"you are about to / use"**
+(which script) and **loops with an end** (repair, change, wait, keep the lesson: when to repeat, when to stop and ask).
+After a change of the skills or of a script they name: `skills/check-skills.sh`.
 
 The skill does nothing the repository cannot do without it: every task has a script and a section of the
 [README](../../README.md). Use the agent when you want it to run, watch and report; use the README when you
@@ -44,6 +50,7 @@ which deploys the SNO used as the hub (`scripts/deploy-sno-hub.sh`).
 | Remove or replace a spoke | a commit, then terraform and host cleanup | part 8 | ~2 min on the hub |
 | A spoke with several NICs: bond, VLANs on a trunk, secondary network; check it | terraform `extra_nics`, `siteconfig/<spoke>/network.yaml`, policies `bond2-trunk` | part 9 | as a spoke |
 | Health of the whole lab | `scripts/lab-health.sh` | part 12 | a few seconds |
+| Check a spoke before its merge; wait for its installation | `scripts/spoke-preflight.py <spoke>`, `scripts/spoke-wait.sh <spoke>` | part 25 | seconds; ~55 min |
 | Follow an installation | `scripts/status.sh <spoke>` | parts 7, 12 | - |
 | Store the credentials of a spoke next to those of the hub (`kube/config-<spoke>`, `credentials/pwd-<spoke>`) | `scripts/spoke-credentials.sh <spoke>` | parts 7, 8 | < 1 min |
 | Debug a stalled installation, layer by layer | `oc`, `journalctl`, `virsh`, the Assisted Installer events and logs | parts 12, 14 | - |
@@ -67,6 +74,8 @@ mkdir -p ~/.hermes/skills/devops
 ln -sfn "$PWD/skills/ztp-lab" ~/.hermes/skills/devops/ztp-lab
 hermes skills list | grep ztp-lab
 ```
+
+**Claude Code:** nothing to do, `.claude/skills/` of the repository links both skills.
 
 **Other agents:** copy or link the `skills/ztp-lab` directory where the agent looks for skills.
 

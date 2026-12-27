@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Shows where a spoke cluster stands, layer by layer, from Git to compliance. Read only.
 #
-# Usage: scripts/status.sh [cluster]        default: spoke01        (oc logged in to the hub)
+# Usage: scripts/status.sh [cluster]        default: spoke01
+# Hub: KUBECONFIG when it is set, otherwise KUBE_DIR/config-hub-cluster (/opt/assisted-installer-deepdive/kube)
 set -uo pipefail
+export KUBECONFIG=${KUBECONFIG:-${KUBE_DIR:-/opt/assisted-installer-deepdive/kube}/config-hub-cluster}
 C=${1:-spoke01}
 h() { printf '\n== %s\n' "$*"; }
 

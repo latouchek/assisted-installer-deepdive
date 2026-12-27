@@ -119,14 +119,14 @@ HTTPS to the hub with the hub CA, no credential added: the token goes end to end
 relay URL + token; Verify fails, status Unknown, the playground works anyway; stored in ConfigMap
 `gen-ai-aa-custom-model-endpoints` + Secret `endpoint-api-key-1`); `hub` step with DASHBOARD/STATE/PASSWORD_FILE of the
 hub. Measured 2026-12-26: ~119 tokens/s, TTFT 0.03 s from the workbench, 4 parallel = 403 tokens/s, playground TTFT ~450 ms.
-Troubleshooter app (README Step 84): `demos/hub-troubleshooter/run.sh <spoke>` (`--stop` deletes its namespace, after
-asking; needs `demos/hub-gpu-model/run.sh` first). Hub: `hub/access.yaml` (SA `hub-troubleshooter-access/troubleshooter`,
+Troubleshooter app (README Step 84; the model it asks first is on spoke04, `references/gpu-spoke.md` 9c): `demos/hub-troubleshooter/run.sh <spoke>` (`--stop` deletes its namespace, after
+asking; needs `demos/hub-gpu-model/run.sh` first). Hub: `demos/hub-troubleshooter/hub/access.yaml` (SA `hub-troubleshooter-access/troubleshooter`,
 ClusterRole `hub-troubleshooter-read`, read only, no secrets/configmaps). Spoke: namespace `hub-troubleshooter`, `app/app.py`
 (stdlib, 12 tools, streaming tool loop, health check, chat page) behind oauth-proxy (SAR get services in the namespace),
 Route `https://hub-troubleshooter-hub-troubleshooter.apps.<spoke>.lab.test` timeout 300s. Wrong diagnoses come from missing
 facts: fix the tool (events window, leftover evicted pods, pod status reason, pods of the InferenceServices), not only the
 prompt. Record: `demos/hub-troubleshooter/record-wui.js login|chat`.
-Fleet and GPU panel (README Step 85): run.sh also applies `hub/spoke-access.yaml` per managed cluster (ManagedServiceAccount
+Fleet and GPU panel (README Step 85): run.sh also applies `demos/hub-troubleshooter/hub/spoke-access.yaml` per managed cluster (ManagedServiceAccount
 `hub-troubleshooter`, ManifestWork with read-only RBAC on the spoke, a Role on the hub to read that one token Secret); the app
 reaches a spoke through the cluster-proxy Route `https://cluster-proxy-user.apps.hub-cluster.lab.test/<cluster>` (cluster tools
 take `cluster=`; tool `fleet`). GPU panel and tool `gpu_metrics`: Thanos querier of the hub (SA has cluster-monitoring-view),
@@ -136,7 +136,7 @@ DCGM metrics with the new names (`DCGM_FI_DEV_GPU_UTIL_RATIO`, `..._FB_USED_BYTE
 Actions of the troubleshooter (README Step 87): the app proposes, the operator approves in the page, the app runs and verifies.
 Actions: clean_leftover_pods, restart_pod, refresh_argocd_app, reload_argocd_schema. `run.sh <spoke> --read-only` removes
 them. **An agent never approves a proposal for the user** and never calls `/api/action` on a real workload. Second identity
-(`troubleshooter-actions`), limited by admission policies: `hub/actions.yaml` (hub), `hub/spoke-guard.yaml` (spoke, applied
+(`troubleshooter-actions`), limited by admission policies: `demos/hub-troubleshooter/hub/actions.yaml` (hub), `demos/hub-troubleshooter/hub/spoke-guard.yaml` (spoke, applied
 first by run.sh with `kube/config-<spoke>`; the ACM work agent may not write it). To add an action: `ACTION_HELP`, `prepare`,
 `execute` in `app.py`, its RBAC **and** its admission policy, `test_actions.py`; keep `PROTECTED` equal to the two policies.
 

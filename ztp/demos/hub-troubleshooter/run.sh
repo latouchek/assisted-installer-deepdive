@@ -14,10 +14,13 @@
 # 2. spoke: app/hub-api-ca.crt (the CA of the API of the hub, public), the namespace, the secrets: the tokens go from
 #           the API of the hub to the API of the spoke through pipes, never in a file, an argument or the output
 # 3. spoke: the app (oc kustomize app/, with the oauth-proxy image of the spoke), then a test from its pod
+# The model asked first is qwen3-14b of LLM_SPOKE (spoke04, demos/spoke-gpu-model/run.sh); the one of the hub is the backup,
+# and the only one when LLM_SPOKE has no such model or with LLM_SPOKE=none.
 # Needs the model of the hub and the relay of the spoke: demos/hub-gpu-model/run.sh <spoke> first.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 SPOKE=${1:-spoke03}
+LLM_SPOKE=${LLM_SPOKE:-spoke04}
 CREDS=${CREDS_DIR:-/opt/assisted-installer-deepdive}
 HUB="oc --kubeconfig $CREDS/kube/config-hub-cluster"
 SP="oc --kubeconfig $CREDS/kube/config-$SPOKE"
@@ -51,6 +54,7 @@ fi
 $SP -n hub-gpu-model get service hub-qwen3-4b >/dev/null 2>&1 \
   || { echo "no relay hub-qwen3-4b on $SPOKE: run demos/hub-gpu-model/run.sh $SPOKE first" >&2; exit 1; }
 
+python3 test_actions.py > /dev/null || { echo "offline tests of the app failed, nothing deployed: python3 $PWD/test_actions.py" >&2; exit 1; }
 log "1. hub: read-only access (hub-troubleshooter-access/troubleshooter), metrics, and each managed cluster through ACM"
 $HUB apply -f hub/access.yaml | grep -v unchanged || true
 # Each managed cluster but the hub: ManagedServiceAccount, read-only RBAC by ManifestWork, the token readable by the app
@@ -108,6 +112,24 @@ $HUB -n gpu-models get secret spoke-clients-token -o jsonpath='{.data.token}' | 
   | $SP -n "$NS" create secret generic hub-qwen3-4b --from-file=OPENAI_API_KEY=/dev/stdin \
       --from-literal=OPENAI_BASE_URL=http://hub-qwen3-4b.hub-gpu-model.svc.cluster.local:8080/v1 \
       --from-literal=OPENAI_MODEL=qwen3-4b --dry-run=client -o yaml | ssa
+# The first model: its URL, its token and the CA of the ingress of its cluster, in one Secret
+L="oc --kubeconfig $CREDS/kube/config-$LLM_SPOKE --request-timeout=10s"
+LURL=
+if [ "$LLM_SPOKE" != none ]; then
+  LURL=$($L -n gpu-models get inferenceservice qwen3-14b -o jsonpath='{.status.url}' 2>/dev/null || true)
+fi
+if [ -n "$LURL" ]; then
+  CA=$($L -n openshift-config-managed get configmap default-ingress-cert -o jsonpath='{.data.ca-bundle\.crt}')
+  $L -n gpu-models get secret model-clients-token -o jsonpath='{.data.token}' | base64 -d \
+    | $SP -n "$NS" create secret generic llm-primary --from-file=OPENAI_API_KEY=/dev/stdin --from-literal=ca.crt="$CA" \
+        --from-literal=OPENAI_BASE_URL="$LURL/v1" --from-literal=OPENAI_MODEL=qwen3-14b --dry-run=client -o yaml | ssa
+  log "   first model: qwen3-14b on $LLM_SPOKE, backup: qwen3-4b on the hub"
+elif [ "$LLM_SPOKE" = none ]; then
+  $SP -n "$NS" delete secret llm-primary --ignore-not-found >/dev/null
+  log "   only model: qwen3-4b on the hub"
+else
+  log "   WARNING: qwen3-14b of $LLM_SPOKE not found: its connection is left as it is, the model of the hub is the backup"
+fi
 if ! $SP -n "$NS" get secret hub-troubleshooter-cookie >/dev/null 2>&1; then   # random, kept across runs
   openssl rand -base64 24 | tr -d '\n' \
     | $SP -n "$NS" create secret generic hub-troubleshooter-cookie --from-file=session_secret=/dev/stdin --dry-run=client -o yaml | ssa
@@ -130,7 +152,7 @@ log "4. test from the pod: the API of the hub and the model"
 $SP -n "$NS" exec "$(newest)" -c app -- python3 -c '
 import json, urllib.request
 h = json.load(urllib.request.urlopen("http://localhost:8088/healthz", timeout=30))
-print("hub API:", h["api"]["ok"], h["api"]["detail"]); print("model:  ", h["llm"]["ok"], h["llm"]["detail"]); print("actions:", h["actions"])
+print("hub API:", h["api"]["ok"], h["api"]["detail"]); [print("model:  ", m["name"], m["ok"], m["detail"]) for m in h["models"]]; print("actions:", h["actions"])
 assert h["api"]["ok"] and h["llm"]["ok"], "not ready"'
 URL=https://$($SP -n "$NS" get route hub-troubleshooter -o jsonpath='{.spec.host}')
 log "open $URL (OpenShift login of $SPOKE; users who may get the Secrets of $NS)"

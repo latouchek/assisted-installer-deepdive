@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# The skills must not rot: every file of the repository that they name must exist, every reference must be in the index,
+# and SKILL.md, loaded in each session, must stay small. Run it after a change of skills/ or of the scripts they call.
+# Usage: skills/check-skills.sh        exit code = number of KO
+set -uo pipefail
+cd "$(dirname "$(readlink -f "$0")")/.."
+KO=0; ko() { echo "KO    $*"; KO=$((KO + 1)); }
+for f in skills/*/SKILL.md skills/*/references/*.md; do
+  skill=$(cut -d/ -f2 <<<"$f")
+  # Paths that begin with a known folder; the ones with <...>, *, { or $ are patterns, not files
+  while read -r p; do
+    for base in . ztp "skills/$skill"; do [ -e "$base/$p" ] && continue 2; done
+    ko "$f names $p: no such file"
+  done < <(grep -oE '(^|[^A-Za-z0-9_./<>{}*$~-])(\.\./)?(scripts|demos|siteconfig|policies|lab|hub|docs|manifests|terraform|workloads|waas|references|ztp|airgap|config)/[A-Za-z0-9_./<>{}*$-]+' "$f" \
+             | sed -E 's/^[^A-Za-z.]//; s/^\.\.\///; s/[.:]+$//' | grep -vE '[<>{}*$]|local\.env|[/-]$' | sort -u)
+  [ "$(grep -c '^```' "$f")" -gt 0 ] && [ $(($(grep -c '^ *```' "$f") % 2)) = 1 ] && ko "$f: a code block is not closed"
+done
+for f in skills/*/references/*.md; do
+  grep -q "references/$(basename "$f")" "$(dirname "$f")/../SKILL.md" || ko "$f is not in the index of its SKILL.md"
+done
+for f in skills/*/SKILL.md; do
+  n=$(($(wc -c < "$f") / 4)); [ $n -le 5500 ] || ko "$f: ~$n tokens, 5500 at most: move details to references/"
+  echo "INFO  $f ~$n tokens"
+done
+echo "== $KO KO"; exit $KO

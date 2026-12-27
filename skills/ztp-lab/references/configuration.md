@@ -4,21 +4,33 @@ The hard rules of `SKILL.md` apply here: Git only through a branch and a pull re
 no secret printed, ask before destroying, never claim a check you did not run. Paths are relative to `$ZTP_DIR`,
 `KUBECONFIG` is the hub (`SKILL.md`, "Source of truth").
 
+```mermaid
+flowchart LR
+  E[Edit policies/ on a branch] --> R[render-policies.sh --check]
+  R -->|KO| E
+  R -->|OK| M[PR, the user merges, refresh] --> N{Spoke already ztp-done?}
+  N -->|no| W[spoke-wait.sh: TALM applies the waves]
+  N -->|yes, NonCompliant| G[apply-policies.sh, then with --yes] --> K
+  N -->|yes, Compliant| K[Check the effect on the spoke]
+  W --> K
+  K -->|no effect| E
+```
+
 ### 4. Configuration (policies)
 - A cluster gets the policies of every generator whose label it carries; TALM orders them all by wave.
   Software labels `ztp-profile`, network label `ztp-network` (`policies/bond2-trunk.yaml`: NMState operator
   wave 70, NMState 80, VLAN 21 on bond2 wave 90, address derived on the spoke from the node address).
 - Generators: `policies/sno-odh.yaml` (OpenShift 5.0: LVMS `stable-5.0`, Open Data Hub 2.35 from the 4.22
   community catalog), `policies/sno-rhoai.yaml` (OpenShift 4.22: LVMS `stable-4.22`, RHOAI `beta` = 3.6 EA, DSC v2,
-  ODF MCG standalone for S3). **Each profile has `<profile>-cluster-version`, a day-2 policy without wave**: ClusterVersion with
+  ODF MCG standalone for S3). **Each profile but `sno-rhoai-gpu` (installed at its final release) has `<profile>-cluster-version`, a day-2 policy without wave**: ClusterVersion with
   `upstream`, channel and target release (`stable-4.22` / `4.22.25`, `stable-5.0` / `5.0.4`), compliant when the history
   shows it `Completed`. TALM leaves policies without wave out of the installation CGU, so a new spoke is installed with
   the release of its ClusterImageSet and reports this policy NonCompliant; the update is a CGU created after ztp-done. A newer release = check it is recommended
   (`oc adm upgrade` on a spoke), change `desiredUpdate` and `status.history` in the generator, commit, then a CGU. Waves = annotation `ran.openshift.io/ztp-deploy-wave`; policies stay `inform`.
-- Render locally before pushing (plugin from the ACM image, README part 6). Channels follow the catalog of the
+- Render before pushing: `scripts/render-policies.sh --check` (the plugin of the hub, nothing to install). Channels follow the catalog of the
   spoke's version: check with `oc get packagemanifest <pkg> -n openshift-marketplace` on the spoke.
-- New or changed policies on a cluster that is already `ztp-done` are not enforced by themselves: create a
-  `ClusterGroupUpgrade` in `ztp-install` listing them (README part 13), and watch it. Keep its name short
+- New or changed policies on a cluster that is already `ztp-done` are not enforced by themselves: run
+  `scripts/apply-policies.sh <spoke>`, then with `--yes` once the user agrees (a `ClusterGroupUpgrade`, README part 13). Keep its name short
   (`<spoke>-update`): TALM names its Placement `<cgu>-<policy>-placement-xxxxx`, and over 63 characters no cluster is
   ever selected (policy stays `inform`). Update of a SNO: `timeout: 120`, ~1 h. The hub itself: deepdive
   `scripts/update-cluster.sh sno-hub` on the hub host (step 0 of its day 2).

@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Hub troubleshooter (README part 24, Steps 84-87): a web app on a spoke that helps troubleshoot the OpenShift platform of
-the hub and of its managed clusters (through ACM), with a live view of the GPU of the hub. The model Qwen3 4B, served by OpenShift AI on the GPU of the hub, calls read-only tools on the API of the hub
+the hub and of its managed clusters (through ACM), with a live view of the GPU of the hub. A model served by OpenShift AI (Qwen3 14B on the GPU of spoke04; when it does not answer, Qwen3 4B on the GPU of the hub) calls read-only tools on the API of the hub
 (cluster version, operators, nodes, pods, logs, events, MachineConfigPools, operators, ACM, Argo CD) and writes a
 diagnosis. It can also act, on a short list of actions, each one approved by the operator in the page (Step 87): the
 model only proposes, the code checks the target, runs the approved action with a second token and verifies the result.
 Python standard library only: the image ubi9/python-312 runs this file, nothing to build.
 
 Environment:
-  OPENAI_BASE_URL, OPENAI_MODEL       the model (the connection hub-qwen3-4b: the relay of the spoke, qwen3-4b)
+  LLM_PRIMARY_URL, LLM_PRIMARY_MODEL, LLM_PRIMARY_KEY_FILE, LLM_PRIMARY_CA_FILE, LLM_PRIMARY_WHERE
+                                      optional: the model asked first, outside the hub (qwen3-14b on spoke04)
+  OPENAI_BASE_URL, OPENAI_MODEL       the backup, or the only model (the connection hub-qwen3-4b: the relay of the spoke)
   OPENAI_API_KEY or OPENAI_API_KEY_FILE   the token of the model on the hub
   OPENAI_CA_FILE                      optional: CA of the model endpoint when it is https (direct to the hub)
   HUB_API, HUB_TOKEN_FILE, HUB_CA_FILE    the API of the hub, the token of the ServiceAccount troubleshooter (read
@@ -24,6 +26,7 @@ Environment:
 import base64
 import collections
 import datetime
+import http.client
 import http.server
 import json
 import os
@@ -63,6 +66,42 @@ LLM_CTX = ssl.create_default_context(cafile=os.environ["OPENAI_CA_FILE"]) if os.
 def llm_key():
     f = os.environ.get("OPENAI_API_KEY_FILE")
     return open(f).read().strip() if f else os.environ.get("OPENAI_API_KEY", "")
+
+
+def read_key(path):
+    with open(path) as f:
+        return f.read().strip()
+
+
+def make_backends():
+    """The models, in the order they are asked. The first one is not on the hub: a problem of the hub does not take it away."""
+    out = []
+    url, key = os.environ.get("LLM_PRIMARY_URL", "").rstrip("/"), os.environ.get("LLM_PRIMARY_KEY_FILE", "")
+    if url and os.path.exists(key):
+        ca = os.environ.get("LLM_PRIMARY_CA_FILE")
+        # Qwen3 thinks before it answers: up to 31 s for one question of this app, without a better answer
+        out.append({"url": url, "model": os.environ.get("LLM_PRIMARY_MODEL", "qwen3-14b"), "key": lambda: read_key(key),
+                    "ctx": ssl.create_default_context(cafile=ca) if ca else ssl.create_default_context(),
+                    "where": os.environ.get("LLM_PRIMARY_WHERE", "spoke04"), "extra": {"chat_template_kwargs": {"enable_thinking": False}},
+                    "timeout": 60})
+    out.append({"url": LLM_URL, "model": MODEL, "key": llm_key, "ctx": LLM_CTX, "where": "the hub", "extra": {}, "timeout": 300})
+    return out
+
+
+BACKENDS = make_backends()
+RETRY_AFTER = 30          # seconds without asking again a model that has just failed
+DOWN = {}                 # url -> (until, reason)
+
+
+def backend_name(b):
+    return f"{b['model']} on the GPU of {b['where']}"
+
+
+def probe(b, timeout=4):
+    """The ids of the models it serves. Short: a host that is off must not cost a minute."""
+    req = urllib.request.Request(b["url"] + "/models", headers={"Authorization": "Bearer " + b["key"]()})
+    with urllib.request.urlopen(req, context=b["ctx"], timeout=timeout) as r:
+        return [m["id"] for m in json.load(r)["data"]]
 
 
 # ---------------------------------------------------------------- API of the hub (read only)
@@ -194,8 +233,7 @@ def cluster_overview():
     bad = [c["metadata"]["name"] for c in cos if co_unhealthy(c)]
     out.append(f"ClusterOperators: {len(cos)}, unhealthy: {', '.join(bad) if bad else 'none'}")
     pods = items("/api/v1/pods", {"limit": "1000"})
-    probs = [p for p in pods if pod_problem(p)]
-    out.append(f"Pods: {len(pods)}, with a problem: {len(probs)} (problem_pods for the list)")
+    out.append(f"Pods: {len(pods)}, with a problem: {named([p for p in pods if pod_problem(p)])}")
     return "\n".join(out)
 
 
@@ -266,6 +304,17 @@ def replaced(p, cache):
     want, ready = (dep.get("spec") or {}).get("replicas", 1), (dep.get("status") or {}).get("readyReplicas", 0) or 0
     return (f" -> leftover: its Deployment {dep['metadata']['name']} is {ready}/{want} ready, the pod can be deleted"
             if ready >= want else f" -> its Deployment {dep['metadata']['name']} is only {ready}/{want} ready")
+
+
+def named(probs, most=5):
+    """A count alone made the model write "a pod has a problem" and stop: say which one and why."""
+    if not probs:
+        return "0"
+    def why(p):
+        job = next((o["name"] for o in p["metadata"].get("ownerReferences") or [] if o.get("kind") == "Job"), "")
+        return pod_problem(p) + (f", one run of the Job {job}" if job else "")
+    return (f"{len(probs)}: " + ", ".join(f"{p['metadata']['namespace']}/{p['metadata']['name']} ({why(p)})" for p in probs[:most])
+            + (f" and {len(probs) - most} more (problem_pods)" if len(probs) > most else ""))
 
 
 def problem_pods(namespace=""):
@@ -387,8 +436,12 @@ def pod_logs(namespace, pod, container="", previous=False, tail=60):
         if e.code == 404:
             return not_found(namespace, pod)
         raise
+    names = [c["name"] for c in p["spec"].get("containers", [])]
+    known = names + [c["name"] for c in p["spec"].get("initContainers") or []]
+    wrong = ""
+    if container and container not in known:           # a model guesses the name of the container, then gives up on the error
+        wrong, container = f"(no container {container!r}; the containers are: {', '.join(known)})\n", ""
     if not container:
-        names = [c["name"] for c in p["spec"].get("containers", [])]
         if len(names) > 1:
             notready = [cs["name"] for cs in (p.get("status") or {}).get("containerStatuses") or [] if not cs.get("ready")]
             container = notready[0] if notready else names[0]
@@ -402,7 +455,7 @@ def pod_logs(namespace, pod, container="", previous=False, tail=60):
     except urllib.error.HTTPError as e:
         return f"No log ({e.code}): {short(e.read().decode(errors='replace'), 300)}"
     text = text[-(MAX_TOOL_CHARS - 200):]
-    return f"Last lines of {namespace}/{pod} on {target() or HUB_NAME}, container {container}{' (previous run)' if previous else ''}:\n{text}"
+    return f"{wrong}Last lines of {namespace}/{pod} on {target() or HUB_NAME}, container {container}{' (previous run)' if previous else ''}:\n{text}"
 
 
 def workloads(namespace):
@@ -575,15 +628,15 @@ def fleet():
                 nodes = items("/api/v1/nodes")
                 ready = sum(1 for n in nodes if cond(n, "Ready")[0] == "True")
                 pods = items("/api/v1/pods", {"limit": "1000"})
-                probs, leftovers, cache = 0, 0, {}
+                probs, leftovers, cache = [], 0, {}
                 for p in pods:
                     why = pod_problem(p)
                     if why and why.startswith("Failed") and replaced(p, cache).startswith(" -> leftover"):
                         leftovers += 1                # evicted long ago, replaced: to clean up, not a problem
                     elif why:
-                        probs += 1
+                        probs.append(p)
                 line += (f"; nodes {ready}/{len(nodes)} Ready; unhealthy ClusterOperators: {', '.join(bad) or 'none'}; "
-                         f"pods with a problem: {probs} of {len(pods)}" + (f" (plus {leftovers} evicted leftovers to delete)" if leftovers else ""))
+                         f"{len(pods)} pods, with a problem: {named(probs)}" + (f" (plus {leftovers} evicted leftovers to delete)" if leftovers else ""))
             except Exception as e:
                 line += f"; not readable through ACM: {short(e, 200)}"
             finally:
@@ -643,7 +696,7 @@ def gpu_metrics():
     def f(v, dp=0):
         return "?" if v is None else f"{v:.{dp}f}"
     peak = {k: max((v for _, v in g["series"].get(k, [])), default=None) for k in ("util", "tokens", "kv", "power")}
-    return (f"GPU of the hub: {g['gpu']} (your own answers run on it: recent tokens/s and utilization peaks may be this conversation; "
+    return (f"GPU of the hub: {g['gpu']} ({'your own answers run on it: recent tokens/s and utilization peaks may be this conversation' if len(BACKENDS) == 1 else 'it serves the backup model of this chat'}; "
             f"samples come every 30 s, so 'now' can lag)\n"
             f"Now: utilization {f(n['util'])} %, memory {f(n['mem'], 1)} of {f(n['capacity'], 1)} GiB (vLLM reserves ~95% at start), "
             f"power {f(n['power'])} W, temperature {f(n['temp'])} C, SM clock {f(n['sm'])} MHz, PCIe replays {f(n['replays'])}\n"
@@ -820,8 +873,9 @@ def prepare(action, cluster, namespace="", name="", reason=""):
                  effect=f"Its {owner['kind']} {owner['name']} creates a new pod. " + (
                      f"{n} other ready pod(s) serve meanwhile." if n else "No other ready pod: its service stops until the new pod is ready."),
                  commands=[f"oc -n {namespace} delete pod {name}"])
-        if namespace == MODEL_NAMESPACE and not target():
-            d["effect"] += " This is the project of the model of this chat: no answer until it is loaded again (minutes)."
+        if namespace == MODEL_NAMESPACE and (target() or "the hub") == BACKENDS[0]["where"]:
+            d["effect"] += " This is the project of the model of this chat: " + (
+                "the backup model answers until it is loaded again (minutes)." if len(BACKENDS) > 1 else "no answer until it is loaded again (minutes).")
     elif action == "refresh_argocd_app":
         a = get_app(name)
         d.update(title=f"Refresh the Argo CD Application {name}", targets=[{"app": name}],
@@ -1117,7 +1171,7 @@ def run_tool(name, args):
 # ---------------------------------------------------------------- the model
 SYSTEM = f"""You are the troubleshooting assistant of the OpenShift hub cluster "{HUB_NAME}" and of its fleet. The hub is a Single Node
 OpenShift 5.0 that runs Red Hat Advanced Cluster Management (GitOps ZTP of the spokes), OpenShift GitOps (Argo CD), TALM,
-OpenShift AI (it serves you on its GPU) and the NVIDIA GPU Operator. You run on a spoke and you have read-only tools on the API
+OpenShift AI (it serves a model on its GPU) and the NVIDIA GPU Operator. You run on a spoke and you have read-only tools on the API
 of the hub and, through ACM, on the APIs of its managed clusters: the cluster tools take cluster=<name> ({HUB_NAME} by default);
 fleet lists the clusters and their health; gpu_metrics shows the GPU of the hub.
 Rules:
@@ -1167,13 +1221,53 @@ HEALTH_CHECK = [("cluster_overview", {}), ("cluster_operators", {}), ("problem_p
 
 
 def llm_stream(messages, tools=None, force=""):
-    body = {"model": MODEL, "messages": messages, "stream": True, "temperature": 0.1, "max_tokens": 1500,
-            "stream_options": {"include_usage": True}}
+    """The answer of the first model that works. The next one is asked only while nothing has been received yet."""
+    errors = []
+    for i, b in enumerate(BACKENDS):
+        last = i == len(BACKENDS) - 1
+        until, why = DOWN.get(b["url"], (0, ""))
+        if not last and time.time() < until:
+            errors.append(why)
+            continue
+        started = False
+        try:
+            if not last:
+                probe(b)
+            for chunk in llm_call(b, messages, tools, force):
+                if not started:
+                    started = True
+                    DOWN.pop(b["url"], None)
+                    note_model(b, errors)
+                yield chunk
+            if started or last:
+                return
+            raise OSError("empty answer")
+        except (OSError, http.client.HTTPException, ValueError, KeyError) as e:   # URLError, HTTPError and timeouts are OSError
+            if started or last or (isinstance(e, urllib.error.HTTPError) and e.code == 400):   # 400: the request itself is wrong
+                raise
+            why = f"{backend_name(b)}: {short(f'{type(e).__name__}: {e}', 120)}"
+            DOWN[b["url"]] = (time.time() + RETRY_AFTER, why)
+            errors.append(why)
+            print(f"model not available, next one: {why}", flush=True)
+
+
+def note_model(b, errors):
+    """The page says which model answers, and why when it is the backup."""
+    CTX.models = getattr(CTX, "models", [])
+    if backend_name(b) not in CTX.models:
+        CTX.models.append(backend_name(b))
+        if errors:
+            CTX.emit({"type": "note", "text": f"Answer of the backup model, {backend_name(b)} ({'; '.join(errors)})"})
+
+
+def llm_call(b, messages, tools, force):
+    body = {"model": b["model"], "messages": messages, "stream": True, "temperature": 0.1, "max_tokens": 1500,
+            "stream_options": {"include_usage": True}, **b["extra"]}
     if tools:
         body["tools"], body["tool_choice"] = tools, {"type": "function", "function": {"name": force}} if force else "auto"
-    req = urllib.request.Request(LLM_URL + "/chat/completions", data=json.dumps(body).encode(),
-                                 headers={"Authorization": "Bearer " + llm_key(), "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, context=LLM_CTX, timeout=300) as r:
+    req = urllib.request.Request(b["url"] + "/chat/completions", data=json.dumps(body).encode(),
+                                 headers={"Authorization": "Bearer " + b["key"](), "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, context=b["ctx"], timeout=b["timeout"]) as r:
         for line in r:
             line = line.strip()
             if not line.startswith(b"data:"):
@@ -1198,6 +1292,9 @@ def trim(messages):
 # "[Action proposed] Restarting...", written without a call of the tool: the operator would look for a button that is not there
 CLAIM_RE = re.compile(r"\baction propos(?:ed|al)|\bproposed action|\bI(?:'ll| will| am going to)?(?: now)? propos\w+|\bpropose action\b|\bje(?: vais)? propose", re.I)
 
+# "I will check the list of the problem pods.", and the answer ends there: nothing was checked
+PROMISE_RE = re.compile(r"\b(?:I(?:'ll| will| need to|'m going to| am going to)|let me)\b[^.?!\n]*\b(?:check|look|inspect|investigate|retrieve|get|list|read|verify|examine|fetch)\b[^?\n]*$", re.I)
+
 # A request to restart, not a question about restarts ("why did it restart?")
 RESTART_RE = re.compile(r"^\W*(?:please |(?:can|could|would) you (?:please )?|peux-tu |pouvez-vous )?(?:restart|red[eé]marr)", re.I)
 
@@ -1205,7 +1302,7 @@ RESTART_RE = re.compile(r"^\W*(?:please |(?:can|could|would) you (?:please )?|pe
 def answer(messages, emit, use_tools=True):
     """The loop of tool calls: stream the text, run the tools the model asks for, until it answers."""
     stats = {"tokens": 0, "tools": 0, "start": time.time(), "first": None}
-    reminded = found = False
+    reminded = found = pushed = False
     force = ""
     restart = bool(RESTART_RE.search(messages[-1].get("content") or ""))
     for _ in range(MAX_ROUNDS if use_tools else 1):
@@ -1228,6 +1325,12 @@ def answer(messages, emit, use_tools=True):
                     c["name"] += f.get("name") or ""
                     c["args"] += f.get("arguments") or ""
         if not calls:
+            if use_tools and not pushed and PROMISE_RE.search(content.strip()):
+                pushed = True
+                messages += [{"role": "assistant", "content": content},
+                             {"role": "user", "content": "Do it now: call the tool, then answer my question with what it returns."}]
+                emit({"type": "token", "text": "\n\n"})
+                continue
             if not (use_tools and actions_enabled() and (reminded or CLAIM_RE.search(content) or (restart and found))):
                 return stats
             if reminded:
@@ -1281,7 +1384,7 @@ def answer(messages, emit, use_tools=True):
 
 
 def run(req, emit, user=""):
-    CTX.user, CTX.emit, CTX.offers = user, emit, []
+    CTX.user, CTX.emit, CTX.offers, CTX.models = user, emit, [], []
     history = [{"role": m["role"], "content": str(m["content"])[:3000]} for m in req.get("history") or []
                if m.get("role") in ("user", "assistant") and m.get("content")][-10:]
     if req.get("mode") == "fixes" and actions_enabled():      # the button: every cluster, by code, the model is not needed
@@ -1380,7 +1483,7 @@ table.data{border-collapse:collapse;width:100%;font-size:12px;margin-bottom:12px
 .gfoot{font-size:11.5px;color:var(--text-secondary)}
 @media (max-width:1100px){#gpu{display:none} #gpu.open{display:block;position:fixed;right:0;top:56px;bottom:0;z-index:5;box-shadow:-4px 0 12px #0003}}
 </style></head><body>
-<header><div><h1>Hub troubleshooter</h1><div class="sub" title="Chat with Qwen3 4B, served by OpenShift AI on the GPU of the hub; reads HUBNAME and its managed clusters through ACM; acts only on the approval of the operator; running on this spoke">Qwen3 4B on the GPU of the hub &middot; HUBNAME and its spokes through ACM &middot; <span id="amode">read only</span> &middot; runs on this spoke</div></div><button class="hbtn" id="gpuToggle" aria-controls="gpu">GPU panel</button><span id="api" class="pill">hub API</span><span id="llm" class="pill">model</span><span class="sub" id="user" style="flex:none"></span></header>
+<header><div><h1>Hub troubleshooter</h1><div class="sub" title="Chat with a model served by OpenShift AI; reads HUBNAME and its managed clusters through ACM; acts only on the approval of the operator; running on this spoke"><span id="mname">model</span> &middot; HUBNAME and its spokes through ACM &middot; <span id="amode">read only</span> &middot; runs on this spoke</div></div><button class="hbtn" id="gpuToggle" aria-controls="gpu">GPU panel</button><span id="api" class="pill">hub API</span><span id="llm" class="pill">model</span><span class="sub" id="user" style="flex:none"></span></header>
 <div id="body">
 <section id="chat">
 <div id="thread"><div class="wrap" id="msgs"></div></div>
@@ -1496,6 +1599,7 @@ async function go(mode, question) {
           const pre = document.createElement('pre'); pre.textContent = e.text; d.append(pre);
         } else if (e.type === 'token') { text += e.text; ans.innerHTML = md(text); }
         else if (e.type === 'action') { acts.append(card(e.proposal)); }
+        else if (e.type === 'note') { ans.insertAdjacentHTML('beforebegin', '<p class="sub">' + esc(e.text) + '</p>'); }
         else if (e.type === 'done') { st.textContent = e.stats; }
         else if (e.type === 'error') { ans.insertAdjacentHTML('beforeend', '<p style="color:#c9190b">' + esc(e.text) + '</p>'); }
         scroll();
@@ -1518,6 +1622,7 @@ fetch('healthz').then(r => r.json()).then(h => {
     const el = document.getElementById(k); el.classList.add(h[k].ok ? 'ok' : 'ko'); el.title = h[k].detail;
     el.textContent = (k === 'api' ? 'hub API ' : 'model ') + (h[k].ok ? 'OK' : 'KO');
   }
+  document.getElementById('mname').textContent = h.llm.name; if (h.llm.backup) document.getElementById('llm').textContent = 'backup model';
   actions = h.actions; note(); document.getElementById('fixes').hidden = !actions; document.getElementById('amode').textContent = actions ? 'acts on your approval' : 'read only';
   if (h.user) { me = h.user; document.getElementById('user').textContent = 'logged in as ' + h.user; }
 });
@@ -1703,13 +1808,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 h["api"] = {"ok": True, "detail": f"{HUB_API} Kubernetes {v.get('gitVersion')}"}
             except Exception as e:
                 h["api"] = {"ok": False, "detail": short(e, 200)}
-            try:
-                req = urllib.request.Request(LLM_URL + "/models", headers={"Authorization": "Bearer " + llm_key()})
-                with urllib.request.urlopen(req, context=LLM_CTX, timeout=5) as r:
-                    ids = [m["id"] for m in json.load(r)["data"]]
-                h["llm"] = {"ok": MODEL in ids, "detail": f"{LLM_URL} models {ids}"}
-            except Exception as e:
-                h["llm"] = {"ok": False, "detail": short(e, 200)}
+            h["models"] = []
+            for b in BACKENDS:
+                try:
+                    ids = probe(b)
+                    m = {"ok": b["model"] in ids, "detail": f"{b['url']} models {ids}"}
+                except Exception as e:
+                    m = {"ok": False, "detail": f"{b['url']} {short(e, 200)}"}
+                h["models"].append(dict(m, name=backend_name(b)))
+            i = next((i for i, m in enumerate(h["models"]) if m["ok"]), 0)       # the one that answers now
+            h["llm"] = dict(h["models"][i], backup=i > 0, detail="; ".join(f"{m['name']}: {'OK' if m['ok'] else 'KO'}, {m['detail']}" for m in h["models"]))
             self.send(200, json.dumps(h), "application/json")
         else:
             self.send(404, "not found", "text/plain")
@@ -1748,7 +1856,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             s = run(req, emit, user)
             dt = time.time() - s["start"]
             emit({"type": "done", "stats": f"{s['tools']} tool call(s), {s['tokens']} tokens, first token after "
-                  f"{(s['first'] or 0):.2f} s, {dt:.1f} s in total, model {MODEL} on the GPU of the hub"})
+                  f"{(s['first'] or 0):.2f} s, {dt:.1f} s in total" + (f", {' then '.join(CTX.models)}" if CTX.models else "")})
         except Exception as e:
             traceback.print_exc()
             emit({"type": "error", "text": f"{type(e).__name__}: {short(e, 300)}"})
@@ -1760,6 +1868,6 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 if __name__ == "__main__":
-    print(f"hub troubleshooter on :{PORT}, hub API {HUB_API}, model {MODEL} at {LLM_URL}, vLLM metrics every {LIVE_PERIOD} s", flush=True)
+    print(f"hub troubleshooter on :{PORT}, hub API {HUB_API}, models {', '.join(backend_name(b) for b in BACKENDS)}, vLLM metrics every {LIVE_PERIOD} s", flush=True)
     threading.Thread(target=live_sampler, daemon=True).start()
     Server((BIND, PORT), Handler).serve_forever()

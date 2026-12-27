@@ -51,7 +51,7 @@ your own fork of this repository and give its URL to the bootstrap script (`GIT_
 | [22. Workspace as a Service](#22-workspace-as-a-service) | [69](#step-69-users) Users · [70](#step-70-the-workspaces-in-git) Workspaces in Git · [71](#step-71-the-same-through-the-api) API · [72](#step-72-the-users-side) The user's side | A workspace per user, by Git or by the API, with quotas and isolation |
 | [23. Any model, any source](#23-any-model-any-source-serving-a-model-of-hugging-face) | [73](#step-73-the-pipeline-from-hugging-face-to-three-endpoints) Pipeline · [74](#step-74-the-same-in-the-dashboard-wui) Dashboard · [75](#step-75-the-same-from-git-ztp) Git · [76](#step-76-a-model-registry-by-policy) Model registry · [77](#step-77-an-app-that-uses-the-model-on-the-hub) App on the hub · [78](#step-78-move-the-app-from-the-hub-to-the-spoke-with-acm) Move it with ACM | A model of Hugging Face served from hf://, S3 and oci://, three ways |
 | [24. A model on the GPU of the hub](#24-a-model-on-the-gpu-of-the-hub-used-by-the-spokes) | [79](#step-79-openshift-ai-on-the-hub) OpenShift AI on the hub · [80](#step-80-a-model-for-8-gb) A model for 8 GB · [81](#step-81-serve-it-on-the-gpu) Serve it on the GPU · [82](#step-82-the-spoke-a-relay-a-connection-a-workbench) The spoke · [83](#step-83-gen-ai-studio-on-the-spoke) Gen AI Studio · [84](#step-84-an-app-on-the-spoke-that-troubleshoots-the-hub) Troubleshooter app · [85](#step-85-the-troubleshooter-reads-the-spokes-through-acm-and-shows-the-gpu) Fleet and GPU panel · [86](#step-86-why-the-kv-cache-stays-low-and-the-metrics-of-vllm-every-2-s) KV cache, vLLM every 2 s · [87](#step-87-the-troubleshooter-acts-when-you-approve) actions on approval | Qwen3 4B on the RTX 3070 of the hub, used from the workbench, the playground and a troubleshooting chat on spoke03 |
-| [25. A spoke with its own GPU, one S3 for all](#25-a-spoke-with-its-own-gpu-one-s3-for-all) | [88](#step-88-prepare-the-host) Host · [89](#step-89-the-vm-its-bmc-dns-secrets) VM, BMC, DNS, secrets · [90](#step-90-the-cluster-and-its-profile-in-git) Git · [91](#step-91-the-shared-s3) Shared S3 · [92](#step-92-a-14b-model-on-the-gpu-from-the-shared-s3) Model | spoke04 on a third host with an RTX 5080, OpenShift AI, Qwen3 14B read from the S3 of spoke03 |
+| [25. A spoke with its own GPU, one S3 for all](#25-a-spoke-with-its-own-gpu-one-s3-for-all) | [88](#step-88-prepare-the-host) Host · [89](#step-89-the-vm-its-bmc-dns-secrets) VM, BMC, DNS, secrets · [90](#step-90-the-cluster-and-its-profile-in-git) Git · [91](#step-91-the-shared-s3) Shared S3 · [92](#step-92-a-14b-model-on-the-gpu-from-the-shared-s3) Model · [93](#step-93-the-troubleshooter-asks-this-model-first) Troubleshooter · [94](#step-94-do-it-again-without-inventing) Do it again | spoke04 on a third host with an RTX 5080, OpenShift AI, Qwen3 14B read from the S3 of spoke03 |
 
 ---
 
@@ -187,6 +187,7 @@ siteconfig/   day 1, read by Argo CD: which clusters exist (ClusterImageSet + on
 policies/     day 2, read by Argo CD: the configuration of the clusters (PolicyGenerator)
 deployment/   the Argo CD objects that connect the hub to siteconfig/ and policies/
 scripts/      prepare-hub.sh, create-spoke-secrets.sh, bootstrap-gitops.sh, status.sh, lab-health.sh, spoke-credentials.sh,
+              new-spoke.sh, spoke-preflight.py, spoke-wait.sh, render-policies.sh, apply-policies.sh, shared-s3.sh,
               rhoai-project.sh, llm-key-secret.sh, rag-ingest.sh, law-rag-demo.sh
 skills/       ztp-lab, a skill that lets an AI agent drive this lab
 docs/         rag-on-openshift-ai.md: how the RAG of OpenShift AI works (components, upstream projects, flows)
@@ -2362,7 +2363,7 @@ Everything goes through commits; Argo CD and TALM do the rest.
 | Replace a cluster | One commit that removes it, one that adds the new one | Part 8 |
 
 A change of policies on an installed cluster (`ztp-done`) is applied by a `ClusterGroupUpgrade` you
-create, the same kind of object TALM created for the installation:
+create, the same kind of object TALM created for the installation (`scripts/apply-policies.sh <spoke>` writes it):
 
 ```yaml
 apiVersion: ran.openshift.io/v1alpha1
@@ -4399,6 +4400,8 @@ through the oauth-proxy and the router (its length grew in 14 of 15 samples of 0
 conversation ([24-troubleshooter.webm](../docs/videos/24-troubleshooter.webm), `node record-wui.js login`, then `chat`;
 `PASSWORD_FILE` of the spoke)*
 
+Since 2026-12-27 it asks the model of spoke04 first and keeps the one of the hub as a backup: [Step 93](#step-93-the-troubleshooter-asks-this-model-first).
+
 ### Step 85. The troubleshooter reads the spokes through ACM, and shows the GPU
 
 The hub runs ACM: it knows its managed clusters and can reach their APIs. The troubleshooter of Step 84 uses that to
@@ -4740,6 +4743,46 @@ Why this one for 16 GB: 9.9 GB of 4-bit weights, and 160 KiB of KV cache per tok
 | Without a token | HTTP 401 |
 
 The KV cache just holds one full context: for several long requests at once, lower `--max-model-len`.
+
+### Step 93. The troubleshooter asks this model first
+
+The troubleshooter of part 24 runs on spoke03 and diagnoses the hub, with a model that was **on the hub**: a problem of its
+GPU took the assistant away too. It now asks `qwen3-14b` on spoke04, and `qwen3-4b` on the hub when spoke04 does not answer:
+
+```bash
+demos/hub-troubleshooter/run.sh spoke03                  # LLM_SPOKE=none: the model of the hub only, as before
+```
+
+The same questions to both models, through the app, on the live lab (9 different questions, 5 of them asked twice):
+
+| | Qwen3 4B, hub | Qwen3 14B, spoke04, no thinking |
+| --- | --- | --- |
+| Typical answer | 2 to 4 s | 1 to 4 s (with thinking: up to 31 s) |
+| Wrong | said that a pod that exists does not; gave a guess as the cause of a restart, twice | guessed the name of a container and gave up, twice; announced a check and stopped |
+
+The 14B is not clearly better: the reason to use it is that it does not depend on the hub. Its two faults were corrected in the
+app, not in the prompt: a wrong container name now returns the right names and the log, the overview names the pods with a
+problem, and an answer that only announces a check is sent back once.
+
+Failover, measured with an address where nothing answers: 5.6 s for the first question, 1.0 s for the next ones (a model that
+failed is left alone for 30 s). An answer that has begun is never continued by the other model. The page shows which model
+answered. When the **API** of the hub is down, no model helps: the tools read through it.
+
+### Step 94. Do it again, without inventing
+
+What had to be improvised for spoke04 is now a script, and the skills ([skills/](../skills)) say when to use it:
+
+| Script | Replaces |
+| --- | --- |
+| [scripts/spoke-preflight.py](scripts/spoke-preflight.py) `<spoke>` | checking by hand addresses, DNS, BMC, Secrets, memory before the merge (a MAC address of hci01 had been given to spoke04) |
+| [scripts/spoke-wait.sh](scripts/spoke-wait.sh) `<spoke>` | a polling loop written each time: this one ends, 0 done, 1 failed, 2 stalled, and names the layer to look at |
+| [scripts/render-policies.sh](scripts/render-policies.sh) `--check` | installing the PolicyGenerator plugin to see what Argo CD will render |
+| [scripts/new-spoke.sh](scripts/new-spoke.sh) `<spoke> --ip ... --host ...` | copying the files of spoke04 and replacing names, addresses and PCI functions by hand |
+| [scripts/apply-policies.sh](scripts/apply-policies.sh) `<spoke>` | writing a ClusterGroupUpgrade (part 13) after a change of policies |
+| [../skills/check-skills.sh](../skills/check-skills.sh) | skills that name files that no longer exist |
+
+`spoke-wait.sh` was tested on an installed spoke and with a simulated hub that fails or stalls, not yet during an installation;
+`apply-policies.sh` up to the server-side dry run: every policy was Compliant that day.
 
 ### Troubleshooting spoke04
 
