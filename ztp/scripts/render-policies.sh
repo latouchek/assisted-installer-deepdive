@@ -19,18 +19,29 @@ echo "rendered: $(grep -E '^kind:' "$OUT" | sort | uniq -c | awk '{print $1, $3}
 [ "${1:-}" = --check ] || { cat "$OUT"; exit 0; }
 
 rc=0
+# The rendered manifests as one JSON List, read once
+LIST=$(hub create --dry-run=client -o json -f "$OUT")
 # ACM copies a policy as <namespace>.<name>, in a label: 63 characters at most
 while read -r ns name; do
   [ $((${#ns} + 1 + ${#name})) -le 63 ] || { echo "KO    policy name too long: $ns.$name"; rc=1; }
-done < <(hub create --dry-run=client -o json -f "$OUT" | jq -r '(.items[]?, select(.kind=="Policy")) | select(.kind=="Policy") | "\(.metadata.namespace) \(.metadata.name)"')
+done < <(jq -r '(.items[]?, select(.kind=="Policy")) | select(.kind=="Policy") | "\(.metadata.namespace) \(.metadata.name)"' <<<"$LIST")
 # On a new hub the namespaces of policies/ do not exist before Argo CD creates them, and a dry run creates nothing: the objects
 # of a missing namespace are checked in the namespace "default" (met on 2026-12-27: this check could not pass before bootstrap-gitops.sh)
-DRY=$(mktemp); trap 'rm -f "$OUT" "$DRY"' EXIT; cp "$OUT" "$DRY"
-for ns in $(hub create --dry-run=client -o json -f "$OUT" | jq -r '(.items[]?, .) | select(.kind=="Namespace") | .metadata.name' | sort -u); do
+missing=()
+for ns in $(jq -r '(.items[]?, .) | select(.kind=="Namespace") | .metadata.name' <<<"$LIST" | sort -u); do
   hub get namespace "$ns" >/dev/null 2>&1 && continue
+  missing+=("$ns")
   echo "INFO  namespace $ns not created yet: its objects are checked in default" >&2
-  sed -i -E "s/^(  namespace: )\"?$ns\"?\$/\1default/" "$DRY"
 done
-err=$(hub apply --dry-run=server -f "$DRY" 2>&1 >/dev/null) || { echo "KO    refused by the hub: $(grep -v '^Warning' <<<"$err" | head -5)"; rc=1; }
+DRY=$LIST
+if [ ${#missing[@]} -gt 0 ]; then
+  DRY=$(jq --argjson missing "$(printf '%s\n' "${missing[@]}" | jq -R . | jq -sc .)" '
+    def move: if .kind != "Namespace" and ((.metadata.namespace // "") as $n | $missing | index($n)) then .metadata.namespace = "default" else . end;
+    if .kind == "List" then .items |= map(move) else move end' <<<"$LIST")
+  # Two objects of the same kind and name in default would hide each other in the dry run
+  dup=$(jq -r '(.items[]?, .) | select(.kind != "Namespace" and .metadata.namespace == "default") | "\(.kind) \(.metadata.name)"' <<<"$DRY" | sort | uniq -d)
+  [ -z "$dup" ] || { echo "KO    same kind and name twice in default after the move: $(paste -sd, <<<"$dup")"; rc=1; }
+fi
+err=$(hub apply --dry-run=server -f - <<<"$DRY" 2>&1 >/dev/null) || { echo "KO    refused by the hub: $(grep -v '^Warning' <<<"$err" | head -5)"; rc=1; }
 [ $rc = 0 ] && echo "OK    policies/ accepted by the hub (dry run)"
 exit $rc
