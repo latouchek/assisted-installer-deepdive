@@ -32,7 +32,9 @@ check_spokes_host() {
   echo "== Spokes host"
   boot_info "$(cut -d. -f1 /proc/uptime)"
   local s v missing="" name state
-  for s in virtqemud openvswitch dnsmasq chronyd sushy-tools; do
+  # libvirt: virtqemud, or libvirtd, which replaces it (sushy-tools.container pulls it in)
+  virt=virtqemud; systemctl is-active -q virtqemud || { systemctl is-active -q libvirtd && virt=libvirtd; }
+  for s in $virt openvswitch dnsmasq chronyd sushy-tools; do
     systemctl is-active -q "$s" && ok "service $s" || ko "service $s not active; fix: journalctl -u $s, then systemctl start $s"
   done
   for v in $VLANS; do ip -4 -br addr show dev "vlan$v" 2>/dev/null | grep -q "10\.$v\.0\.1/" || missing+=" vlan$v"; done
