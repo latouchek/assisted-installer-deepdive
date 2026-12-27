@@ -10,7 +10,7 @@ metadata:
   hermes:
     tags: [OpenShift, ZTP, GitOps, ACM, MCE, SiteConfig, ClusterInstance, TALM, PolicyGenerator, ArgoCD, metal3, Redfish, sushy-tools, KVM, OpenShiftAI, RHOAI, ODF, NooBaa, S3, OKD, stolostron, OpenDataHub, HCI, ODF, Ceph, OpenShiftVirtualization, KubeVirt]
     category: devops
-    related_skills: [assisted-installer-lab]
+    related_skills: [assisted-installer-lab, local-registry]
 ---
 
 # GitOps ZTP lab (hub SNO + spokes on KVM)
@@ -91,6 +91,7 @@ flowchart TD
 | know if an operator exists for an OpenShift version | `scripts/catalog-channels.sh <5.0> [operator]`: no cluster needed |
 | install OpenShift AI on the hub | `scripts/hub-openshift-ai.sh` |
 | delete failed pods | `scripts/clean-leftover-pods.sh` |
+| fill or check the local registry, add an image to it | `../airgap/registry-status.sh`, then the skill `local-registry` |
 | write the files of a new spoke | `scripts/new-spoke.sh <spoke> --ip ... --host ... [--gpu ...]` (one NIC, copied from spoke04) |
 | check the files, addresses, DNS, BMC of a new spoke | `scripts/spoke-preflight.py <spoke>` |
 | poll an installation | `scripts/spoke-wait.sh <spoke>`, in the background: it always ends (0 done, 1 failed, 2 stalled) |

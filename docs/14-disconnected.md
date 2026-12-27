@@ -169,6 +169,10 @@ catalog has its own name, `redhat/redhat-operator-index-spoke:v5.0`: the hub set
 folders `siteconfig-disconnected/` and `policies-disconnected/` still name the 4.22 release and catalog: change them before a
 disconnected installation of a 5.0 spoke, and add the Service Mesh images of the ingress operator of 5.0 (digests to read on a 5.0 spoke).
 
+State of the registry at any time, from any host: `airgap/registry-status.sh`; every image of a set: `airgap/registry-status.sh --images spoke-5.0`
+(after a `--dry-run`). `mirror.sh` keeps the set it mirrored: unchanged, it is skipped; changed, only what is new is copied. It stops before the
+disk has less than 200 GB free (`MIN_FREE_GB`): the VMs of the host may share it. For an agent: [skills/local-registry](../skills/local-registry/README.md).
+
 About 475 GB and several hours for `hub` and the former `spoke` (4.22); `spoke-5.0` alone took about 360 GB in 2 h 20 (2026-12-27). When a set is complete, its cluster resources are copied to
 `/opt/airgap/cluster-resources/<set>`:
 
@@ -333,6 +337,8 @@ scripts/ai-pod.sh restart
 | `oc-mirror`: `reading signature ... 500 Internal Server Error` | The signature server answers 500 instead of 404 after the last signature | `--remove-signatures` for operator images (`REMOVE_SIGNATURES`) |
 | `oc-mirror`: `failed to setup default cache directory: $HOME is not defined` | Run as a systemd unit | `--setenv HOME=/root` |
 | `Manifest list must be converted ... Instructed to preserve digests` | An OCI image index the registry does not store as is | Another build of the image (`rhel9/postgresql-16`) |
+| `oc-mirror`: `manifest invalid`, then `skipping operator bundle` | An image in a format Quay refuses; oc-mirror leaves out the bundle of its operator | Nothing to do: `airgap/mirror.sh` copies the bundle and names the refused images |
+| An image copied by hand is there, then `manifest unknown` an hour later | Quay deletes the images without a tag | Copy it with a tag (`sha256-<digest>`), never only by digest |
 | Python: `certificate verify failed: invalid CA certificate` | CA of mirror-registry without `subjectKeyIdentifier` | `airgap/lab-ca.sh` and `setup-registry.sh` |
 | Quay API: `CSRF token was invalid or missing` | Organization creation with a password | `FEATURE_CREATE_NAMESPACE_ON_PUSH` |
 | `podman`: `unauthorized` after a restart of Quay | Login lost | `podman login`, or `--authfile /opt/airgap/auth.json` |

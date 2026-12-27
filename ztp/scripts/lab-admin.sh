@@ -36,6 +36,8 @@ if [ "$MODE" = --check ]; then
   for c in hub-cluster $(hub get managedcluster -l 'local-cluster!=true' -o jsonpath='{.items[*].metadata.name}'); do
     [ -s "$CREDS/kube/config-$c" ] || { echo "INFO  $c: no kubeconfig here (scripts/spoke-credentials.sh $c)"; continue; }
     api=$(oc --kubeconfig "$CREDS/kube/config-$c" whoami --show-server)
+    # the login service restarts for 1-2 min after a change: before that, a refusal means nothing
+    oc --kubeconfig "$CREDS/kube/config-$c" -n openshift-authentication rollout status deploy/oauth-openshift --timeout=150s >/dev/null 2>&1 || true
     if oc login --kubeconfig "$W/$c" -u "$U" -p "$P" "$api" --insecure-skip-tls-verify=true >/dev/null 2>&1 \
        && [ "$(oc --kubeconfig "$W/$c" auth can-i '*' '*' -A 2>/dev/null)" = yes ]; then
       echo "OK    $c: $U logs in, administrator"; oc --kubeconfig "$W/$c" logout >/dev/null 2>&1 || true
