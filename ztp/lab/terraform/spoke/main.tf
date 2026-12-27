@@ -6,7 +6,8 @@
 # Redfish endpoint is sushy-tools on the host (lab/sushy/), which drives this VM through libvirt.
 #
 # Same rules as the SNO of assisted-installer-deepdive:
-# - machine type "pc" (i440fx): q35 + RHCOS leaves the virtio NICs in D3cold (no network in the guest)
+# - machine type "pc" (i440fx) by default; q35 for a VM with a GPU (spoke04): the GPU sits behind a PCIe root port
+#   and the NICs are enp1s0... instead of ens3... (docs/16-gpu-passthrough.md)
 # - the MAC address must match bootMACAddress and the nodeNetwork interface of the ClusterInstance
 
 terraform {
@@ -75,6 +76,35 @@ variable "data_disk_gib" {
   description = "vdb: the volume group of LVM Storage (StorageClass lvms-vg1), or a Ceph OSD (hci01)"
 }
 
+variable "machine_type" {
+  type        = string
+  default     = "pc"
+  description = "pc (i440fx) or q35 (PCIe root ports, for a passed GPU)"
+  validation {
+    condition     = contains(["pc", "q35"], var.machine_type)
+    error_message = "machine_type: pc or q35."
+  }
+}
+
+variable "pci_passthrough" {
+  type        = list(string)
+  default     = []
+  description = "PCI devices of the VM host given to the VM, every function of the IOMMU group, as lspci -D prints them. The host binds them to vfio-pci first: scripts/host-pci-passthrough.sh"
+  validation {
+    condition     = alltrue([for a in var.pci_passthrough : can(regex("^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\\.[0-7]$", a))])
+    error_message = "pci_passthrough: full PCI addresses, e.g. 0000:01:00.0."
+  }
+}
+
+locals {
+  pci_devices = [for a in var.pci_passthrough : {
+    domain   = parseint(split(":", a)[0], 16)
+    bus      = parseint(split(":", a)[1], 16)
+    slot     = parseint(split(".", split(":", a)[2])[0], 16)
+    function = parseint(split(".", a)[1], 16)
+  }]
+}
+
 resource "libvirt_volume" "os" {
   name          = "${var.name}-os.qcow2"
   pool          = var.pool
@@ -112,7 +142,7 @@ resource "libvirt_domain" "spoke" {
   os = {
     type         = "hvm"
     type_arch    = "x86_64"
-    type_machine = "pc"
+    type_machine = var.machine_type
     boot_devices = [{ dev = "hd" }]
   }
 
@@ -145,6 +175,12 @@ resource "libvirt_domain" "spoke" {
         source = { network = { network = n.network, port_group = n.port_group } }
       }]
     )
+
+    # null (not []) without passthrough: no change for the other spokes
+    hostdevs = length(local.pci_devices) == 0 ? null : [for d in local.pci_devices : {
+      managed    = true
+      subsys_pci = { source = { address = d } }
+    }]
 
     graphics = [{ vnc = { listen = "0.0.0.0", auto_port = true } }]
     serials  = [{ target = { type = "isa-serial", port = 0 } }]

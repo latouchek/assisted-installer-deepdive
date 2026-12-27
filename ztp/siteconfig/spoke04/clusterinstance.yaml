@@ -1,0 +1,46 @@
+# Single Node OpenShift "spoke04" on its own host, 192.168.8.82, with a GeForce RTX 5080 (README part 25).
+# spoke03/clusterinstance.yaml explains each field; the comments here give the differences.
+apiVersion: siteconfig.open-cluster-management.io/v1alpha1
+kind: ClusterInstance
+metadata:
+  name: spoke04
+  namespace: spoke04
+spec:
+  clusterName: spoke04
+  baseDomain: lab.test
+  clusterImageSetNameRef: img4.22.25-x86-64  # installed at its final release: no update policy in its profile
+  pullSecretRef:
+    name: pull-secret
+  sshPublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEJFM7Q2m/hir2zgnmkkCYZZE0o2LCv43cmIhUO9bU9i"
+  networkType: OVNKubernetes
+  machineNetwork:
+    - cidr: 192.168.8.0/24
+  clusterNetwork:
+    - cidr: 10.128.0.0/14
+      hostPrefix: 23
+  serviceNetwork:
+    - cidr: 172.30.0.0/16
+  additionalNTPSources:
+    - 192.168.8.83
+  extraLabels:
+    ManagedCluster:
+      sites: lab
+      ztp-profile: sno-rhoai-gpu             # policies/sno-rhoai-gpu.yaml: LVM, OpenShift AI, NFD, NVIDIA GPU Operator
+  templateRefs:
+    - name: ai-cluster-templates-v1
+      namespace: open-cluster-management
+  nodes:
+    - hostName: spoke04-node0
+      role: master
+      # sushy-tools of its own host, 192.168.8.82
+      bmcAddress: redfish-virtualmedia+http://192.168.8.82:8100/redfish/v1/Systems/spoke04-node0
+      bmcCredentialsName:
+        name: spoke04-bmc
+      bootMACAddress: ba:bb:cc:11:99:20
+      bootMode: legacy                       # SeaBIOS (machine type q35)
+      automatedCleaningMode: disabled
+      rootDeviceHints:
+        deviceName: /dev/vda
+      templateRefs:
+        - name: ai-node-templates-v1
+          namespace: open-cluster-management

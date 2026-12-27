@@ -1,0 +1,66 @@
+# OpenShift AI of a spoke with a GPU and 50 GiB (profile sno-rhoai-gpu, README part 25): the dashboard, the workbenches
+# and KServe. Pipelines, the model registry, OGX, TrustyAI (Gen AI Studio) stay on spoke03. No S3 on this cluster: it
+# uses the one of spoke03, whose CA is trusted below.
+apiVersion: dscinitialization.opendatahub.io/v2
+kind: DSCInitialization
+metadata:
+  name: default-dsci
+spec:
+  applicationsNamespace: redhat-ods-applications
+  monitoring:
+    managementState: Removed
+    namespace: redhat-ods-monitoring
+  trustedCABundle:
+    managementState: Managed
+    # The CA of the ingress of spoke03 (public certificate): the shared S3 of the lab is https://s3-openshift-storage.
+    # apps.spoke03.lab.test (README part 25, scripts/shared-s3.sh). To renew when spoke03 is installed again.
+    customCABundle: |
+      -----BEGIN CERTIFICATE-----
+      MIIDDDCCAfSgAwIBAgIBATANBgkqhkiG9w0BAQsFADAmMSQwIgYDVQQDDBtpbmdy
+      ZXNzLW9wZXJhdG9yQDE3OTcyNTI4NzIwHhcNMjYxMjE0MTI1NDMxWhcNMjgxMjEz
+      MTI1NDMyWjAmMSQwIgYDVQQDDBtpbmdyZXNzLW9wZXJhdG9yQDE3OTcyNTI4NzIw
+      ggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQCeLXj8R4efT4fGZCW1Pl7k
+      y+4IfcE0meAMajsTv8NeTvt7Vu19UMCKCLNmxVG2JxwuwQARgT7gmLZA0jg8SIUv
+      j5/+FWkga+06tUnIw8OVtzXNastJWtYLRauKrXxUhsoXyNLlrhWlRmvx6SxGmJmG
+      syiuggpbSmLuwHDdOpk3PD2TAPMmtpdKh7yVTCwbKGstwV2XGxLRPsELtJa/uVtN
+      z/oWzzSXsnlIwP8geB9iBe+TVcpN46O7StOGuess5sCggOmqR6+/dJSZqKwIUYr0
+      eflR8Ya9X8iLGt1vs1y8yaOTBMQdQJy1AKe+0QUl3gdm/5R692Lv3OLD94FQwqoP
+      AgMBAAGjRTBDMA4GA1UdDwEB/wQEAwICpDASBgNVHRMBAf8ECDAGAQH/AgEAMB0G
+      A1UdDgQWBBTDwndVAUuUv4rDhyOV//Jhab1YHDANBgkqhkiG9w0BAQsFAAOCAQEA
+      lQtdG1NCq9zR6AATaovdjDx1+N4um13ZnVOd0Qs4X84thsNtkoYKvIlYFBLPKrxr
+      ytpvpSCTeSuQj/2ooCwhsSiyeYtuFZCccnAwdHI9Q4F8MhMqA0g8SgwJusBynwjY
+      UDkSNY6/CawLyETvpRuA0Q95h28A214MoNPettsMPGVk1x2mIy4S4JAzz0JXUyn8
+      LNTkeBrYthKQ56EebQHmADHiNnpdHV4js8BbV+qIgvU7ENysRRrOU3tz/ldsGJiz
+      wSPkxwr2WrH8ub5cJm7JJ9+AxlqS2zhLpQU9bgUnR715HrcW1KhepW4WBQrHO90C
+      iIMMWSAg5lPyV56tlsGnXQ==
+      -----END CERTIFICATE-----
+---
+apiVersion: datasciencecluster.opendatahub.io/v2
+kind: DataScienceCluster
+metadata:
+  name: default-dsc
+spec:
+  components:
+    dashboard: {managementState: Managed}
+    workbenches: {managementState: Managed}
+    aipipelines: {managementState: Removed}
+    kserve:
+      managementState: Managed
+      nim: {managementState: Removed}
+      modelsAsService: {managementState: Removed}
+      wva: {managementState: Removed}
+    aigateway: {managementState: Removed}
+    feastoperator: {managementState: Removed}
+    kueue: {managementState: Removed}
+    llamastackoperator: {managementState: Removed}
+    mcplifecycleoperator: {managementState: Removed}
+    mlflowoperator: {managementState: Removed}
+    modelregistry: {managementState: Removed}
+    ogx: {managementState: Removed}
+    ray: {managementState: Removed}
+    sparkoperator: {managementState: Removed}
+    trainer: {managementState: Removed}
+    trainingoperator: {managementState: Removed}
+    trustyai: {managementState: Removed}
+status:
+  phase: Ready                     # check: compliant once every Managed component is deployed

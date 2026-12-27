@@ -24,6 +24,8 @@
 #                                      when they are there and answer, without them otherwise (dock powered off, cable
 #                                      unplugged, link down): the definition gains or loses its hostdevs at each boot.
 #                                      It replaces the autostart of libvirt for that VM (disabled), and never fails
+# On Ubuntu/Debian (no grubby, no dracut): vfio-pci goes in /etc/initramfs-tools/modules, the kernel arguments in
+# /etc/default/grub (update-grub), and update-initramfs rebuilds the initramfs.
 # then rebuilds the initramfs of the default kernel. A backup of /etc/default/grub and /etc/kernel/cmdline is kept
 # next to them (*.bak-<date>).
 source "$(dirname "$(readlink -f "$0")")/lib/common.sh"
@@ -42,6 +44,8 @@ ids() {  # vendor:device of every device, unique, in the order of PCI_PASSTHROUG
 }
 IDS=$(ids)
 ARGS="pcie_aspm=off vfio-pci.ids=$IDS rd.driver.pre=vfio-pci"
+DEBIAN=0; command -v grubby >/dev/null || { command -v update-initramfs >/dev/null && DEBIAN=1; }
+[ $DEBIAN = 1 ] && ARGS="pcie_aspm=off vfio-pci.ids=$IDS"     # rd.driver.pre is an argument of dracut
 SPEED=${PCI_PASSTHROUGH_LINK_SPEED:-}
 VM=${PCI_PASSTHROUGH_VM:-sno-hub}
 case "$SPEED" in   # Target Link Speed field of the Link Control 2 register (bits 3:0)
@@ -91,7 +95,7 @@ options vfio-pci ids=$IDS
 softdep nvidia pre: vfio-pci
 softdep nvidia_drm pre: vfio-pci
 softdep snd_hda_intel pre: vfio-pci"
-  write /etc/dracut.conf.d/vfio-gpu.conf "# vfio-pci in the initramfs, so it binds the passthrough devices before nvidia.ko (scripts/host-pci-passthrough.sh)
+  [ $DEBIAN = 1 ] || write /etc/dracut.conf.d/vfio-gpu.conf "# vfio-pci in the initramfs, so it binds the passthrough devices before nvidia.ko (scripts/host-pci-passthrough.sh)
 force_drivers+=\" vfio vfio_iommu_type1 vfio_pci \""
   write /usr/local/sbin/gpu-aspm-off.sh "#!/bin/bash
 # Turn PCIe ASPM (L0s/L1) off on the link of the passthrough devices ($IDS), before the VMs start.
@@ -214,7 +218,7 @@ WantedBy=multi-user.target"
 
   # Kernel arguments: every boot entry, and the defaults of the next kernels
   local ts; ts=$(date +%Y%m%d-%H%M%S)
-  run grubby --update-kernel=ALL --args="$ARGS"
+  [ $DEBIAN = 1 ] || run grubby --update-kernel=ALL --args="$ARGS"
   if ! grep -q 'pcie_aspm=off' /etc/default/grub; then
     run cp -a /etc/default/grub "/etc/default/grub.bak-$ts"
     run sed -i "s/^GRUB_CMDLINE_LINUX=\"\(.*\)\"/GRUB_CMDLINE_LINUX=\"\1 $ARGS\"/" /etc/default/grub
@@ -222,6 +226,16 @@ WantedBy=multi-user.target"
   if [ -f /etc/kernel/cmdline ] && ! grep -q 'pcie_aspm=off' /etc/kernel/cmdline; then
     run cp -a /etc/kernel/cmdline "/etc/kernel/cmdline.bak-$ts"
     run sed -i "s/[[:space:]]*\$/ $ARGS/" /etc/kernel/cmdline
+  fi
+  if [ $DEBIAN = 1 ]; then
+    local m
+    for m in vfio vfio_iommu_type1 vfio_pci; do
+      grep -qx "$m" /etc/initramfs-tools/modules || run sed -i "\$a $m" /etc/initramfs-tools/modules
+    done
+    run update-grub
+    run update-initramfs -u
+    [ $DRY = 1 ] || log "done: shut the VMs down (virsh shutdown <vm>), reboot, then: $0 status"
+    return
   fi
   local k; k=$(grubby --default-kernel | sed 's|/boot/vmlinuz-||')
   run dracut -f "/boot/initramfs-$k.img" "$k"

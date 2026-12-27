@@ -1,0 +1,32 @@
+# Network of the node of spoke04: one NIC on the LAN (lab-net of its host is bridged on br0). enp1s0: the name of the
+# first NIC of a q35 VM (ens3 on the i440fx spokes). spoke03/network.yaml explains the format.
+- op: add
+  path: /spec/nodes/0/nodeNetwork
+  value:
+    interfaces:
+      - name: enp1s0
+        macAddress: ba:bb:cc:11:99:20
+    config:
+      interfaces:
+        - name: enp1s0
+          type: ethernet
+          state: up
+          mtu: 1500
+          ipv4:
+            enabled: true
+            dhcp: false
+            address:
+              - ip: 192.168.8.43
+                prefix-length: 24
+          ipv6:
+            enabled: false
+      dns-resolver:
+        config:
+          server:
+            - 192.168.8.83                # dnsmasq of the spokes host
+      routes:
+        config:
+          - destination: 0.0.0.0/0
+            next-hop-address: 192.168.8.1
+            next-hop-interface: enp1s0
+            table-id: 254
