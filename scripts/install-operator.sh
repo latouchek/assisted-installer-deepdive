@@ -36,8 +36,20 @@ done
 oc whoami >/dev/null 2>&1 || die "oc is not logged in (KUBECONFIG=${KUBECONFIG:-unset})"
 
 # 1. What the catalog says about the package
-PM=$(oc get packagemanifests -n openshift-marketplace -o json \
-  | jq --arg p "$PKG" --arg s "$SOURCE" '.items[] | select(.metadata.name == $p and .status.catalogSource == $s)')
+# (just after a start of the cluster its catalog is still loading: wait for it, CATALOG_WAIT seconds at most)
+package() {
+  oc get packagemanifests -n openshift-marketplace -o json \
+    | jq --arg p "$PKG" --arg s "$SOURCE" '.items[] | select(.metadata.name == $p and .status.catalogSource == $s)'
+}
+catalog_ready() {
+  [ "$(oc get catalogsource "$SOURCE" -n openshift-marketplace -o jsonpath='{.status.connectionState.lastObservedState}' 2>/dev/null)" = READY ]
+}
+END=$((SECONDS + ${CATALOG_WAIT:-180})); PM=$(package) || PM=
+while [ -z "$PM" ] && [ $SECONDS -lt $END ]; do
+  # READY and still absent 20 s later: the package does not exist
+  if catalog_ready; then sleep "${CATALOG_SETTLE:-20}"; PM=$(package) || PM=; break; fi
+  log "catalog $SOURCE not ready yet: waiting"; sleep 5; PM=$(package) || PM=
+done
 [ -n "$PM" ] || die "package '$PKG' not found in catalog '$SOURCE' (oc get packagemanifests -n openshift-marketplace | grep -i <name>)"
 SOURCE_NS=$(jq -r .status.catalogSourceNamespace <<<"$PM")
 CHANNEL=${CHANNEL:-$(jq -r .status.defaultChannel <<<"$PM")}
