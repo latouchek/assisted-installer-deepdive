@@ -72,7 +72,7 @@ echo "== 7. GPU, S3, models, applications"
 gpu() { [ "$("$@" get nodes -o jsonpath='{.items[0].status.allocatable.nvidia\.com/gpu}' 2>/dev/null)" -ge 1 ] 2>/dev/null; }
 isvc() { [ "$("$@" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
 gpu hub && done_ "GPU of the hub" || next "no GPU on the hub" "$REPO/docs/16-gpu-passthrough.md, then README Step 79"
-isvc hub -n gpu-models get inferenceservice qwen3-4b && done_ "qwen3-4b on the hub" || next "no model on the hub" "README Steps 79 to 81, then demos/hub-gpu-model/run.sh spoke03"
+isvc hub -n gpu-models get inferenceservice qwen3-4b && done_ "qwen3-4b on the hub" || next "no model on the hub" "scripts/hub-openshift-ai.sh, then demos/hub-gpu-model/run.sh spoke03 (README Steps 79 to 81)"
 if grep -qx spoke03 <<<"$SPOKES"; then
   [ "$(sp spoke03 -n openshift-storage get noobaa noobaa -o jsonpath='{.status.phase}' 2>/dev/null)" = Ready ] && done_ "shared S3 on spoke03" || next "NooBaa of spoke03 is not Ready" "references/debug.md, layer TALM / policies"
   if grep -qx spoke04 <<<"$SPOKES"; then
