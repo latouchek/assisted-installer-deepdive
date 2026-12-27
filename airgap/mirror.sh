@@ -12,7 +12,7 @@
 #  - a complete set rerun re-reads every signature and can fail on them: the set is marked done (.done-<set>).
 # REMOVE_SIGNATURES lists the sets copied without their sigstore signatures (default the spokes: the signature server
 # answered 500 instead of 404 for many operator images; OpenShift does not check them by default).
-# Long run (hours, about 475 GB for both sets): start it as a unit, e.g.
+# Long run (hours; the set spoke-5.0 alone took 360 GB and 2 h 20): start it as a unit, e.g.
 #   systemd-run --unit airgap-mirror --setenv HOME=/root airgap/mirror.sh all       (oc-mirror needs HOME)
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -27,6 +27,22 @@ case "$SETS" in hub|spoke|spoke-5.0) ;; all) SETS="hub spoke-5.0" ;; *) echo "us
 [ -s "$AIRGAP_DIR/auth.json" ] || { echo "$AIRGAP_DIR/auth.json not found: airgap/setup-registry.sh first" >&2; exit 1; }
 export HOME=${HOME:-/root} GODEBUG=http2client=0
 W=$AIRGAP_DIR/oc-mirror; mkdir -p "$W"
+# Images that Quay refuses for their format (an OCI index of Docker manifests, "manifest invalid"): another try cannot help.
+# oc-mirror then leaves out the bundle of their operator, and the operator cannot be installed at all. When nothing else is
+# missing: copy these bundles, name the refused images, and go on. Seen: gdrdrv and dra-driver-nvidia-gpu (gpu-operator 26.7).
+only_refused() {   # <log>: 0 when every error is a refusal or its consequence, and the bundles left out are copied
+  local errors refused b path
+  errors=$(sed 's/\x1b\[[0-9;]*m//g' "$1" | grep -aE '\[Worker\] error mirroring image') || return 1
+  refused=$(grep -E 'manifest invalid|Manifest list must be converted' <<<"$errors") || return 1
+  grep -qvE 'manifest invalid|Manifest list must be converted|skipping operator bundle' <<<"$errors" && return 1
+  for b in $(grep 'skipping operator bundle' <<<"$errors" | sed -E 's/.*skipping operator bundle docker:\/\/([^ ]+) .*/\1/' | sort -u); do
+    path=${b#*/}
+    skopeo copy -q --all --preserve-digests --retry-times 5 --authfile "$AIRGAP_DIR/auth.json" "docker://$b" "docker://$REGISTRY_HOST:8443/$MIRROR_PATH/$path" || return 1
+    echo "bundle copied: $path"
+  done
+  echo "WARNING: refused by the registry, the parts of the operators that use them will not start:"
+  sed -E 's/.*error mirroring image docker:\/\/([^ ]+) .*/  \1/' <<<"$refused" | sort -u
+}
 for s in $SETS; do
   if [ -z "$DRY" ] && [ -f "$W/.done-$s" ]; then echo "$s: already complete ($W/.done-$s), skipped"; continue; fi
   extra=""; [[ " $REMOVE_SIGNATURES " == *" $s "* ]] && extra=--remove-signatures
@@ -37,6 +53,7 @@ for s in $SETS; do
     sum=$(sed 's/\x1b\[[0-9;]*m//g' "$W/mirror-$s.log" | grep -oE '[0-9]+ / [0-9]+ (release|operator|additional) images' | tr '\n' ' ')
     echo "$(date +%F_%T) $s try=$try rc=$rc $sum" | tee -a "$W/mirror.log"
     [ $rc = 0 ] && break
+    [ -z "$DRY" ] && only_refused "$W/mirror-$s.log" && { rc=0; break; }
     cp "$W/mirror-$s.log" "$W/mirror-$s.fail-$try.log"
     sleep 120
   done
