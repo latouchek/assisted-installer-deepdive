@@ -78,8 +78,7 @@ A model comes back about 5 to 10 min after its node: vLLM loads it again. That i
 - A card is never written anywhere: `hci-vms.sh` gives the VM what its host reserved for it (`vfio-pci`), `hub-gpu.sh` finds the maker. Another card in a host:
   graph of `docs/16-gpu-passthrough.md`. AMD: the models of `ztp/hci/models` are for NVIDIA.
 - Never stop two nodes at once: two of three keep etcd and Ceph alive. Before a reboot of a host: `oc get nodes` 3 Ready, Ceph `HEALTH_OK`.
-- **Node 0: do not stop it before the loss of the host .80 of 2026-12-28 is explained** (docs/18, results of step 8): the host stopped answering after a restart of
-  its VM with the card. A host that answers neither ping nor ssh: no script can repair it, ask the user to look at it.
+- A host that answers neither ping nor ssh: ask the user first, it may be work in progress (.80 on 2026-12-28: change to LACP). Cancel any queued stop of a node.
 - .82 is short of memory (50 GiB for its node): nothing else on that node.
 - `oc get applications` lists another kind (`app.k8s.io`) and says "No resources found": write `applications.argoproj.io`.
 - The API says `bootstrap.ign was not found`: the Assisted Installer was still downloading `openshift-install` from an address of Quay that does not

@@ -79,10 +79,9 @@ About 4 to 5 hours from step 2. The times come from the compact cluster of `docs
 | Node stopped | Measured | Not measured |
 | --- | --- | --- |
 | node 1 (.82), clean stop, about 4 min off | API, console, S3, `qwen3-4b`: 6 s of silence at most. Ready again about 50 s after its start, `HEALTH_OK` in 70 s, `qwen3-14b` in 530 s | writes to Ceph: the probe of the script wrote nothing (corrected since) |
-| node 0 (.80) | **not done**. Stopped once by an interrupted run, started again with its card at 10:56; the host .80 itself stopped answering about 2 to 4 min later, cause unknown | everything |
+| node 0 (.80) | **not done**. Stopped once by an interrupted run, started again with its card at 10:56; the test was then put off: the network of .80 was being changed to an LACP link by the user | everything |
 
-With .80 lost, API, console, S3 and `qwen3-14b` answered and the 4 workspaces ran (read at 11:05, not measured from the start).
-Before node 0 is stopped again: read the journal of the boot that ended (`journalctl -b -1` on .80), the card on OCuLink first (`docs/16-gpu-passthrough.md`).
+With .80 off the network for that change, API, console, S3 and `qwen3-14b` answered and the 4 workspaces ran (read at 11:05, not measured from the start).
 
 ## What the yes covers
 
