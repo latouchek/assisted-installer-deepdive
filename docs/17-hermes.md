@@ -157,18 +157,35 @@ or less freedom, change that table, not your messages.
 What the block list refuses stays refused, even after your yes: you run those commands. The approvals of Hermes also stop some commands that
 change a host (`systemctl restart`, a copy to `/etc`) in a turn that nobody watches: it then has to ask, whatever the table says.
 
-### The next one: `hci-cluster` with Hermes
+### `hci-cluster` with Hermes, from its web page
 
-[The plan](18-compact-three-hosts.md) is written, with its scripts and its skill. `scripts/hermes-lab.sh setup` links the new skill, `hermes -s hci-cluster` starts the conversation, then:
+Before: no VM left (`scripts/hci-vms.sh status`), `scripts/hermes-lab.sh setup` at 0 KO, a **new** conversation (the skills are read at its start). Then paste:
 
 ```text
-Build hci-cluster, following docs/18-compact-three-hosts.md and its skill, without ZTP and without ACM.
-Run scripts/hci-next.sh, do what NEXT says, run it again. Finished when it says COMPLETE.
-My yes to the plan covers its section "What the yes covers", nothing else: wipe the VMs spoke03, spoke04 and sno-hub, no other one.
-Before the installation, scripts/ai-pod.sh up: the Assisted Installer must be the latest.
-One stage at a time. A long step runs with scripts/detached.sh, log in /var/log; after 15 seconds, --status.
-End each answer with the stage, what you checked, and one line WAITING: <log>, QUESTION: or COMPLETE.
+Build hci-cluster, the three-node OpenShift cluster of this lab, from nothing to COMPLETE. No ZTP, no ACM.
+
+Work in /opt/assisted-installer-deepdive: start each command with "cd /opt/assisted-installer-deepdive && ".
+First read, whole: AGENTS.md, then skills/hci-cluster/SKILL.md. Follow their graphs, loops and tables.
+
+The loop: run scripts/hci-next.sh, do what NEXT says, alone, then run scripts/hci-next.sh again. Finished only when it prints COMPLETE.
+When a command answers "started, log X": run scripts/detached.sh --wait X. Exit 3 means still running, run it again, as many times as needed.
+Do not end your turn while a stage runs. It takes about 2 hours in all.
+
+Agreed in advance: create the three VMs and the cluster, install everything the stages name, change what starts with each host (start-at-boot).
+Not agreed, ask me one question: delete a VM, a cluster, a namespace or a disk; reboot a host; change the router, the network, the registry.
+Do not stop a node: the test of docs/18, step 8, is not part of this task.
+
+Git: stay on the current branch. No switch, pull, commit, push or merge. If a script has a defect, do not edit it: tell me the file, the line and the error.
+A stage fails: read the end of its log, find the cause, run the same command again, twice at most. The third time, stop and tell me.
+Never print a password or the content of credentials/. Never print a whole log: tail, grep.
+
+At each stage that ends, write one line: the stage, its duration, what you checked.
+At COMPLETE: run ztp/scripts/clean-leftover-pods.sh hci-cluster, then a table of the stages with their durations, what failed and how you fixed it, what you did
+not check, and the addresses of the console, of the troubleshooter and of the RAG chat.
+End with COMPLETE, QUESTION: or STOPPED: and the reason.
 ```
+
+It stopped in the middle, or the page was closed: "Run scripts/hci-next.sh and go on. The rules of my first message stay." Check it from another terminal: `scripts/hci-next.sh`.
 
 ## Step 5. Check what it says
 

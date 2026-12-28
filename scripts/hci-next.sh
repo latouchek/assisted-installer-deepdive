@@ -19,17 +19,25 @@ if [ "$n" != 3 ]; then
   [ -z "$old" ] || next "former VMs:$old" "cd $CREDS && ztp/scripts/wipe-lab.sh -y" "the wipe was approved by the user on 2026-12-28 for sno-hub, spoke03 and spoke04 only; first show wipe-lab.sh --dry-run and check that it names nothing else"
   grep -q ': no VM$' <<<"$vms" || next "a node is stopped: $(grep -v running <<<"$vms" | paste -sd';')" "virsh start on its host"
   [ "$(dig +short +time=2 +tries=1 @"$DNS_SERVER" "api.hci-cluster.$BASE_DOMAIN")" = "$API_VIP" ] || next "no DNS name" "on this host and on $HUB_HOST: cp $R/config/dnsmasq-hci-cluster.conf /etc/dnsmasq.d/hci-cluster.conf && systemctl restart dnsmasq"
-  next "the cluster is not there" "ssh root@$AI_HOST 'cd $CREDS && scripts/ai-pod.sh up'; $R/scripts/preflight.sh hci-cluster (0 KO); then $R/scripts/detached.sh /var/log/hci-deploy.log $R/scripts/deploy-cluster.sh hci-cluster"
+  # each one alone, in this order: the second needs the first
+  curl -s -m 8 -o /dev/null -w '%{http_code}' "$API/clusters" | grep -q 200 || next "the Assisted Installer does not answer" "$R/scripts/detached.sh /var/log/hci-ai.log ssh root@$AI_HOST 'cd $CREDS && scripts/ai-pod.sh up'; then $R/scripts/detached.sh --wait /var/log/hci-ai.log (it answers a few minutes after)"
+  "$R/scripts/detached.sh" --status /var/log/hci-deploy.log >/dev/null 2>&1; [ $? = 3 ] && next "the installation is starting" "$R/scripts/detached.sh --wait /var/log/hci-deploy.log"
+  echo "  First, each one alone: 1. $R/scripts/detached.sh /var/log/hci-ai.log ssh root@$AI_HOST 'cd $CREDS && scripts/ai-pod.sh up', then detached.sh --wait /var/log/hci-ai.log   (always the latest)"
+  echo "                         2. $R/scripts/preflight.sh hci-cluster   (0 KO, else stop)"
+  next "the cluster is not there" "$R/scripts/detached.sh /var/log/hci-deploy.log $R/scripts/deploy-cluster.sh hci-cluster"
 fi
 done_ "3 VMs running, one per host"
+# deploy-cluster.sh also does the storage and the registry: nothing else before its end
+"$R/scripts/detached.sh" --status /var/log/hci-deploy.log >/dev/null 2>&1; [ $? = 3 ] && next "the installation runs (about 50 min with the storage)" "$R/scripts/detached.sh --wait /var/log/hci-deploy.log"
 echo "== 2. Cluster"
-[ -s "$KUBECONFIG" ] || { inst installed && next "no kubeconfig" "download it: end of deploy-cluster.sh"; next "installation in progress" "tail -5 /var/log/hci-deploy.log, again in 5 min"; }
+[ -s "$KUBECONFIG" ] || { inst installed && next "no kubeconfig" "download it: end of deploy-cluster.sh"; next "installation in progress" "$R/scripts/detached.sh --wait /var/log/hci-deploy.log"; }
 [ "$(o get nodes --no-headers | grep -c ' Ready ')" = 3 ] || next "not 3 nodes Ready" "oc get nodes; the VM and its host"; done_ "3 nodes Ready"
 bad=$(o get co -o json | jq -r '[.items[] | select(any(.status.conditions[]; (.type == "Available" and .status != "True") or (.type == "Degraded" and .status == "True"))) | .metadata.name] | join(" ")'); [ -z "$bad" ] && done_ "operators of OpenShift" || next "operators not well: $bad" "wait 5 min, then oc describe co $bad"
 [ "$(o -n openshift-storage get cephcluster -o jsonpath='{.items[0].status.ceph.health}')" = HEALTH_OK ] && done_ "Ceph HEALTH_OK" || next "Ceph is not HEALTH_OK" "$R/scripts/day2.sh hci-cluster; still there after 20 min: oc -n openshift-storage describe cephcluster"
 [ "$(o get configs.imageregistry cluster -o jsonpath='{.status.readyReplicas}')" -ge 1 ] 2>/dev/null && done_ "registry" || next "no registry" "$R/scripts/day2.sh hci-cluster"
 echo "== 3. Start with the host"
 if [ "$(virsh dominfo "${NODE_NAMES[2]}" 2>/dev/null | awk '/^Autostart:/{print $2}')" = enable ] && ssh -n -o BatchMode=yes "root@$HUB_HOST" "grep -q '^VM=${NODE_NAMES[0]}$' /usr/local/sbin/gpu-vm-start.sh" && ssh -n -o BatchMode=yes "root@$GPU_HOST" "grep -q '^VM=${NODE_NAMES[1]}$' /usr/local/sbin/gpu-vm-start.sh"; then done_ "each VM starts with its host"; else next "a VM does not start with its host" "$R/scripts/hci-vms.sh start-at-boot"; fi
+"$R/scripts/detached.sh" --status /var/log/hci-day2.log >/dev/null 2>&1; [ $? = 3 ] && next "a stage of day 2 runs" "$R/scripts/detached.sh --wait /var/log/hci-day2.log"
 D="$R/scripts/detached.sh /var/log/hci-day2.log $R/scripts/hci-day2.sh"
 echo "== 4. Argo CD, OpenShift AI, logins"
 [ "$(o get datasciencecluster default-dsc -o jsonpath='{.status.phase}')" = Ready ] && done_ "OpenShift AI" || next "OpenShift AI is not Ready" "$D gitops"

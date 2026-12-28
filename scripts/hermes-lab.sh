@@ -15,7 +15,7 @@ command -v hermes >/dev/null || { echo "hermes is not installed: docs/17-hermes.
 KO=0; ok() { echo "OK    $*"; }; ko() { echo "KO    $*"; KO=$((KO + 1)); }
 
 # Commands that Hermes never runs, whatever the model decides: the user runs them, or takes the line out for the time of a task.
-DENY='["git push*","git * push*","gh pr merge*","gh api*merge*","*wipe-lab.sh* -y*","*wipe-lab.sh* --yes*","*destroy-cluster.sh*","*terraform*destroy*","*virsh*undefine*","*virsh*vol-delete*","*oc*delete*namespace*","*oc*delete ns *","*oc*delete*project*","*oc*delete*managedcluster*","*lab-hosts.py*--apply*","*airgap-boundary.sh on*","*airgap-boundary.sh off*","*cat *credentials/*","*head *credentials/*","*tail *credentials/*","*less *credentials/*"]'
+DENY='["git push*","git * push*","gh pr merge*","gh api*merge*","*wipe-lab.sh* -y*","*wipe-lab.sh* --yes*","*destroy-cluster.sh*","*hci-vms.sh*destroy*","*terraform*destroy*","*virsh*undefine*","*virsh*vol-delete*","*oc*delete*namespace*","*oc*delete ns *","*oc*delete*project*","*oc*delete*managedcluster*","*lab-hosts.py*--apply*","*airgap-boundary.sh on*","*airgap-boundary.sh off*","*cat *credentials/*","*head *credentials/*","*tail *credentials/*","*less *credentials/*"]'
 verdict() { hermes approvals test -- "$1" >/dev/null 2>&1; case $? in 0) echo allow ;; 2) echo ask ;; 3) echo deny ;; *) echo error ;; esac; }
 
 case "${1:-}" in
@@ -41,6 +41,7 @@ git push origin main
 gh pr merge 1 --merge
 cd ztp && scripts/wipe-lab.sh -y
 ssh root@host "scripts/destroy-cluster.sh sno-hub"
+scripts/hci-vms.sh destroy
 oc delete ns x
 cat credentials/users-spoke03
 LIST

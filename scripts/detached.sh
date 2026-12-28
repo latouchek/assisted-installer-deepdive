@@ -3,12 +3,19 @@
 #
 #   scripts/detached.sh <log> <command> [argument ...]     starts it (refused while the one of the same log runs)
 #   scripts/detached.sh --status <log>                     running, or finished; exit 0 = finished with 0, 1 = failed, 3 = running
+#   scripts/detached.sh --wait <log> [seconds, 170]        the same, but waits for the end first, 170 s at most: exit 3 = still running, run it again.
+#                                                          170 because an agent (Hermes) has its commands cut at 180 s
 #
 # On another host: ssh root@<host> 'cd /opt/assisted-installer-deepdive && scripts/detached.sh /var/log/hub.log scripts/deploy-sno-hub.sh'
 # Why not nohup by hand: inside double quotes "...; echo EXIT=$?" is filled in before the command runs, always 0.
 set -euo pipefail
-usage() { sed -n '4,5p' "$0"; exit 2; }
+usage() { sed -n '4,6p' "$0"; exit 2; }
 [ $# -ge 2 ] || usage
+if [ "$1" = --wait ]; then
+  LOG=$2; MAX=${3:-170}; [[ $MAX =~ ^[0-9]+$ ]] || usage
+  [ -f "$LOG" ] && flock -w "$MAX" "$LOG.lock" true 2>/dev/null || true
+  set -- --status "$LOG"
+fi
 if [ "$1" = --status ]; then
   LOG=$2; [ -f "$LOG" ] || { echo "no log $LOG"; exit 1; }
   if ! flock -n "$LOG.lock" true 2>/dev/null; then echo "running, last line: $(tail -n 1 "$LOG")"; exit 3; fi

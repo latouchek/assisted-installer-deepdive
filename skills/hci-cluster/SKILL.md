@@ -31,18 +31,30 @@ flowchart TD
   S -->|no| A2[One question to the user]
 ```
 
+## The stages, in this order
+
+```mermaid
+flowchart LR
+  A[ai-pod.sh up<br/>preflight 0 KO] --> B[Installation<br/>storage, registry<br/>50 min] --> C[start-at-boot] --> D[gitops<br/>OpenShift AI] --> E[logins] --> F[gpu] --> G[models] --> H[workspaces] --> I[troubleshooter] --> J[rag<br/>12 min] --> K[serving<br/>8 min] --> L([COMPLETE])
+```
+
+`hci-next.sh` knows where you are: never skip a stage, never start two at once.
+
 ## Loop: build or repair
 
 ```mermaid
 flowchart LR
-  X[scripts/hci-next.sh] -->|NEXT| R[That command, alone. Long: detached.sh, look every 5 min] --> C{Its log ends OK?}
-  C -->|yes| X
-  C -->|KO, 1st or 2nd time| F[Find the cause: read only, then the same command] --> C
-  C -->|KO, 3rd time| S[Stop: cause, log, what was tried]
+  X[scripts/hci-next.sh] -->|NEXT| R[That command, alone] --> G{It says: started, log ...?}
+  G -->|yes| W[detached.sh --wait LOG]
+  W -->|exit 3: still running| W
+  W -->|EXIT=0| X
+  G -->|no, it ended OK| X
+  W -->|exit 1| F[tail of the log, find the cause: read only.<br/>Then the same command, 2 times at most] --> G
+  F -->|3rd failure| S[Stop: cause, log, what was tried]
   X -->|COMPLETE| P[Delete leftover pods, report]
 ```
 
-A long command that is lost with the session: `scripts/detached.sh`, then its `--status`. Order that matters: wipe, DNS, `ai-pod.sh up` (always the latest), `preflight.sh` at 0 KO, installation, storage, Argo CD, logins, cards, models, workspaces, troubleshooter, RAG, model serving.
+`--wait` lasts 170 s at most: exit 3 is not a failure, run it again. A build takes about 2 hours: do not end your turn while a stage runs, unless you cannot wait.
 
 ## Loop: stop one node
 
@@ -73,7 +85,8 @@ A model comes back about 5 to 10 min after its node: vLLM loads it again. That i
 | change what Argo CD applies | `ztp/hci/`, on a branch |
 | install or update the troubleshooter | `scripts/hci-day2.sh troubleshooter`; ask it: `ztp/demos/hub-troubleshooter/ask.sh hci-cluster "question"` (`KUBE_DIR=/opt/assisted-installer-deepdive/kube`) |
 | install or test the RAG chat | `scripts/hci-day2.sh rag`; the questions only: `ztp/hci/rag/run.sh hci-cluster --test` |
-| serve a model of Hugging Face | `scripts/hci-day2.sh serving`; another model: `ztp/demos/model-serving/run.sh hci-cluster model_id=<org/model>` |
+| wait for a long step | `scripts/detached.sh --wait <log>`, again while it exits 3 |
+| serve a model of Hugging Face | `scripts/hci-day2.sh serving` tests three deployments, then removes them: node 0 is full. To keep them: `FREE=no`, or another model: `ztp/demos/model-serving/run.sh hci-cluster model_id=<org/model>` |
 | measure if the disk of a node slows etcd | `scripts/hci-etcd-disk-test.sh <0\|1\|2>`, 3 min; it disturbs the controllers like a real pull: not during other work |
 | delete leftover pods | `ztp/scripts/clean-leftover-pods.sh hci-cluster` |
 

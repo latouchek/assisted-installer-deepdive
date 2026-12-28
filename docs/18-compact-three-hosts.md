@@ -1,6 +1,6 @@
 # Plan: `hci-cluster`, one OpenShift cluster on the three hosts, without ZTP
 
-**Status: plan of 2026-12-28, measured on the hosts. Scripts and skill (`skills/hci-cluster`) written the same day, tried in dry run; not built yet.** What comes next, at any time: `scripts/hci-next.sh`. Goal: a compact cluster (3 control-plane nodes that also run the
+**Status: plan of 2026-12-28, measured on the hosts. Built and tested the same day (results below), then wiped to be built again by Hermes (`docs/17-hermes.md`).** What comes next, at any time: `scripts/hci-next.sh`. Goal: a compact cluster (3 control-plane nodes that also run the
 applications), one node VM per host, with the features that the hub and the spokes give today. No ZTP, no ACM.
 
 ## In short
@@ -110,8 +110,8 @@ card: no answers while that node is stopped. It indexes the guides of `main` on 
 | RAG, same question to both engines | 2.4 s (OGX) and 0.9 s (by hand), right answer, with its source |
 | SmolLM2 360M from Hugging Face, bucket, image | Ready in 104, 94, 80 s; the same answer from the three, 1.2 to 1.5 s, 26 to 33 tokens/s |
 
-Not tested on this cluster: the Playground of the dashboard, the notebook of the workbench, documents added by hand. After both, node 0 has 91% of its CPU requested: free it with
-`oc -n model-serving delete inferenceservice -l app.kubernetes.io/part-of=model-serving-demo`.
+Not tested on this cluster: the Playground of the dashboard, the notebook of the workbench, documents added by hand. Three deployments kept fill node 0 (91 to 97% of its CPU
+requested): the stage `serving` deletes them once they have answered; `FREE=no` keeps them.
 
 ### S3 on the filer instead of the cluster: tried on 2026-12-28, not adopted
 
@@ -162,6 +162,8 @@ Given on 2026-12-28, until the end:
 3. add the names of `hci-cluster` to dnsmasq on .80 and .83;
 4. create the three VMs and the cluster;
 5. at step 8, stop one node at a time.
+
+Points 1 and 5 are used up. A new build needs a new yes from the user: the message that asks for it says what is agreed.
 
 Not in it, asked when the time comes: deleting anything else (other VMs, registry, images), any change of the router, a reboot of a host. During the work, the applications of today do not answer.
 

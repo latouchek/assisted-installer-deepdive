@@ -15,7 +15,7 @@
 #   example     demos/model-serving/run.sh spoke03 --pause model_id=Qwen/Qwen3-0.6B
 # Needs the credentials of the spoke (scripts/spoke-credentials.sh), podman (the kfp client runs in a container),
 # the profile sno-rhoai compliant (DSC Ready, ODF for the bucket, internal registry), about 4 free CPUs and 12 GiB.
-# Free the CPUs afterwards: oc -n model-serving delete inferenceservice -l app.kubernetes.io/part-of=model-serving-demo
+# FREE=yes: deletes the three deployments at the end, once they have answered (the copy, the image, the runs stay). By hand: oc -n model-serving delete inferenceservice -l app.kubernetes.io/part-of=model-serving-demo
 set -euo pipefail
 SPOKE=spoke03
 PAUSE=no
@@ -142,6 +142,10 @@ for isvc in $(oc -n $NS get inferenceservice -l app.kubernetes.io/part-of=model-
 done
 
 oc annotate namespace $NS lab/tested="$(date -Is)" --overwrite >/dev/null      # all of it passed: read by scripts/hci-next.sh
+if [ "${FREE:-no}" = yes ]; then
+  oc -n $NS delete inferenceservice -l app.kubernetes.io/part-of=model-serving-demo
+  echo "deployments deleted, their CPU is free: run this script without FREE=yes to keep them"
+fi
 step "4. In the dashboard: https://rh-ai.apps.$SPOKE.lab.test"
 cat <<EOF
   Develop & train > Pipelines > Runs, project $NS   the graph of the run, the model card (inspect-model), the copy
