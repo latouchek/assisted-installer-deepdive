@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Checks everything a spoke needs BEFORE its pull request is merged: a mistake found here costs a second, found by the
 installation it costs an hour. Read only. Each check comes from a problem already met on this lab.
 

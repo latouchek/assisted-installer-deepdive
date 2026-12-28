@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Mirror settings of a disconnected installation, read from the cluster-resources folder oc-mirror writes
 (idms-*.yaml, itms-*.yaml, cs-*.yaml). Used by deploy-cluster.sh, ai-pod.sh and ztp/scripts/prepare-hub.sh
 (docs/14-disconnected.md). <dir> may list several folders separated by ':' (the image sets of a hub and of

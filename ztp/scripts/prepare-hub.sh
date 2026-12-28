@@ -131,7 +131,7 @@ MCE_NS=$(oc get multiclusterengine -o jsonpath='{.items[0].spec.targetNamespace}
 MCE_NS=${MCE_NS:-multicluster-engine}
 if [ -n "${MIRROR_REGISTRY:-}" ]; then
   for v in ZTP_MIRROR_RESOURCES_DIRS MIRROR_CA_FILE IMAGES_URL; do [ -n "${!v:-}" ] || die "disconnected hub: $v is empty"; done
-  PY=$(command -v python3) || die "python3 with PyYAML needed"
+  PY=$(command -v /usr/bin/python3) || die "python3 with PyYAML needed"
   regconf=$(mktemp); trap 'rm -f "$regconf"' EXIT
   "$PY" -I "$REPO_ROOT/scripts/lib/mirror.py" registries-conf "$ZTP_MIRROR_RESOURCES_DIRS" > "$regconf"
   # The ConfigMap must be in the namespace of the AgentServiceConfig, with the label app=assisted-service

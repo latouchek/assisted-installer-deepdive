@@ -24,6 +24,10 @@ for p in airgap/*.sh scripts/*.sh ztp/scripts/*.sh ztp/scripts/*.py ztp/demos/*/
   n=$(basename "$p"); [ -d "$p" ] && n="demos/$n"
   grep -rqF --include='*.md' "$n" skills || ko "$p is named in no skill"
 done
+# An agent can put its own python3 first in the PATH (Hermes does), without PyYAML
+for p in $(grep -lE '^import .*yaml' scripts/lib/*.py scripts/*.py ztp/scripts/*.py ztp/okd/noobaa/*.py); do
+  [ "$(head -1 "$p")" = '#!/usr/bin/python3' ] || ko "$p reads YAML: its first line must be #!/usr/bin/python3"
+done
 # A graph sends only to loops that exist
 for f in skills/*/SKILL.md; do
   while read -r n; do grep -q "^$n\. \*\*" "$f" || ko "$f: a graph names Loop $n, not in its list"; done < <(grep -oE '\[Loop [0-9]+' "$f" | grep -oE '[0-9]+' | sort -u)
