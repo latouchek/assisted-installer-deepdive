@@ -81,19 +81,24 @@ busy() {   # clusters that a new pod would lose while they still need it: all bu
   curl -sf -m 10 "$API/clusters" | jq -r '[.[] | select(.status != "installed") | "\(.name) (\(.status))"] | join(", ")'
 }
 
-pull_images() {   # all of them before anything is stopped; 0 = every image of the pod is the latest
-  local imgs hosts="" h ip a; imgs=$(sed -nE 's/^ *-? *image: *//p' "$POD" | sort -u)
-  # Quay sends to a CDN of which some addresses did not answer from this lab (2026-12-28): podman then waits for minutes. An address
-  # that answers is used for this download only, in its own mount namespace: /etc/hosts of the host is not changed, TLS is still checked
+# Quay sends to a CDN of which some addresses did not answer from this lab (2026-12-22 and 28): podman waits for minutes, and the service, which
+# has 2 minutes to take openshift-install out of a new release, starts the hosts without their bootstrap.ign. Prints "<address that answers> <name>"
+# for each name with a dead address; nothing when all is well.
+cdn_hosts() {
+  local h ip a all bad
   for h in cdn01.quay.io cdn02.quay.io cdn03.quay.io; do
-    curl -s -m 5 -o /dev/null "https://$h/" && ! getent ahostsv4 "$h" | awk '{print $1}' | sort -u | while read -r a; do curl -s -m 3 -o /dev/null --resolve "$h:443:$a" "https://$h/" || echo bad; done | grep -q bad && continue
-    for ip in $({ getent ahostsv4 "$h" | awk '{print $1}'; for a in 8.8.8.8 9.9.9.9 1.1.1.1; do dig +short +time=2 +tries=1 "@$a" "$h" 2>/dev/null; done; } | grep -E '^[0-9.]+$' | sort -u); do
-      curl -s -m 3 -o /dev/null --resolve "$h:443:$ip" "https://$h/" && { hosts+="$ip $h"$'\n'; break; }
-    done
+    all=$({ getent ahostsv4 "$h" | awk '{print $1}'; for a in $(resolvectl dns 2>/dev/null | grep -oE '[0-9]+(\.[0-9]+){3}' | sort -u) 8.8.8.8 1.1.1.1; do dig +short +time=2 +tries=1 "@$a" "$h" 2>/dev/null; done; } | grep -E '^[0-9.]+$' | sort -u)
+    bad=""; ip=""
+    for a in $all; do if curl -s -m 3 -o /dev/null --resolve "$h:443:$a" "https://$h/"; then ip=${ip:-$a}; else bad=1; fi; done
+    [ -z "$bad" ] || [ -z "$ip" ] || echo "$ip $h"
   done
-  [ -z "$hosts" ] || log "Some addresses of the CDN of Quay do not answer: using $(paste -sd' ' <<<"${hosts%$'\n'}")"
+}
+pull_images() {   # all of them before anything is stopped; 0 = every image of the pod is the latest
+  local imgs hosts; imgs=$(sed -nE 's/^ *-? *image: *//p' "$POD" | sort -u); hosts=$(cdn_hosts)
+  # for this download only, in its own mount namespace: /etc/hosts of the host is not changed, TLS is still checked
+  [ -z "$hosts" ] || log "Some addresses of the CDN of Quay do not answer: using $(paste -sd' ' <<<"$hosts")"
   IMGS=$imgs HOSTS=$hosts unshare -m bash -c '
-    if [ -n "$HOSTS" ]; then f=$(mktemp); { cat /etc/hosts; printf %s "$HOSTS"; } > "$f"; chmod 644 "$f"; mount --bind "$f" /etc/hosts; fi
+    if [ -n "$HOSTS" ]; then f=$(mktemp); { cat /etc/hosts; printf "%s\n" "$HOSTS"; } > "$f"; chmod 644 "$f"; mount --bind "$f" /etc/hosts; fi
     rc=0; pids=(); for i in $IMGS; do ( for _ in 1 2; do timeout 300 podman pull -q "$i" >/dev/null 2>&1 && exit 0; sleep 3; done; echo "not downloaded: $i" >&2; exit 1 ) & pids+=($!); done
     for p in "${pids[@]}"; do wait "$p" || rc=1; done; [ -z "${f:-}" ] || rm -f "$f"; exit $rc'
 }
@@ -146,6 +151,9 @@ up() {
     # Images already here: play kube must not need the network once the former pod is gone
     [ -n "$pulled" ] || pull_images || log "WARN: some images could not be downloaded: those already on this host are used"
     sed 's/imagePullPolicy: Always/imagePullPolicy: IfNotPresent/' "$POD" > "$pod"
+    # the service downloads from Quay too (openshift-install of a release): same addresses for its containers
+    local alias; alias=$(cdn_hosts | awk '{printf "  - ip: \"%s\"\\n    hostnames: [%s]\\n", $1, $2}')
+    [ -z "$alias" ] || sed -i "0,/^spec:/s//spec:\n  hostAliases:\n${alias%\\n}/" "$pod"
     podman play kube --configmap "$cm" "$pod" >/dev/null
   fi
   log "Pod started. The image-service downloads every ISO of OS_IMAGES first: GET $AI_URL/ready, $IMAGE_SERVICE_URL/health"
