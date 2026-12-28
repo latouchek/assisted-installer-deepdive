@@ -43,7 +43,7 @@ flowchart LR
    and `terraform plan` first: it must only add. More NICs: `extra_nics` (`spoke03.tfvars`); `virsh domiflist <vm>` gives their order and MACs.
 3. **BMC**: `lab/setup-sushy.sh <vm-name>...` (only the listed VMs are allowed: name every spoke VM that must stay
    drivable). **DNS**, only if the preflight says KO for it (a wipe keeps this file): `cp lab/dnsmasq-<spoke>.conf /etc/dnsmasq.d/ztp-<spoke>.conf && systemctl restart dnsmasq`
-   (host file: ask first unless the user asked for the spoke). **Secrets**: `scripts/create-spoke-secrets.sh <spoke>`.
+   (no need to ask when the user asked for the spoke). **Secrets**: `scripts/create-spoke-secrets.sh <spoke>`.
 4. **Preflight loop**: `scripts/spoke-preflight.py <spoke>` until 0 KO; policies changed: `scripts/render-policies.sh --check`.
 5. **PR** (hard rule 1; public repo). After the merge:
    `oc -n openshift-gitops annotate applications.argoproj.io clusters policies argocd.argoproj.io/refresh=normal --overwrite`.

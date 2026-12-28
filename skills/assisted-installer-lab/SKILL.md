@@ -26,7 +26,7 @@ Terraform on libvirt, and scripts that call the Assisted Installer API v2.
    branch and say so. Never leave files uncommitted on `main`, and never tell the user to push to `main`.
 2. **Secrets: never print or commit them** (passwords, keys, tokens, kubeconfigs: `credentials/`, `kube/`,
    `/etc/ztp-lab/llm-api-key`, `/etc/sushy/bmc-password`). Say where they are.
-3. **Ask before destroying** (VM, cluster, namespace, workspace, user) or changing a file of the host.
+3. **Decide alone or ask**: the table of `../../AGENTS.md`. Destroying = ask.
 4. **Never claim a check you did not run.** If a tool is missing (`helm` is not installed on the hosts), say what
    was not verified. Report with numbers; separate what you checked (cite the command) from what you assume.
 5. **Never edit the `status` of a resource**, never patch a policy to make it compliant: fix the cause or report.

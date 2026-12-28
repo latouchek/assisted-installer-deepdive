@@ -8,14 +8,14 @@ no secret printed, ask before destroying, never claim a check you did not run. P
 
 ```mermaid
 flowchart LR
-  N[scripts/build-next.sh] -->|NEXT| A{Changes a host, wipes, or merges?}
-  A -->|yes| Q[Ask the user] --> D[Do NEXT, that one only]
-  A -->|no| D
+  P0[Once: lab-hosts.py prepare and build-next.sh, then one plan with every point to ask] --> N
+  N[scripts/build-next.sh] -->|NEXT| D[Do it, that one only, no question]
+  N -->|STOP, not in the plan| Q[Ask the user] -->|yes| D
   D --> N
   N -->|same NEXT, 3rd time| X[Stop: report, ask]
   D -->|a long step| W[scripts/detached.sh, then --status every few minutes] -->|exit 0| N
   W -->|exit 1| F[Loop 1: repair] --> N
-  N -->|COMPLETE| C[scripts/clean-leftover-pods.sh] --> H[scripts/lab-health.sh: 0 KO] --> R[Report]
+  N -->|COMPLETE: it ran lab-health.sh, 0 KO| C[scripts/clean-leftover-pods.sh] --> H[Each WARN: its fix] --> R[Report: done alone, asked, not verified]
 ```
 
 `scripts/build-next.sh` is read only: it looks at the lab, not at a memory of what was done. Never skip a stage, never redo a
@@ -38,13 +38,12 @@ flowchart TD
     RP[render-policies.sh --check: 0 KO] --> BG[bootstrap-gitops.sh main] --> W3[spoke-wait.sh spoke03, ~55 min] & W4[spoke-wait.sh spoke04, ~56 min] --> SC[spoke-credentials.sh]
   end
   subgraph APP [7 Applications]
-    US[spoke-users.sh spoke03, first: without it spoke03 refuses every login]
+    US[spoke-users.sh spoke03, first: names from Git, without it spoke03 refuses every login]
     GH[scripts/hub-gpu.sh, then hub-openshift-ai.sh] --> M4[qwen3-4b]
     S3[S3 of spoke03 Ready] --> CA[scripts/shared-s3-ca.sh: its CA on the hub and spoke04, nobody to ask] --> M14[demos/spoke-gpu-model/run.sh spoke04]
     M4 --> RL[demos/hub-gpu-model/run.sh spoke03] --> TR[demos/hub-troubleshooter/run.sh spoke03]
     M14 --> TR
-    TR --> WB{A workbench without its image?} -->|yes: ask, delete its pod| LH
-    WB -->|no| LH[8 lab-health.sh: 0 KO] -->|KO: debug.md, its line| LH
+    TR --> LH[8 lab-health.sh: 0 KO] -->|KO: its fix, alone or ask| LH
   end
   DNS --> CM
   SC --> US
@@ -96,7 +95,7 @@ flowchart TD
 | Same commit on both hosts before the hub | The hub is deployed with the copy of its own host: on 2026-12-27 it was 23 pull requests behind |
 | `render-policies.sh --check` before `bootstrap-gitops.sh` | It needs the Argo CD of the hub, so not earlier; after, a wrong policy is found an hour later |
 | CA of the new spoke03 before the model of spoke04 | `scripts/shared-s3-ca.sh`, never a file of Git: without it the bucket is refused |
-| `spoke-users.sh` after `spoke-credentials.sh` | The policy names the Secret `htpass-secret`, which no Git file holds: without it `authentication` is Degraded. A wipe keeps the passwords (`credentials/users-spoke03`) |
+| `spoke-users.sh` after `spoke-credentials.sh` | The policy names the Secret `htpass-secret`, which no Git file holds: without it `authentication` is Degraded. Without a name, it takes the users of `waas/users/`. A wipe keeps the passwords (`credentials/users-spoke03`) |
 | `git status` after the `run.sh` of the demos | The CA files of the hub that they write are ignored by Git. `demos/model-serving/chat-app/run.sh` rewrites one that Git tracks (`spoke-ingress-ca.crt`), when it is used: `git checkout` it, or a pull request |
 | GPU of the hub after `prepare-hub.sh` | It is not needed to install the spokes |
 

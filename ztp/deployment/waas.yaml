@@ -12,6 +12,10 @@ spec:
         labelSelector:
           matchLabels:
             ztp-waas: enabled
+          # TALM adds this label when every policy is applied. Before, the internal registry does not exist yet: a workbench
+          # created then has no pull secret and never gets its image (spoke03, 2026-12-28: pod at 11:35, registry at 11:40)
+          matchExpressions:
+            - {key: ztp-done, operator: Exists}
   tolerations:
     - key: cluster.open-cluster-management.io/unreachable
       operator: Exists

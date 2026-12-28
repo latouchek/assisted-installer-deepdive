@@ -128,6 +128,16 @@ End each answer with the stage, what you checked, and one line WAITING:, QUESTIO
 
 Then the next message is short: "The hub installation has ended. Run build-next.sh and do its NEXT."
 
+### What it decides without you
+
+`AGENTS.md`, "Decide alone, or ask", is the contract: the agent creates, repairs and restarts what the task needs; it asks before a
+deletion of a VM, cluster, namespace, workspace, user or volume, a change of the network or a reboot of a host, an update of OpenShift, and a push. To be
+asked once and not ten times, start with: "Read what the task will need, then give me one plan with everything you must ask." To give it more
+or less freedom, change that table, not your messages.
+
+What the block list refuses stays refused, even after your yes: you run those commands. The approvals of Hermes also stop some commands that
+change a host (`systemctl restart`, a copy to `/etc`) in a turn that nobody watches: it then has to ask, whatever the table says.
+
 ## Step 5. Check what it says
 
 "COMPLETE" is a sentence of a model. The proof is `ztp/scripts/build-next.sh`, `ztp/scripts/lab-health.sh`, and the commands in the file of the turn.
@@ -158,7 +168,7 @@ certificate is no longer in Git, and what Hermes got wrong is now in the scripts
 | It put `a && b && c` in one argument of `detached.sh`, three times, and said "WAITING" for a step that never began | `detached.sh` now refuses it. In your message: "after each detached.sh, wait 15 seconds and run --status" |
 | It printed a file of passwords to read the names in it | On the block list, and `build-next.sh` gives the names |
 | It wrote COMPLETE with 2 KO, "a known state"; the fix was in `references/debug.md` | `build-next.sh` now says COMPLETE only at 0 KO. Told to read that file, it fixed them in one turn |
-| It called a broken workbench "transient", without looking | Ask for the line of `debug.md` for each WARN, not for an opinion |
+| It called a broken workbench "transient", without looking | `lab-health.sh` now gives a fix for each KO and WARN, marked `[alone]` or `[ask]`. The workspaces wait for the end of the installation, so this failure should not come back |
 | It said that it had written two notes: there was one | Check what it says it wrote |
 | It edited a script of the repository on `main` to get past an error | Look at `git status` after each turn. The error was a real defect: tell it to report, not to repair |
 | It did not open the second skill that `build-next.sh` named | Name the skill in your message when the stage changes |

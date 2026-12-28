@@ -7,6 +7,7 @@ no secret printed, ask before destroying, never claim a check you did not run. P
 ### 5. Debug (README part 12): find the first layer that is not done
 ```mermaid
 flowchart TD
+  S0[lab-health.sh: a KO or WARN with its fix] -->|alone: do it, ask: ask| S1{Gone?} -->|no| S
   S[spoke-wait.sh or status.sh names the first layer that is not done] --> A{Already in README part 14, or in the table of its part?}
   A -->|yes| F[Its fix] --> C[status.sh]
   A -->|no| L[Read that layer only, table below: conditions, then events, then logs]
@@ -34,10 +35,10 @@ Known problems: README part 14.
 | --- | --- |
 | Policy `Compliant` and nothing works | The policy checks the object, not its effect. Add the effect to the policy (`policies/source-crs/gpu/gpu-allocatable.yaml`: the GPU in the status of the node) |
 | New single-node spoke at 80% `finalizing`, pods `Pending` with no `FailedScheduling` event, `installer-*` pods in `Error` | The control plane restarts piece by piece and the scheduler waits for the lock of the former one (137 s). spoke03, 2026-12-27: ~12 min, over by itself. `oc -n openshift-kube-scheduler get lease kube-scheduler -o yaml`: an old `renewTime` and a scheduler younger than 4 min = wait. Older: a real fault |
-| `<profile>-cluster-version` `NonCompliant` on a spoke already at the right version | Left out of the installation on purpose, `desiredUpdate` is just empty. Nothing is broken; `scripts/apply-policies.sh <spoke> <policy>` shows what it would write |
+| `<profile>-cluster-version` `NonCompliant` on a spoke already at the right version | Left out of the installation on purpose, `desiredUpdate` is just empty. Nothing is broken, nothing will be updated: `scripts/apply-policies.sh <spoke> --yes <policy>`, no need to ask |
 | `package ... not found in catalog` within minutes of a start of the cluster | The catalog is still loading (`oc get catalogsource -n openshift-marketplace -o yaml`: `lastObservedState`). `scripts/install-operator.sh` waits for it; run it again |
 | `noobaa-core-0` or `-1` stays `1/2`, readiness probe refused on 8080 | The standby: the other one holds the lease `noobaa-core-lease` and is `2/2`. Nothing to do; both at `1/2` = a real failure |
-| Workbench in `ImagePullBackOff`, `authentication required` on the internal registry, after an installation | Its pod was created before the registry (policy `sno-rhoai-registry`), so without a pull secret, and it never gets one: `oc -n <ws> get pod workbench-0 -o jsonpath='{.spec.imagePullSecrets}'` empty = delete the pod (ask; the storage is a PVC), it comes back with it |
+| Workbench in `ImagePullBackOff`, `authentication required` on the internal registry, after an installation | Its pod was created before the registry (policy `sno-rhoai-registry`), so without a pull secret, and it never gets one: `oc -n <ws> get pod workbench-0 -o jsonpath='{.spec.imagePullSecrets}'` empty = `scripts/clean-leftover-pods.sh <spoke>` deletes the pod, no need to ask (its storage is a PVC), and it comes back with it. Since 2026-12-28 the workspaces wait for `ztp-done`: seen again = another cause |
 | `oc get app` or `oc get application` on the hub shows nothing of Argo CD | ACM has a resource of the same name: `oc -n openshift-gitops get applications.argoproj.io` |
 | A VM of a GPU spoke `paused` for a few seconds at each start | All its memory is pinned and the GPU attached first: normal. Longer: `virsh domstate <vm> --reason` |
 | `Host couldn't synchronize with any NTP server` | One minute after the boot of the discovery ISO: normal |
