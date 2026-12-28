@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# hci-cluster: what is done and the ONE next command (docs/18-compact-three-hosts.md). Read only. Run it after each stage.
+# Exit code: 0 = COMPLETE, 1 = NEXT says what to do. A line STOP: ask the user first.
+set -uo pipefail
+source "$(dirname "$(readlink -f "$0")")/lib/common.sh"
+load_config hci-cluster
+CREDS=${CREDS_ROOT:-/opt/assisted-installer-deepdive}; export KUBECONFIG=$CREDS/kube/config-hci-cluster
+R=$REPO_DIR
+done_() { echo "  done  $*"; }
+next() { echo "  TODO  $1"; [ -z "${3:-}" ] || echo "STOP: $3"; echo "NEXT: $2"; exit 1; }
+quiet() { "$@" >/dev/null 2>&1; }
+o() { oc --request-timeout=15s "$@" 2>/dev/null; }
+inst() { [ "$(curl -s -m 8 "$API/clusters" | jq -r '.[] | select(.name == "hci-cluster") | .status' 2>/dev/null)" = "$1" ]; }
+
+echo "== 1. Hosts and VMs"
+vms=$("$R/scripts/hci-vms.sh" status); n=$(grep -c ': running$' <<<"$vms")
+if [ "$n" != 3 ]; then
+  old=""; while read -r h _; do for v in $(virsh -c "$(ip -4 -o addr show | grep -qF " $h/" && echo qemu:///system || echo "qemu+ssh://root@$h/system")" list --all --name 2>/dev/null); do case $v in sno-hub|spoke0[0-9]-node*) old+=" $v";; esac; done; done <<<"$HCI_NODES"
+  [ -z "$old" ] || next "former VMs:$old" "cd $CREDS && ztp/scripts/wipe-lab.sh -y" "the wipe was approved by the user on 2026-12-28 for sno-hub, spoke03 and spoke04 only; first show wipe-lab.sh --dry-run and check that it names nothing else"
+  grep -q ': no VM$' <<<"$vms" || next "a node is stopped: $(grep -v running <<<"$vms" | paste -sd';')" "virsh start on its host"
+  [ "$(dig +short +time=2 +tries=1 @"$DNS_SERVER" "api.hci-cluster.$BASE_DOMAIN")" = "$API_VIP" ] || next "no DNS name" "on this host and on $HUB_HOST: cp $R/config/dnsmasq-hci-cluster.conf /etc/dnsmasq.d/hci-cluster.conf && systemctl restart dnsmasq"
+  next "the cluster is not there" "ssh root@$AI_HOST 'cd $CREDS && scripts/ai-pod.sh up'; $R/scripts/preflight.sh hci-cluster (0 KO); then $R/scripts/detached.sh /var/log/hci-deploy.log $R/scripts/deploy-cluster.sh hci-cluster"
+fi
+done_ "3 VMs running, one per host"
+echo "== 2. Cluster"
+[ -s "$KUBECONFIG" ] || { inst installed && next "no kubeconfig" "download it: end of deploy-cluster.sh"; next "installation in progress" "tail -5 /var/log/hci-deploy.log, again in 5 min"; }
+[ "$(o get nodes --no-headers | grep -c ' Ready ')" = 3 ] || next "not 3 nodes Ready" "oc get nodes; the VM and its host"; done_ "3 nodes Ready"
+bad=$(o get co -o json | jq -r '[.items[] | select(any(.status.conditions[]; (.type == "Available" and .status != "True") or (.type == "Degraded" and .status == "True"))) | .metadata.name] | join(" ")'); [ -z "$bad" ] && done_ "operators of OpenShift" || next "operators not well: $bad" "wait 5 min, then oc describe co $bad"
+[ "$(o -n openshift-storage get cephcluster -o jsonpath='{.items[0].status.ceph.health}')" = HEALTH_OK ] && done_ "Ceph HEALTH_OK" || next "Ceph is not HEALTH_OK" "$R/scripts/day2.sh hci-cluster; still there after 20 min: oc -n openshift-storage describe cephcluster"
+[ "$(o get configs.imageregistry cluster -o jsonpath='{.status.readyReplicas}')" -ge 1 ] 2>/dev/null && done_ "registry" || next "no registry" "$R/scripts/day2.sh hci-cluster"
+echo "== 3. Start with the host"
+if [ "$(virsh dominfo "${NODE_NAMES[2]}" 2>/dev/null | awk '/^Autostart/{print $2}')" = enable ] && ssh -n -o BatchMode=yes "root@$HUB_HOST" "grep -q '^VM=${NODE_NAMES[0]}$' /usr/local/sbin/gpu-vm-start.sh" && ssh -n -o BatchMode=yes "root@$GPU_HOST" "grep -q '^VM=${NODE_NAMES[1]}$' /usr/local/sbin/gpu-vm-start.sh"; then done_ "each VM starts with its host"; else next "a VM does not start with its host" "$R/scripts/hci-vms.sh start-at-boot"; fi
+D="$R/scripts/detached.sh /var/log/hci-day2.log $R/scripts/hci-day2.sh"
+echo "== 4. Argo CD, OpenShift AI, logins"
+[ "$(o get datasciencecluster default-dsc -o jsonpath='{.status.phase}')" = Ready ] && done_ "OpenShift AI" || next "OpenShift AI is not Ready" "$D gitops"
+o -n openshift-config get secret lab-admin-htpasswd htpass-secret >/dev/null && [ "$(o get oauth cluster -o jsonpath='{.spec.identityProviders[*].name}')" = "lab-admin lab-users" ] && done_ "logins" || next "no logins" "$D logins"
+echo "== 5. Cards, models, workspaces"
+"$R/scripts/hub-gpu.sh" --check >/dev/null 2>&1 && done_ "each card offered" || next "a card is not offered" "$D gpu"
+for m in qwen3-14b qwen3-4b; do [ "$(o -n gpu-models get inferenceservice $m -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ] && done_ "model $m" || next "no model $m" "$D models"; done
+want=$(ls "$R"/ztp/waas/users/*.yaml | wc -l); have=$(o get pods -A --field-selector=status.phase=Running -o json | jq '[.items[] | select((.metadata.namespace | startswith("ws-")) and .metadata.name == "workbench-0")] | length')
+[ "${have:-0}" -ge "$want" ] && done_ "$have workspaces" || next "${have:-0} workspaces of $want" "$D workspaces"
+
+echo "COMPLETE: the base. By hand after it, not checked here: RAG and model serving, the troubleshooter (to adapt), the stop of one host (docs/18, steps 7 and 8)"

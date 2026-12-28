@@ -46,7 +46,7 @@ flowchart LR
 | The scripts | The real work and the real checks. `ztp/scripts/build-next.sh` reads the lab and names the next step: the memory of the model is never the reference |
 | The block list | What Hermes cannot run, whatever the model decides. **A rule written in a skill is a request, the block list is a lock** |
 
-The three skills: `assisted-installer-lab` (the hub), `ztp-lab` (spokes, OpenShift AI, the whole lab), `local-registry` (images,
+The four skills: `hci-cluster` (three nodes on three hosts), `assisted-installer-lab` (the hub), `ztp-lab` (spokes, OpenShift AI, the whole lab), `local-registry` (images,
 offline). Hermes loads the short `SKILL.md`, then one file of `references/` for its task: that is what makes a 64K model enough.
 
 ## Step 1. Hermes and its model
@@ -159,12 +159,11 @@ change a host (`systemctl restart`, a copy to `/etc`) in a turn that nobody watc
 
 ### The next one: `hci-cluster` with Hermes
 
-[The plan](18-compact-three-hosts.md) is written; its scripts and its skill come first, then this message starts the construction (not before: today Hermes would have
-to invent the scripts):
+[The plan](18-compact-three-hosts.md) is written, with its scripts and its skill. `scripts/hermes-lab.sh setup` links the new skill, `hermes -s hci-cluster` starts the conversation, then:
 
 ```text
 Build hci-cluster, following docs/18-compact-three-hosts.md and its skill, without ZTP and without ACM.
-Finished when its next-step script says COMPLETE and its health check shows 0 KO.
+Run scripts/hci-next.sh, do what NEXT says, run it again. Finished when it says COMPLETE.
 My yes to the plan covers its section "What the yes covers", nothing else: wipe the VMs spoke03, spoke04 and sno-hub, no other one.
 Before the installation, scripts/ai-pod.sh up: the Assisted Installer must be the latest.
 One stage at a time. A long step runs with scripts/detached.sh, log in /var/log; after 15 seconds, --status.

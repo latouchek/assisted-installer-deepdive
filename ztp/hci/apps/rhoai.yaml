@@ -1,0 +1,66 @@
+# OpenShift AI. The retries wait for the operator to bring its resources (~5 min)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: rhoai-operator
+  namespace: openshift-gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/latouchek/assisted-installer-deepdive.git
+    targetRevision: main
+    path: ztp/hci/rhoai-operator
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated: {prune: false, selfHeal: true}       # never deletes an operator by itself
+    syncOptions: [ServerSideApply=true, SkipDryRunOnMissingResource=true]
+    retry:
+      limit: 40
+      backoff: {duration: 30s, factor: 1, maxDuration: 1m}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: rhoai
+  namespace: openshift-gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "20"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/latouchek/assisted-installer-deepdive.git
+    targetRevision: main
+    path: ztp/hci/rhoai
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated: {prune: false, selfHeal: true}       # never deletes an operator by itself
+    syncOptions: [ServerSideApply=true, SkipDryRunOnMissingResource=true]
+    retry:
+      limit: 40
+      backoff: {duration: 30s, factor: 1, maxDuration: 1m}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: model-registry
+  namespace: openshift-gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "30"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/latouchek/assisted-installer-deepdive.git
+    targetRevision: main
+    path: ztp/hci/model-registry
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated: {prune: false, selfHeal: true}       # never deletes an operator by itself
+    syncOptions: [ServerSideApply=true, SkipDryRunOnMissingResource=true]
+    retry:
+      limit: 40
+      backoff: {duration: 30s, factor: 1, maxDuration: 1m}

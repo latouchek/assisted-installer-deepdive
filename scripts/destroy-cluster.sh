@@ -38,7 +38,7 @@ if [ $AI_UP = 1 ]; then
   CLUSTER_IDS=$(curl -s "$API/clusters" | jq -r --arg n "$CLUSTER_NAME" '.[] | select(.name == $n) | .id')
   INFRAENV_IDS=$(curl -s "$API/infra-envs" | jq -r --arg n "${CLUSTER_NAME}_infra-env" '.[] | select(.name == $n) | .id')
 fi
-TF_RES=$(terraform -chdir="$TF_DIR" state list 2>/dev/null)
+if [ -n "${VM_SCRIPT:-}" ]; then TF_RES=$("$VM_SCRIPT" status); else TF_RES=$(terraform -chdir="$TF_DIR" state list 2>/dev/null); fi
 FILES=()
 for f in "$ISO_PATH" "$KUBE_DIR/config-$CLUSTER_NAME" "$CREDS_DIR/pwd-$CLUSTER_NAME"; do [ -e "$f" ] && FILES+=("$f"); done
 
@@ -61,7 +61,9 @@ if [ $DRY = 0 ] && [ $YES = 0 ]; then
   [[ "$r" =~ ^[yY]$ ]] || { echo "Cancelled."; exit 1; }
 fi
 
-if [ -n "$TF_RES" ]; then
+if [ -n "${VM_SCRIPT:-}" ]; then
+  echo ">> VMs on their hosts"; run "$VM_SCRIPT" destroy || { echo "KO: a VM was not destroyed, see above"; exit 1; }
+elif [ -n "$TF_RES" ]; then
   echo ">> terraform destroy"
   run terraform -chdir="$TF_DIR" destroy -auto-approve -no-color -var "iso_path=$ISO_PATH" -var "pool=$LIBVIRT_POOL" ${TF_VAR_FILE:+-var-file="$TF_VAR_FILE"} | tail -1
 fi

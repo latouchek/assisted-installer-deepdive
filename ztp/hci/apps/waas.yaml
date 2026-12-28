@@ -1,0 +1,40 @@
+# One workspace per file of ztp/waas/users, the chart of the spokes (ztp/deployment/waas.yaml), without the Placement of ACM
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: waas
+  namespace: openshift-gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "40"
+spec:
+  generators:
+    - git:
+        repoURL: https://github.com/latouchek/assisted-installer-deepdive.git
+        revision: main
+        files:
+          - path: ztp/waas/users/*.yaml
+  template:
+    metadata:
+      name: 'ws-{{user}}'
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io      # a user file removed: Argo CD deletes the workspace
+      annotations:
+        argocd.argoproj.io/compare-options: ServerSideDiff=true,IncludeMutationWebhook=true
+    spec:
+      project: default
+      source:
+        repoURL: https://github.com/latouchek/assisted-installer-deepdive.git
+        targetRevision: main
+        path: ztp/waas/chart
+        helm:
+          valueFiles:
+            - '../users/{{path.filename}}'
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: 'ws-{{user}}'
+      syncPolicy:
+        automated: {prune: true, selfHeal: true}
+        syncOptions: [ServerSideApply=true]
+        retry:
+          limit: 10
+          backoff: {duration: 30s, factor: 2, maxDuration: 10m}

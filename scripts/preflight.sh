@@ -67,6 +67,9 @@ for ip in "${NODE_IPS[@]}" ${API_VIP:-} ${INGRESS_VIP:-}; do
   ping -c1 -W1 "$ip" >/dev/null 2>&1 && note "$ip answers ping (already used?)" || ok "$ip free"
 done
 
+if [ -n "${VM_SCRIPT:-}" ]; then      # one node per host: memory, disk, card, network, VMs of each of them
+  "$VM_SCRIPT" check; KO=$((KO + $?))
+else
 # Host resources
 NEED=${HOST_RAM_GIB:-72}
 avail=$(free -g | awk '/^Mem:/{print $7}')
@@ -76,6 +79,8 @@ avail=$(free -g | awk '/^Mem:/{print $7}')
 pool_free=$(virsh -c "$LIBVIRT_URI" pool-info "$LIBVIRT_POOL" --bytes 2>/dev/null | awk '/^Available:/{printf "%d", $2 / 1073741824}')
 [ "${pool_free:-0}" -ge "${POOL_MIN_FREE_GIB:-150}" ] && ok "pool $LIBVIRT_POOL: ${pool_free} GiB free (needs ~${POOL_MIN_FREE_GIB:-150})" \
   || ko "pool $LIBVIRT_POOL: ${pool_free:-?} GiB free, needs ~${POOL_MIN_FREE_GIB:-150} GiB (free space, or LIBVIRT_POOL=<pool on another disk>, docs/00-lab-setup.md)"
+
+fi
 
 # PCI passthrough (docs/16-gpu-passthrough.md): every device bound to vfio-pci, its whole IOMMU group given
 for dev in ${PCI_PASSTHROUGH:-}; do
@@ -96,7 +101,8 @@ if ai_ready; then
     && ok "image-service /health" || ko "image-service not ready (podman logs assisted-installer-image-service)"
   # Rule of the lab: latest Assisted Installer, latest releases of 4.22 and later and of 5.x
   if [ -z "${MIRROR_RESOURCES_DIR:-}" ] && [[ "$TOPO" != *okd* ]]; then
-    rc=0; r=$("$REPO_DIR/scripts/ai-pod.sh" check 2>/dev/null) || rc=$?
+    rc=0; if [ "${AI_HOST:-$LAB_HOST_IP}" = "$LAB_HOST_IP" ]; then r=$(set -o pipefail; "$REPO_DIR/scripts/ai-pod.sh" check 2>/dev/null | tail -1) || rc=$?
+    else r=$(ssh -n -o BatchMode=yes "root@$AI_HOST" 'set -o pipefail; /opt/assisted-installer-deepdive/scripts/ai-pod.sh check 2>/dev/null | tail -1') || rc=$?; fi
     case $rc in 0) ok "Assisted Installer $r" ;; 1) ko "Assisted Installer $r (scripts/ai-pod.sh up)" ;; *) echo "WARN  Assisted Installer: ${r:-not compared}" ;; esac
   fi
   echo "     versions: $(curl -s "$API/openshift-versions" | jq -r 'to_entries | map(.key + (if .value.default then "*" else "" end)) | join(" ")')"
@@ -107,7 +113,7 @@ else
 fi
 
 # VMs
-for n in "${NODE_NAMES[@]}"; do
+[ -n "${VM_SCRIPT:-}" ] || for n in "${NODE_NAMES[@]}"; do
   virsh -c "$LIBVIRT_URI" dominfo "$n" >/dev/null 2>&1 && ko "VM $n already exists (scripts/destroy-cluster.sh $TOPO)" || ok "no VM $n"
 done
 
