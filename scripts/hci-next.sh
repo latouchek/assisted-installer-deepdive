@@ -29,7 +29,7 @@ bad=$(o get co -o json | jq -r '[.items[] | select(any(.status.conditions[]; (.t
 [ "$(o -n openshift-storage get cephcluster -o jsonpath='{.items[0].status.ceph.health}')" = HEALTH_OK ] && done_ "Ceph HEALTH_OK" || next "Ceph is not HEALTH_OK" "$R/scripts/day2.sh hci-cluster; still there after 20 min: oc -n openshift-storage describe cephcluster"
 [ "$(o get configs.imageregistry cluster -o jsonpath='{.status.readyReplicas}')" -ge 1 ] 2>/dev/null && done_ "registry" || next "no registry" "$R/scripts/day2.sh hci-cluster"
 echo "== 3. Start with the host"
-if [ "$(virsh dominfo "${NODE_NAMES[2]}" 2>/dev/null | awk '/^Autostart/{print $2}')" = enable ] && ssh -n -o BatchMode=yes "root@$HUB_HOST" "grep -q '^VM=${NODE_NAMES[0]}$' /usr/local/sbin/gpu-vm-start.sh" && ssh -n -o BatchMode=yes "root@$GPU_HOST" "grep -q '^VM=${NODE_NAMES[1]}$' /usr/local/sbin/gpu-vm-start.sh"; then done_ "each VM starts with its host"; else next "a VM does not start with its host" "$R/scripts/hci-vms.sh start-at-boot"; fi
+if [ "$(virsh dominfo "${NODE_NAMES[2]}" 2>/dev/null | awk '/^Autostart:/{print $2}')" = enable ] && ssh -n -o BatchMode=yes "root@$HUB_HOST" "grep -q '^VM=${NODE_NAMES[0]}$' /usr/local/sbin/gpu-vm-start.sh" && ssh -n -o BatchMode=yes "root@$GPU_HOST" "grep -q '^VM=${NODE_NAMES[1]}$' /usr/local/sbin/gpu-vm-start.sh"; then done_ "each VM starts with its host"; else next "a VM does not start with its host" "$R/scripts/hci-vms.sh start-at-boot"; fi
 D="$R/scripts/detached.sh /var/log/hci-day2.log $R/scripts/hci-day2.sh"
 echo "== 4. Argo CD, OpenShift AI, logins"
 [ "$(o get datasciencecluster default-dsc -o jsonpath='{.status.phase}')" = Ready ] && done_ "OpenShift AI" || next "OpenShift AI is not Ready" "$D gitops"
