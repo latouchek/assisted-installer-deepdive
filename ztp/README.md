@@ -4275,7 +4275,7 @@ demos/hub-gpu-model/run.sh spoke03          # --stop: delete the project hub-gpu
 ```
 
 `run.sh` applies the hub side (unchanged when it is there), writes the CA of the Routes of the hub into
-`spoke/hub-ingress-ca.crt` (public data, in Git like `spoke-ingress-ca.crt` of part 23), creates the project
+`spoke/hub-ingress-ca.crt` (public data, written at each run, ignored by Git), creates the project
 `hub-gpu-model` on the spoke, the connection, then the rest of [spoke/](demos/hub-gpu-model/spoke), and asks the model
 a question from the workbench.
 
@@ -4730,8 +4730,9 @@ scripts/shared-s3.sh spoke04 gpu-models
 
 Each project gets its own bucket and keys (an ObjectBucketClaim in the namespace `shared-s3` of spoke03). The clients trust the
 ingress CA of spoke03 through `trustedCABundle.customCABundle` of their DSCInitialization; OpenShift AI gives it to KServe
-(`cabundle_configmap` in the Secret `storage-config`). The CA is a public certificate, in Git; renew it if spoke03 is
-installed again.
+(`cabundle_configmap` in the Secret `storage-config`). It is a new one each time spoke03 is installed, so it is not in
+Git: `scripts/shared-s3-ca.sh` reads it from spoke03 and gives it to the hub, and to the GPU spokes through the policy
+`shared-s3-ca`. `--check` compares.
 
 What it costs: **when spoke03 is off, no cluster has S3**, and a model read from S3 does not start again until it is back (a
 model already running goes on: its weights are in the GPU). The storage is the 50 GiB volume of NooBaa on spoke03.

@@ -40,7 +40,7 @@ flowchart TD
   subgraph APP [7 Applications]
     US[spoke-users.sh spoke03, first: without it spoke03 refuses every login]
     GH[scripts/hub-gpu.sh, then hub-openshift-ai.sh] --> M4[qwen3-4b]
-    S3[S3 of spoke03 Ready] --> CA[New CA of spoke03 in Git: pull request, the user merges] --> M14[demos/spoke-gpu-model/run.sh spoke04]
+    S3[S3 of spoke03 Ready] --> CA[scripts/shared-s3-ca.sh: its CA on the hub and spoke04, nobody to ask] --> M14[demos/spoke-gpu-model/run.sh spoke04]
     M4 --> RL[demos/hub-gpu-model/run.sh spoke03] --> TR[demos/hub-troubleshooter/run.sh spoke03]
     M14 --> TR
   end
@@ -88,14 +88,14 @@ flowchart TD
 | Machines and Secrets (4) before Argo CD (5) | `bootstrap-gitops.sh` starts every cluster of `siteconfig/kustomization.yaml` at once; a missing VM or Secret becomes a BMC error |
 | `setup-sushy.sh` after every creation of a VM, on the host of that VM | A new VM has a new UUID, the BMC answers HTTP 500 with the old one. `SUSHY_LISTEN_IP=<address of that host> lab/setup-sushy.sh <vm>`; it writes `/etc/sushy` and restarts sushy-tools: ask for it together with the go of stage 4, not in the middle |
 | spoke03 and spoke04 at the same time | Two hosts: no competition for memory. Never two spokes on the spokes host |
-| S3 of spoke03 before the model of spoke04 | The model is read from it. spoke03 installed again = new CA: `references/gpu-spoke.md`, 9 |
+| S3 of spoke03 before the model of spoke04 | The model is read from it. spoke03 installed again = new CA: `scripts/shared-s3-ca.sh` |
 | Both models before the troubleshooter | Its `run.sh` reads their URL and token |
 | Hosts at 0 to do before the hub | On 2026-12-27 two hosts had lost the addresses of their VLANs at a reboot, and the hub was created without its GPU: nothing had said so |
 | Same commit on both hosts before the hub | The hub is deployed with the copy of its own host: on 2026-12-27 it was 23 pull requests behind |
 | `render-policies.sh --check` before `bootstrap-gitops.sh` | It needs the Argo CD of the hub, so not earlier; after, a wrong policy is found an hour later |
-| CA of the new spoke03 before the model of spoke04 | Two files of Git hold it (`references/gpu-spoke.md`, 9): without it the bucket is refused |
+| CA of the new spoke03 before the model of spoke04 | `scripts/shared-s3-ca.sh`, never a file of Git: without it the bucket is refused |
 | `spoke-users.sh` after `spoke-credentials.sh` | The policy names the Secret `htpass-secret`, which no Git file holds: without it `authentication` is Degraded. A wipe keeps the passwords (`credentials/users-spoke03`) |
-| `git status` after the `run.sh` of the demos | They rewrite public CA files that Git tracks: after a new hub or spoke03, put them in the pull request of the CA. `demos/model-serving/chat-app/run.sh` does it too, when it is used |
+| `git status` after the `run.sh` of the demos | The CA files of the hub that they write are ignored by Git. `demos/model-serving/chat-app/run.sh` rewrites one that Git tracks (`spoke-ingress-ca.crt`), when it is used: `git checkout` it, or a pull request |
 | GPU of the hub after `prepare-hub.sh` | It is not needed to install the spokes |
 
 ## Which lab

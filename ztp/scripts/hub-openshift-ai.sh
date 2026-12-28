@@ -26,4 +26,6 @@ until_ok "operator installed" csv
 until_ok "configuration accepted by the webhooks of the operator" accepted
 hub apply -f hub/openshift-ai.yaml
 until_ok "DataScienceCluster default-dsc Ready" ready
+# The file has no CA (it changes with spoke03): put it back. Without spoke03 yet, build-next.sh asks for it later
+if [ -s "$CREDS/kube/config-spoke03" ]; then KUBE_DIR=$CREDS/kube scripts/shared-s3-ca.sh || log "CA of the shared S3 not applied: scripts/shared-s3-ca.sh, once spoke03 answers"; fi
 log "OpenShift AI is ready on the hub; next: demos/hub-gpu-model/run.sh spoke03"

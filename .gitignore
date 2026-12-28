@@ -43,3 +43,7 @@ ztp/demos/model-serving/videos/
 # The hosts of this lab, written by scripts/lab-hosts.py
 config/lab-hosts.json
 config/lab-hosts.env
+
+# CAs of the hub, written by the run.sh of the demos: new at each installation
+ztp/demos/hub-gpu-model/spoke/hub-ingress-ca.crt
+ztp/demos/hub-troubleshooter/app/hub-api-ca.crt
