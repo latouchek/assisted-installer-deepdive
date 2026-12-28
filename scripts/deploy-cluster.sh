@@ -187,6 +187,8 @@ fi
 
 #### 5. Discovery ISO and VMs ####
 ISO_URL=$(curl -s "$API/infra-envs/$INFRAENV_ID/downloads/image-url" | jq -r .url)
+# The Assisted Installer gives the address of its own host (127.0.0.1): reach it where it runs (hci-cluster: on the hub host)
+ISO_URL=$(sed -E "s|^https?://(127\.0\.0\.1\|localhost):8888|$IMAGE_SERVICE_URL|" <<<"$ISO_URL")
 log "Downloading the discovery ISO -> $ISO_PATH"
 rm -f "$ISO_PATH"
 curl -sf "$ISO_URL" -o "$ISO_PATH" || die "ISO download failed ($ISO_URL)"

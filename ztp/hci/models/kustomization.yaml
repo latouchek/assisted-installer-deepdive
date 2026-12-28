@@ -7,9 +7,18 @@ resources:
   - ../../demos/hub-gpu-model/hub/hardware-profile.yaml
   - ../../demos/hub-gpu-model/hub/inference.yaml
 patches:
+  # the files of the hub name no project (applied with -n there): without this both go to "default" and the model is refused
+  - target: {kind: HardwareProfile, name: nvidia-gpu-small}
+    patch: |
+      - {op: add, path: /metadata/namespace, value: gpu-models}
   - target: {kind: InferenceService, name: qwen3-14b}
     patch: |
       - {op: add, path: /spec/predictor/affinity, value: {nodeAffinity: {requiredDuringSchedulingIgnoredDuringExecution: {nodeSelectorTerms: [{matchExpressions: [{key: nvidia.com/gpu.memory, operator: Gt, values: ["15000"]}]}]}}}}
   - target: {kind: InferenceService, name: qwen3-4b}
     patch: |
+      - {op: add, path: /metadata/namespace, value: gpu-models}
       - {op: add, path: /spec/predictor/affinity, value: {nodeAffinity: {requiredDuringSchedulingIgnoredDuringExecution: {nodeSelectorTerms: [{matchExpressions: [{key: nvidia.com/gpu.memory, operator: Lt, values: ["15000"]}]}]}}}}
+  # one token (Secret model-clients-token) for both models
+  - target: {kind: Role, name: qwen3-14b-view}
+    patch: |
+      - {op: replace, path: /rules/0/resourceNames, value: [qwen3-14b, qwen3-4b]}

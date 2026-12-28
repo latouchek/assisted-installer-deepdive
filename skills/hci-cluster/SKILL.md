@@ -23,6 +23,7 @@ flowchart TD
   N -->|COMPLETE| Q{What is asked?}
   Q -->|state| H[Report what it printed]
   Q -->|a change| W[Branch, pull request: Argo CD follows main]
+  Q -->|a node or a host must stop| Z[Ask, then the loop: stop one node]
   Q -->|destroy| A[Ask, then scripts/destroy-cluster.sh hci-cluster]
   N -->|NEXT, no STOP| B[Loop: build or repair]
   N -->|STOP| S{Covered by the yes given to the plan?}
@@ -43,6 +44,19 @@ flowchart LR
 
 A long command that is lost with the session: `scripts/detached.sh`, then its `--status`. Order that matters: wipe, DNS, `ai-pod.sh up` (always the latest), `preflight.sh` at 0 KO, installation, storage, Argo CD, logins, cards, models, workspaces.
 
+## Loop: stop one node
+
+```mermaid
+flowchart LR
+  K[scripts/hci-stop-test.sh check] -->|whole| T[hci-stop-test.sh N, detached] --> E{EXIT=0?}
+  K -->|a line| W[Wait 5 min, 3 times at most, then the cause of that line] --> K
+  E -->|yes, another node to do| K
+  E -->|yes, last one| P[Report the silences it measured]
+  E -->|no| S[Stop: no other node. Which line is KO, its cause]
+```
+
+A model comes back about 5 to 10 min after its node: vLLM loads it again. That is not a failure.
+
 ## You are about to / use
 
 | You are about to | Use |
@@ -51,8 +65,9 @@ A long command that is lost with the session: `scripts/detached.sh`, then its `-
 | wipe the former clusters | `ztp/scripts/wipe-lab.sh --dry-run`, then `-y`: only sno-hub, spoke03, spoke04 |
 | check hosts, memory, cards, disks | `scripts/hci-vms.sh check` (read only), `scripts/preflight.sh hci-cluster` |
 | update the Assisted Installer | on the hub host, `scripts/ai-pod.sh up` |
-| install | `scripts/detached.sh /var/log/hci-deploy.log $PWD/scripts/deploy-cluster.sh hci-cluster` (50 to 90 min) |
+| install | `scripts/detached.sh /var/log/hci-deploy.log $PWD/scripts/deploy-cluster.sh hci-cluster` (about 50 min) |
 | create, start or list a VM | `scripts/hci-vms.sh create`, `status`, `start-at-boot` |
+| stop one node, or test it | ask, then `scripts/detached.sh /var/log/hci-stop-test.log $PWD/scripts/hci-stop-test.sh <0\|1\|2>` (15 to 30 min) |
 | storage or registry not ready | `scripts/day2.sh hci-cluster` |
 | Argo CD, logins, cards, models, workspaces | `scripts/hci-day2.sh gitops`, `logins`, `gpu`, `models`, `workspaces` |
 | change what Argo CD applies | `ztp/hci/`, on a branch |
@@ -63,6 +78,10 @@ A long command that is lost with the session: `scripts/detached.sh`, then its `-
 - A card is never written anywhere: `hci-vms.sh` gives the VM what its host reserved for it (`vfio-pci`), `hub-gpu.sh` finds the maker. Another card in a host:
   graph of `docs/16-gpu-passthrough.md`. AMD: the models of `ztp/hci/models` are for NVIDIA.
 - Never stop two nodes at once: two of three keep etcd and Ceph alive. Before a reboot of a host: `oc get nodes` 3 Ready, Ceph `HEALTH_OK`.
+- A host that answers neither ping nor ssh: ask the user first, it may be work in progress (.80 on 2026-12-28: change to LACP). Cancel any queued stop of a node.
 - .82 is short of memory (50 GiB for its node): nothing else on that node.
+- `oc get applications` lists another kind (`app.k8s.io`) and says "No resources found": write `applications.argoproj.io`.
+- The API says `bootstrap.ign was not found`: the Assisted Installer was still downloading `openshift-install` from an address of Quay that does not
+  answer. `ai-pod.sh up` avoids those addresses; then `destroy-cluster.sh hci-cluster` (ask) and install again.
 - Argo CD never deletes an operator here (`prune: false`); a workspace is deleted when its file leaves `ztp/waas/users/`.
 - Not ready yet: the troubleshooter (it needs ACM), RAG and model serving on this cluster. Do not improvise them: say so.
