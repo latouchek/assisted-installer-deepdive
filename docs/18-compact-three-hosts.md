@@ -79,7 +79,7 @@ About 4 to 5 hours from step 2. The times come from the compact cluster of `docs
 | Node stopped | Measured | Not measured |
 | --- | --- | --- |
 | node 1 (.82), clean stop, about 4 min off | API, console, S3, `qwen3-4b`: 6 s of silence at most. Ready again about 50 s after its start, `HEALTH_OK` in 70 s, `qwen3-14b` in 530 s | writes to Ceph: the probe of the script wrote nothing (corrected since) |
-| node 0 (.80) | **not done**. Stopped once by an interrupted run, started again with its card at 10:56; the test was then put off: the network of .80 was being changed to an LACP link by the user | everything |
+| node 0 (.80), clean stop (114 s), 4 min off | API 6 s of silence at most, console, S3 and `qwen3-14b` 4 s, writes to Ceph 17 s. Ready again about 45 s after its start, `HEALTH_OK` in 100 s, `qwen3-4b` in 277 s | - |
 
 With .80 off the network for that change, API, console, S3 and `qwen3-14b` answered and the 4 workspaces ran (read at 11:05, not measured from the start).
 
