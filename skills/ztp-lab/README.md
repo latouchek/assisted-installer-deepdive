@@ -76,6 +76,8 @@ ln -sfn "$PWD/skills/ztp-lab" ~/.hermes/skills/devops/ztp-lab
 hermes skills list | grep ztp-lab
 ```
 
+or, with the three skills and a list of blocked commands: `scripts/hermes-lab.sh setup` (guide: [docs/17-hermes.md](../../docs/17-hermes.md)).
+
 **Claude Code:** nothing to do, `.claude/skills/` of the repository links both skills.
 
 **Other agents:** copy or link the `skills/ztp-lab` directory where the agent looks for skills.
