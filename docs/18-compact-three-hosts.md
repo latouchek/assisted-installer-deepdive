@@ -1,4 +1,4 @@
-# Plan: one OpenShift cluster on the three hosts, without ZTP
+# Plan: `hci-cluster`, one OpenShift cluster on the three hosts, without ZTP
 
 **Status: first plan, 2026-12-27. Nothing here was tested.** Goal: a compact cluster (3 control-plane nodes that also run the
 applications), one node VM per host, with the features the hub and the spokes give today.
@@ -61,7 +61,17 @@ flowchart LR
   A[1 Measure: disks, RAM, network] --> B[2 VMs on three hosts] --> C[3 Cluster and ODF] --> D[4 Argo CD in the cluster: operators, login] --> E[5 GPUs and models] --> F[6 S3, OpenShift AI, workspaces] --> G[7 Applications] --> H[8 Stop one host: does it hold?] --> I[9 Skill, graph, loop, build-next]
 ```
 
-## To decide
-1. After the Hermes test, or instead of it?
-2. Is ACM wanted, only to look at the cluster?
-3. Its name and three node addresses plus two virtual addresses: which ones are free on the LAN?
+## Decided (2026-12-27)
+- After the Hermes test, as a **separate skill** with its own graphs and loops. No ACM.
+- Name `hci-cluster`, domain `hci-cluster.lab.test`. Not to be confused with `hci01`, the three-node spoke of ZTP on one host.
+
+| Name | Address | MAC of the VM | On the router |
+| --- | --- | --- | --- |
+| `api`, `api-int` | 192.168.8.60 | none (virtual address) | name |
+| `*.apps` | 192.168.8.61 | none (virtual address) | name |
+| `hci-cluster-node0` (.80) | 192.168.8.62 | `ba:bb:cc:11:62:20` | reservation, name |
+| `hci-cluster-node1` (.82) | 192.168.8.63 | `ba:bb:cc:11:63:20` | reservation, name |
+| `hci-cluster-node2` (.83) | 192.168.8.64 | `ba:bb:cc:11:64:20` | reservation, name |
+
+They are outside the DHCP range of the router (.100 to .249), and were free that day (no reservation, no answer to ARP).
+Still to do in step 2: the dnsmasq of .80 and .83 answer for `lab.test` themselves and do not know these names yet.
