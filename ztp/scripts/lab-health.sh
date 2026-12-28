@@ -122,9 +122,10 @@ check_cluster() {   # <name> <kubeconfig>: what is the same on the hub and on a 
   r=$(k "$cfg" get clusterversion version -o jsonpath='{.status.desired.version}' 2>/dev/null); info "OpenShift ${r:-?}"
   # installer-*/revision-pruner-* in Error are leftovers of old revisions
   r=$(k "$cfg" get pods -A --no-headers 2>/dev/null) && [ -n "$r" ] \
-    && awk '$4=="Completed"||($4=="Error"&&$2~/^(installer|revision-pruner)-/){next}
+    && awk 'NR==FNR{if($2~/^noobaa-core-/&&$3=="2/2") lead=1; next}      # its second pod is a standby, 1/2 for as long as the first leads
+            $4=="Completed"||($4=="Error"&&$2~/^(installer|revision-pruner)-/)||(lead&&$2~/^noobaa-core-/&&$4=="Running"){next}
             {split($3,a,"/")} $4!="Running"||a[1]!=a[2]{n++; if(n<=10) print "  WARN  pod "$1"/"$2" "$3" "$4}
-            END{if(n>10) print "  WARN  ... "n-10" more pods"; if(!n) print "  OK    pods"}' <<<"$r" || ko "pods not readable"
+            END{if(n>10) print "  WARN  ... "n-10" more pods"; if(!n) print "  OK    pods"}' <(echo "$r") <(echo "$r") || ko "pods not readable"
   r=$(k "$cfg" get pods -A --field-selector=status.phase=Failed --no-headers 2>/dev/null | wc -l)
   [ "$r" = 0 ] || info "$r failed pod(s): scripts/clean-leftover-pods.sh deletes those that are leftovers"
   r=$(k "$cfg" get inferenceservice -A -o json 2>/dev/null) && jq -r '.items[]

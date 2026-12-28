@@ -80,7 +80,7 @@ isvc() { [ "$("$@" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
 if grep -qx spoke03 <<<"$SPOKES"; then      # first: without them spoke03 refuses every login
   # the identity provider lab-users (policy waas-identity-provider) without its Secret: authentication is Degraded
   sp spoke03 get oauth cluster -o json 2>/dev/null | grep -q '"htpass-secret"' && ! quiet sp spoke03 -n openshift-config get secret htpass-secret \
-    && next "spoke03: no logins of the workspace users" "scripts/spoke-users.sh spoke03 <the users of credentials/users-spoke03, else alice bob>" || done_ "logins of the workspace users of spoke03"
+    && next "spoke03: no logins of the workspace users" "scripts/spoke-users.sh spoke03 $(cut -d" " -f1 "$REPO/credentials/users-spoke03" 2>/dev/null | paste -sd" " | grep . || echo alice bob)   (names only: never print the file)" || done_ "logins of the workspace users of spoke03"
 fi
 gpu hub && done_ "GPU of the hub" || next "no GPU on the hub" "$REPO/docs/16-gpu-passthrough.md: section 2 if the VM has no hostdev (PCI_PASSTHROUGH missing in config/local.env of the hub host when it was created; ask), then ../scripts/detached.sh /var/log/hub-gpu.log $REPO/scripts/hub-gpu.sh (~10 min)"
 isvc hub -n gpu-models get inferenceservice qwen3-4b && done_ "qwen3-4b on the hub" || next "no model on the hub" "scripts/hub-openshift-ai.sh, then demos/hub-gpu-model/run.sh spoke03 (README Steps 79 to 81)"
@@ -94,4 +94,13 @@ if grep -qx spoke03 <<<"$SPOKES"; then
   quiet sp spoke03 -n hub-gpu-model get service hub-qwen3-4b && done_ "relay to the hub on spoke03" || next "no relay on spoke03" "demos/hub-gpu-model/run.sh spoke03"
   [ "$(sp spoke03 -n hub-troubleshooter get deploy hub-troubleshooter -o jsonpath='{.status.readyReplicas}' 2>/dev/null)" = 1 ] && done_ "troubleshooter on spoke03" || next "no troubleshooter" "demos/hub-troubleshooter/run.sh spoke03"
 fi
-echo "COMPLETE: finish with scripts/clean-leftover-pods.sh, then scripts/lab-health.sh"
+if grep -qx spoke03 <<<"$SPOKES"; then
+  # created before the internal registry: no pull secret, and it never gets one (references/debug.md)
+  wb=$(sp spoke03 get pods -A -l notebook-name -o json 2>/dev/null | jq -r '.items[] | select((.spec.imagePullSecrets // []) == [] and any(.status.containerStatuses[]?; .state.waiting.reason == "ImagePullBackOff")) | "\(.metadata.namespace)/\(.metadata.name)"' | paste -sd' ')
+  [ -z "$wb" ] && done_ "workbenches of spoke03" || ask "workbench created before the registry, it never gets its image: $wb" "may I delete this pod? It comes back by itself, its storage stays" "oc --kubeconfig $KUBE_DIR/config-spoke03 -n ${wb%%/*} delete pod $(cut -d' ' -f1 <<<"${wb#*/}")"
+fi
+
+echo "== 8. Health"
+if out=$(scripts/lab-health.sh 2>&1); then done_ "lab-health.sh: 0 KO"
+else grep -E '^ *KO' <<<"$out"; next "lab-health.sh is not at 0 KO" "references/debug.md of the skill: the line of each KO above (policy <profile>-cluster-version: scripts/apply-policies.sh <spoke> <policy>, first without --yes)"; fi
+echo "COMPLETE: finish with scripts/clean-leftover-pods.sh"

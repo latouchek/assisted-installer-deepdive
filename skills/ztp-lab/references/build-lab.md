@@ -43,6 +43,8 @@ flowchart TD
     S3[S3 of spoke03 Ready] --> CA[scripts/shared-s3-ca.sh: its CA on the hub and spoke04, nobody to ask] --> M14[demos/spoke-gpu-model/run.sh spoke04]
     M4 --> RL[demos/hub-gpu-model/run.sh spoke03] --> TR[demos/hub-troubleshooter/run.sh spoke03]
     M14 --> TR
+    TR --> WB{A workbench without its image?} -->|yes: ask, delete its pod| LH
+    WB -->|no| LH[8 lab-health.sh: 0 KO] -->|KO: debug.md, its line| LH
   end
   DNS --> CM
   SC --> US
