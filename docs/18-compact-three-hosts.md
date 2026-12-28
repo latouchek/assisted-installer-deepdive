@@ -74,6 +74,15 @@ Not to be confused with `hci01`, the three-node spoke of ZTP on one host.
 About 4 to 5 hours from step 2. The times come from the compact cluster of `docs/08-compact-odf-ai.md` (92 min on one host) and from the rebuild of
 2026-12-28; the times "measured" are those of the build of the same day (OpenShift 5.0.6). Step 8: `scripts/hci-stop-test.sh <0|1|2>`.
 
+### The troubleshooter without ACM
+
+`scripts/hci-day2.sh troubleshooter` installs the application of `ztp/demos/hub-troubleshooter` in single-cluster mode (`run-single.sh`, `single/`): it runs on
+the cluster that it reads, asks `qwen3-14b` first and `qwen3-4b` when the first one does not answer. Differences with the hub: no ACM and no fleet; `storage_status` (Ceph, S3,
+volumes) and `node_stop_check` (may a node be stopped, what stops with it: decided by code); the figures of each card kept apart. Page:
+`https://hub-troubleshooter-hub-troubleshooter.apps.hci-cluster.lab.test`, for administrators. From a shell: `KUBE_DIR=/opt/assisted-installer-deepdive/kube ztp/demos/hub-troubleshooter/ask.sh hci-cluster "question"`.
+Its limit: it runs on the cluster it diagnoses. API down or both models down: use `oc` and the skill. History of the models beyond one hour needs the monitoring of user
+projects, which is not enabled here.
+
 ### Step 8: results of 2026-12-28
 
 | Node stopped | Measured | Not measured |

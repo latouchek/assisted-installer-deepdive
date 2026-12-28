@@ -7,6 +7,7 @@
 #        scripts/hci-day2.sh gpu          operator of each card found, NVIDIA or AMD (scripts/hub-gpu.sh)
 #        scripts/hci-day2.sh models       bucket, copy of the model, qwen3-14b and qwen3-4b each on its card
 #        scripts/hci-day2.sh workspaces   one per user, once OpenShift AI and the registry are ready
+#        scripts/hci-day2.sh troubleshooter   the assistant that diagnoses this cluster, without ACM (both models first)
 # Variables: CREDS_DIR (/opt/assisted-installer-deepdive), REVISION (main)
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
@@ -57,5 +58,8 @@ case ${1:-} in
     rev < ztp/hci/apps/waas.yaml | oc apply -f -
     n=$(ls ztp/waas/users/*.yaml | wc -l); wb() { [ "$(oc get pods -A -o json | jq '[.items[] | select(.metadata.namespace | startswith("ws-")) | select(.metadata.name == "workbench-0" and all(.status.containerStatuses[]?; .ready) and .status.phase == "Running")] | length')" -ge "$n" ]; }
     until_ok "$n workbenches running" 1500 wb ;;
-  *) sed -n '5,10p' "$0"; exit 2 ;;
+  troubleshooter)
+    dsc || die "OpenShift AI is not Ready: scripts/hci-day2.sh gitops first"
+    CREDS_ROOT=$CREDS ztp/demos/hub-troubleshooter/run-single.sh $C ;;
+  *) sed -n '6,11p' "$0"; exit 2 ;;
 esac

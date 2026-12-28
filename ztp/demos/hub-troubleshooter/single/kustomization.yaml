@@ -1,0 +1,12 @@
+# The troubleshooter on the cluster it reads, without a hub and without ACM (hci-cluster): the same app and Deployment as app/, other settings.
+# Applied by ../run-single.sh, which creates the secrets and replaces OAUTH_PROXY_IMAGE and the @...@.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: hub-troubleshooter
+resources:
+  - ../app/app.yaml
+configMapGenerator:
+  - name: hub-troubleshooter-app
+    files: [../app/app.py]
+patches:
+  - path: deployment.yaml

@@ -39,5 +39,7 @@ echo "== 5. Cards, models, workspaces"
 for m in qwen3-14b qwen3-4b; do [ "$(o -n gpu-models get inferenceservice $m -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ] && done_ "model $m" || next "no model $m" "$D models"; done
 want=$(ls "$R"/ztp/waas/users/*.yaml | wc -l); have=$(o get pods -A --field-selector=status.phase=Running -o json | jq '[.items[] | select((.metadata.namespace | startswith("ws-")) and .metadata.name == "workbench-0")] | length')
 [ "${have:-0}" -ge "$want" ] && done_ "$have workspaces" || next "${have:-0} workspaces of $want" "$D workspaces"
+echo "== 6. Troubleshooter"
+[ "$(o -n hub-troubleshooter get deploy hub-troubleshooter -o jsonpath='{.status.readyReplicas}')" -ge 1 ] 2>/dev/null && done_ "troubleshooter" || next "no troubleshooter" "$D troubleshooter"
 
-echo "COMPLETE: the base. By hand after it, not checked here: RAG and model serving, the troubleshooter (to adapt), the stop of one host (docs/18, steps 7 and 8)"
+echo "COMPLETE: the base. By hand after it, not checked here: RAG and model serving, the stop of one host (docs/18, steps 7 and 8)"

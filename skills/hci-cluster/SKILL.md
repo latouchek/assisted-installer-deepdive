@@ -42,7 +42,7 @@ flowchart LR
   X -->|COMPLETE| P[Delete leftover pods, report]
 ```
 
-A long command that is lost with the session: `scripts/detached.sh`, then its `--status`. Order that matters: wipe, DNS, `ai-pod.sh up` (always the latest), `preflight.sh` at 0 KO, installation, storage, Argo CD, logins, cards, models, workspaces.
+A long command that is lost with the session: `scripts/detached.sh`, then its `--status`. Order that matters: wipe, DNS, `ai-pod.sh up` (always the latest), `preflight.sh` at 0 KO, installation, storage, Argo CD, logins, cards, models, workspaces, troubleshooter.
 
 ## Loop: stop one node
 
@@ -71,6 +71,7 @@ A model comes back about 5 to 10 min after its node: vLLM loads it again. That i
 | storage or registry not ready | `scripts/day2.sh hci-cluster` |
 | Argo CD, logins, cards, models, workspaces | `scripts/hci-day2.sh gitops`, `logins`, `gpu`, `models`, `workspaces` |
 | change what Argo CD applies | `ztp/hci/`, on a branch |
+| install or update the troubleshooter | `scripts/hci-day2.sh troubleshooter`; ask it: `ztp/demos/hub-troubleshooter/ask.sh hci-cluster "question"` (`KUBE_DIR=/opt/assisted-installer-deepdive/kube`) |
 | delete leftover pods | `ztp/scripts/clean-leftover-pods.sh hci-cluster` |
 
 ## What to know
@@ -84,4 +85,6 @@ A model comes back about 5 to 10 min after its node: vLLM loads it again. That i
 - The API says `bootstrap.ign was not found`: the Assisted Installer was still downloading `openshift-install` from an address of Quay that does not
   answer. `ai-pod.sh up` avoids those addresses; then `destroy-cluster.sh hci-cluster` (ask) and install again.
 - Argo CD never deletes an operator here (`prune: false`); a workspace is deleted when its file leaves `ztp/waas/users/`.
-- Not ready yet: the troubleshooter (it needs ACM), RAG and model serving on this cluster. Do not improvise them: say so.
+- The troubleshooter answers wrong: correct the fact its tool gives (`app/app.py`, then `test_actions.py`), not its prompt. A project that calls a model uses its Route:
+  the NetworkPolicy of OpenShift AI blocks its Service.
+- Not ready yet: RAG and model serving on this cluster. Do not improvise them: say so.

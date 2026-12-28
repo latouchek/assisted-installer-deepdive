@@ -153,4 +153,53 @@ t=app.gpu_metrics(); check('the tool gives both, the one in use first',t.index("
 app.urllib.request.urlopen=o
 app.kget=lambda path,params=None,raw=False,**k: "line "+params["container"] if raw else {"spec":{"containers":[{"name":"main"}],"initContainers":[{"name":"init"}]}}
 r=app.pod_logs("t","p","guess"); check('wrong container name: the names and the log',"the containers are: main, init" in r and "line main" in r); check('init container allowed',"line init" in app.pod_logs("t","p","init"))
+# a single cluster, no ACM: another process, the mode is read at the start
+import subprocess
+T1=r"""
+import os,sys,re,json; sys.dont_write_bytecode=True; sys.path.insert(0,sys.argv[1]); import app
+def P(n,ready,ns="t",**l): return {"metadata":{"name":n,"namespace":ns,"labels":l},"spec":{"nodeName":"x-node0"},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True" if ready else "False"}],"containerStatuses":[{"name":"c","ready":ready,"state":{"running":{"startedAt":"2026-12-01T00:00:00Z"}}}]}}
+asked=[]
+def kget(path,params=None,**k):
+    asked.append(path)
+    if path.endswith('/cephclusters'): return {"items":[{"metadata":{"name":"c","namespace":"openshift-storage"},"status":{"phase":"Ready","ceph":{"health":app.H,"details":{"OSD_DOWN":{"severity":"HEALTH_WARN","message":"1 osds down"}},"capacity":{"bytesUsed":1,"bytesTotal":4}}}}]}
+    if path.endswith('/persistentvolumeclaims'): return {"items":[{"metadata":{"name":"v","namespace":"t"},"status":{"phase":"Pending"}}]}
+    if 'noobaa' in str(params): return {"items":[P("c0",app.S3),P("c1",False)]}
+    if path.endswith('openshift-storage/pods'): return {"items":[{"metadata":{},"spec":{"nodeName":"n1"},"status":{"phase":"Pending"}}]}
+    return {"items":[]} if not path.endswith('/cluster') else {"status":{}}
+app.kget=kget; names=[t["function"]["name"] for t in app.TOOLS]; everything=json.dumps(app.TOOLS+app.ACTION_TOOLS)+app.system_prompt()+app.CHECK_PROMPT+app.PAGE
+assert 'storage_status' in names and not {'fleet','acm_status'}&set(names)|{'fleet','acm_status'}&set(app.FUNCS), 'tools'
+assert not re.search(r'spoke|fleet|managed cluster|the hub', everything), re.search(r'.{60}(spoke|fleet|managed cluster|the hub).{40}', everything)
+assert all('cluster' not in t["function"]["parameters"]["properties"] for t in app.TOOLS+app.ACTION_TOOLS), 'cluster argument'
+app.S3=False; app.H='HEALTH_WARN'; t=app.run_tool('storage_status',{}); assert 'OSD_DOWN' in t and 'PROBLEM' in t and 'n1 NOT READY' in t and 't/v Pending' in t and '0 of 2 serves  <-- PROBLEM' in t, t
+app.S3=True
+app.H='HEALTH_OK'; t=app.run_tool('storage_status',{}); assert 'PROBLEM' not in t and 'muted' in t, t
+E=lambda n:{"type":"Warning","reason":"Unhealthy","lastTimestamp":app.datetime.datetime.now(app.datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),"involvedObject":{"kind":"Pod","namespace":"t","name":n},"message":"probe"}
+def ev(path,params=None,**k): return {"items":[E("ok"),E("ko"),E("gone")] if path.endswith("events") else [P("ok",True),P("ko",False)]}
+def ev2(path,params=None,**k):
+    if '/nodes/' in path: return {"status":{"conditions":[{"type":"Ready","status":"True"}]}}
+    old=dict(E("h")); old["involvedObject"]={"kind":"HorizontalPodAutoscaler","namespace":"t","name":"old"}; old["lastTimestamp"]=(app.datetime.datetime.now(app.datetime.timezone.utc)-app.datetime.timedelta(minutes=9)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    new=dict(E("h")); new["involvedObject"]={"kind":"HorizontalPodAutoscaler","namespace":"t","name":"new"}; nd=dict(E("n")); nd["involvedObject"]={"kind":"Node","name":"n"}
+    return {"items":[nd,new,old] if path.endswith("events") else []}
+app.kget=ev2; t=app.warning_events(current_only=True); assert '/new ' in t and '/old ' not in t and 'Node/n ' not in t and '2 older' in t, t
+app.kget=ev; t=app.warning_events(); assert '[now: works]' in t and '[now: gone]' in t and '[now: PROBLEM' in t, t
+t=app.warning_events(current_only=True); assert 't/Pod/ko' in t and 't/Pod/ok' not in t and '2 older' in t, t
+assert app.pod_problem(P("noobaa-core-1",False,"openshift-storage")) is None and app.pod_problem(P("noobaa-core-1",False))
+def nodes(ceph,ready=3):
+    N=[{"metadata":{"name":f"x-node{i}"},"status":{"conditions":[{"type":"Ready","status":"True" if i<ready else "False"}]}} for i in range(3)]
+    def g(path,params=None,**k):
+        if path.endswith('/nodes'): return {"items":N}
+        if path.endswith('openshift-etcd/pods'): return {"items":[P(f"etcd{i}",True) for i in range(3)]}
+        if path.endswith('cephclusters'): return {"items":[{"status":{"ceph":{"health":ceph}}}]}
+        if path.endswith('/pods'): return {"items":[P("m",True,**{"serving.kserve.io/inferenceservice":"m1"})] if "node0" in params["fieldSelector"] else []}
+        return {"items":[]}
+    app.kget=g; return app.run_tool("node_stop_check",{"node":"node 0"})
+t=nodes("HEALTH_OK"); assert t.startswith("YES") and "x-node0: models m1" in t and "node1" not in t, t
+assert nodes("HEALTH_WARN").startswith("NO") and nodes("HEALTH_OK",2).startswith("NO")
+app.kget=kget; app.insights(); app.find_fixes(); assert not any('open-cluster-management' in a for a in asked), 'ACM asked'
+b={"model":"m1"}; q=[app.of_model(x,b) for x in list(app.GPU_NOW.values())]
+assert all(('exported_pod=~"m1-predictor-.*"' in x) != ('job="m1-metrics"' in x) for x in q), q
+assert app.run_tool('fleet',{}).startswith('Unknown') and [x for x,_ in app.HEALTH_CHECK].count('storage_status')==1
+"""
+r=subprocess.run([sys.executable,'-c',T1,os.path.dirname(os.path.abspath(app.__file__))],env=dict(os.environ,SINGLE_CLUSTER='true',HUB_NAME='one'),capture_output=True,text=True)
+check('single cluster: no ACM, no spoke, storage, one GPU per model '+r.stderr[-600:],r.returncode==0)
 print(n,'checks')

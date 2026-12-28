@@ -19,6 +19,9 @@ Environment:
   HUB_NAME (hub-cluster), PORT (8088), BIND (127.0.0.1: only the oauth-proxy of the pod reaches the app)
   CLUSTER_PROXY                       the Route of the cluster-proxy of ACM on the hub: <url>/<cluster>/api/... reaches the API
                                       of a managed cluster with the token of its ManagedServiceAccount hub-troubleshooter
+  SINGLE_CLUSTER                      "true": no hub and no ACM, the app runs on the cluster it reads (single/, hci-cluster): no fleet, one tool
+                                      more for the storage, both models and their GPUs in HUB_NAME. EXTRA_CA_FILE: a second CA for its services
+  LLM_BACKUP_WHERE                    where the last model runs (default: the hub)
   THANOS_URL, MODEL_NAMESPACE         the Thanos querier of the hub (GPU panel, tool gpu_metrics), the project of the models
   LLM_PRIMARY_THANOS_URL              the one of the cluster of the first model (default: its Route in the domain of LLM_PRIMARY_URL),
                                       read with the token of the ManagedServiceAccount (hub/spoke-monitoring.yaml)
@@ -52,6 +55,7 @@ HUB_TOKEN_FILE = os.environ.get("HUB_TOKEN_FILE", "/var/run/hub/token")
 ACTIONS_TOKEN_FILE = os.environ.get("ACTIONS_TOKEN_FILE", "/var/run/hub-actions/token")
 HUB_CA_FILE = os.environ.get("HUB_CA_FILE", "/etc/hub-api-ca/hub-api-ca.crt")
 HUB_NAME = os.environ.get("HUB_NAME", "hub-cluster")
+SINGLE = os.environ.get("SINGLE_CLUSTER") == "true"
 CLUSTER_PROXY = os.environ.get("CLUSTER_PROXY", "https://cluster-proxy-user.apps.hub-cluster.lab.test").rstrip("/")
 THANOS_URL = os.environ.get("THANOS_URL", "https://thanos-querier-openshift-monitoring.apps.hub-cluster.lab.test").rstrip("/")
 MODEL_NAMESPACE = os.environ.get("MODEL_NAMESPACE", "gpu-models")
@@ -62,6 +66,8 @@ MAX_TOOL_CHARS = 6000     # each tool result (the model has 16,384 tokens of con
 MAX_CONTEXT_CHARS = 36000 # whole conversation sent to the model (~10k tokens), older tool results trimmed first
 
 HUB_CTX = ssl.create_default_context(cafile=HUB_CA_FILE) if os.path.exists(HUB_CA_FILE) else ssl.create_default_context()
+if os.environ.get("EXTRA_CA_FILE"):
+    HUB_CTX.load_verify_locations(cafile=os.environ["EXTRA_CA_FILE"])
 LLM_CTX = ssl.create_default_context(cafile=os.environ["OPENAI_CA_FILE"]) if os.environ.get("OPENAI_CA_FILE") else ssl.create_default_context()
 
 
@@ -88,7 +94,7 @@ def make_backends():
                     "timeout": 60,
                     "thanos": os.environ.get("LLM_PRIMARY_THANOS_URL") or "https://thanos-querier-openshift-monitoring."
                     + (urllib.parse.urlparse(url).hostname or "").partition(".")[2]})
-    out.append({"url": LLM_URL, "model": MODEL, "key": llm_key, "ctx": LLM_CTX, "where": "the hub", "extra": {}, "timeout": 300, "thanos": THANOS_URL})
+    out.append({"url": LLM_URL, "model": MODEL, "key": llm_key, "ctx": LLM_CTX, "where": os.environ.get("LLM_BACKUP_WHERE", "the hub"), "extra": {}, "timeout": 300, "thanos": THANOS_URL})
     return out
 
 
@@ -165,6 +171,13 @@ def kget(path, params=None, raw=False, timeout=20):
                 continue
             raise
     return data.decode(errors="replace") if raw else json.loads(data)
+
+
+def managed_clusters(available=False):
+    """The names of the clusters of ACM but the hub; none without ACM."""
+    return [] if SINGLE else [c["metadata"]["name"] for c in items("/apis/cluster.open-cluster-management.io/v1/managedclusters")
+                              if (c["metadata"].get("labels") or {}).get("local-cluster") != "true"
+                              and (not available or cond(c, "ManagedClusterConditionAvailable")[0] == "True")]
 
 
 def items(path, params=None):
@@ -290,6 +303,8 @@ def pod_problem(p):
             return (f"restarted {cs['restartCount']} times, the last {age(last['finishedAt'])} ago ({cs['name']}, "
                     f"exit {last.get('reason', '?')} {last.get('exitCode', '')})")
         if not cs.get("ready") and (cs.get("state") or {}).get("running"):
+            if p["metadata"].get("namespace") == "openshift-storage" and name.startswith("noobaa-core-"):
+                continue                              # two copies, one waits for the lease of the other: storage_status counts them
             return f"running but not ready ({cs['name']})"
     return None
 
@@ -335,12 +350,34 @@ def problem_pods(namespace=""):
     return head + ("\n" + "\n".join(rows[:30]) if rows else "") + ("\n(first 30 shown)" if len(rows) > 30 else "")
 
 
-def warning_events(namespace="", limit=20, minutes=60):
+def now_state(io, pods):
+    """What became of the object of an event (pod, node, model): "" for another kind or when nobody knows."""
+    path = {"Node": f"/api/v1/nodes/{io.get('name')}",
+            "InferenceService": f"/apis/serving.kserve.io/v1beta1/namespaces/{io.get('namespace')}/inferenceservices/{io.get('name')}"}.get(io.get("kind"))
+    if path:
+        try:
+            return "works" if cond(kget(path), "Ready")[0] == "True" else "PROBLEM: not Ready"
+        except urllib.error.HTTPError as e:
+            return "gone" if e.code == 404 else ""
+        except Exception:
+            return ""
+    if io.get("kind") != "Pod" or pods is None:
+        return ""
+    p = pods.get((io.get("namespace"), io.get("name")))
+    why = p and pod_problem(p)
+    return "gone" if p is None else f"PROBLEM: {short(why, 80)}" if why else "works" if pod_ready(p) or (p.get("status") or {}).get("phase") == "Succeeded" else "not ready yet"
+
+
+def warning_events(namespace="", limit=20, minutes=60, current_only=False):
     evs = items(ns_path(namespace, "events"), {"fieldSelector": "type=Warning", "limit": "500"})
     def ts(e):
         return e.get("lastTimestamp") or e.get("eventTime") or (e.get("metadata") or {}).get("creationTimestamp") or ""
     evs.sort(key=ts, reverse=True)
-    seen, rows = set(), []
+    seen, rows, over = set(), [], 0
+    try:
+        pods = {(p["metadata"].get("namespace"), p["metadata"]["name"]): p for p in items(ns_path(namespace, "pods"))}
+    except Exception:
+        pods = None                                   # the state now is a help, the events are the answer
     for e in evs:
         if ts(e) and not recent(ts(e), int(minutes) * 60):
             break                                     # sorted: the rest is older
@@ -349,11 +386,17 @@ def warning_events(namespace="", limit=20, minutes=60):
         if key in seen:
             continue
         seen.add(key)
-        rows.append(f"{age(ts(e))} ago {io.get('namespace', '-')}/{io.get('kind')}/{io.get('name')} {e.get('reason')} "
+        state = now_state(io, pods)
+        # nobody tells the state of an autoscaler, a volume...: what still fails says it again within minutes
+        if current_only and (state in ("works", "gone") or not state and ts(e) and not recent(ts(e), 300)):
+            over += 1
+            continue
+        rows.append((f"[now: {state}] " if state else "") + f"{age(ts(e))} ago {io.get('namespace', '-')}/{io.get('kind')}/{io.get('name')} {e.get('reason')} "
                     f"(x{e.get('count') or 1}): {short(e.get('message', ''), 200)}")
         if len(rows) >= int(limit):
             break
-    return ("\n".join(rows) or "No warning event") + f" (last {minutes} min" + (f", {namespace}" if namespace else "") + \
+    return ("\n".join(rows) or ("No warning about something that still fails" if current_only else "No warning event")) \
+        + (f"\n{over} older warning(s) left out: what they are about works now, no longer exists, or has been silent for 5 min" if over else "") + f" (last {minutes} min" + (f", {namespace}" if namespace else "") + \
         "; events are history: check the current state of an object before calling it a problem)"
 
 
@@ -513,8 +556,7 @@ def insights():
     """The recommendations of OpenShift Insights that each cluster already holds (its InsightsOperator). Nothing is sent or
     asked to Red Hat from here. No report is not a good report: it is said in so many words. Always every cluster: with a
     choice, the model read the hub only and answered for all."""
-    names = [HUB_NAME] + [c["metadata"]["name"] for c in items("/apis/cluster.open-cluster-management.io/v1/managedclusters")
-                          if (c["metadata"].get("labels") or {}).get("local-cluster") != "true"]
+    names = [HUB_NAME] + managed_clusters()
     out = []
     for name in names:
         CTX.cluster = name
@@ -577,6 +619,63 @@ def acm_status():
     out.append(f"Policies: {len(roots)} root policies, not compliant: {len(nc)}")
     out += nc[:25]
     return "\n".join(out) or "ACM is not installed on this hub"
+
+
+def storage_status():
+    """OpenShift Data Foundation: Ceph, the S3 gateway, the disks by node, the volumes that wait."""
+    out = []
+    for c in items("/apis/ceph.rook.io/v1/cephclusters"):
+        st = c.get("status") or {}
+        ceph = st.get("ceph") or {}
+        cap, ok = ceph.get("capacity") or {}, ceph.get("health") == "HEALTH_OK"
+        used = f", {100 * cap['bytesUsed'] / cap['bytesTotal']:.0f} % of {cap['bytesTotal'] / 2**30:.0f} GiB raw used" if cap.get("bytesTotal") else ""
+        out.append(f"Ceph {c['metadata']['name']}: {ceph.get('health', '?')}, phase {st.get('phase')}{used}, read {age(ceph.get('lastChecked'))} ago")
+        for k, v in (ceph.get("details") or {}).items():
+            out.append(f"  {k} {v.get('severity', '')}: {short(v.get('message', ''), 200)}" + (" (muted by the operator: not a problem)" if ok else "  <-- PROBLEM"))
+        osds = items(f"/api/v1/namespaces/{c['metadata']['namespace']}/pods", {"labelSelector": "app=rook-ceph-osd"})
+        out.append("  disks (OSD): " + (", ".join(f"{(o['spec'].get('nodeName') or 'no node')} {'ready' if pod_ready(o) else 'NOT READY'}" for o in osds) or "none"))
+        cores = items(f"/api/v1/namespaces/{c['metadata']['namespace']}/pods", {"labelSelector": "noobaa-core=noobaa"})
+        n = sum(1 for x in cores if pod_ready(x))
+        if cores:
+            out.append(f"  S3 core: {n} of {len(cores)} serves" + (", the other waits to replace it (normal)" if n else "  <-- PROBLEM"))
+    for path, kind in (("/apis/ocs.openshift.io/v1/storageclusters", "StorageCluster"), ("/apis/noobaa.io/v1alpha1/noobaas", "S3 gateway (NooBaa)")):
+        for x in items(path):
+            out.append(f"{kind} {x['metadata']['name']}: {(x.get('status') or {}).get('phase')}")
+    pvcs = items("/api/v1/persistentvolumeclaims")
+    wait = [f"{p['metadata']['namespace']}/{p['metadata']['name']} {p['status'].get('phase')}" for p in pvcs if p["status"].get("phase") != "Bound"]
+    out.append(f"Volumes (PVC): {len(pvcs)}, not bound: {', '.join(wait[:10]) or 'none'}")
+    return "\n".join(out)
+
+
+def node_stop_check(node=""):
+    """May one node be stopped now, and what stops with it. The same conditions as scripts/hci-stop-test.sh: decided here, not by the model."""
+    nodes, no = items("/api/v1/nodes"), []
+    names = [n["metadata"]["name"] for n in nodes]
+    digits = re.findall(r"\d+", str(node))
+    pick = [n for n in names if n == node] or [n for n in names if digits and re.search(rf"\D{digits[-1]}$", n)]
+    down = [n["metadata"]["name"] for n in nodes if cond(n, "Ready")[0] != "True"]
+    if down:
+        no.append(f"not Ready: {', '.join(down)}")
+    etcd = [p for p in items("/api/v1/namespaces/openshift-etcd/pods", {"labelSelector": "app=etcd"})]
+    if sum(1 for p in etcd if pod_ready(p)) < len(nodes):
+        no.append(f"etcd: {sum(1 for p in etcd if pod_ready(p))} of {len(nodes)} members ready")
+    health = [((c.get("status") or {}).get("ceph") or {}).get("health", "?") for c in items("/apis/ceph.rook.io/v1/cephclusters")]
+    no += [f"Ceph is {h}: a disk is missing or its copies are not complete" for h in health if h != "HEALTH_OK"]
+    bad = [c["metadata"]["name"] for c in items("/apis/config.openshift.io/v1/clusteroperators") if co_unhealthy(c)]
+    if bad:
+        no.append(f"ClusterOperators not settled: {', '.join(bad)}")
+    out = ["NO, do not stop any node now: " + "; ".join(no) if no else
+           f"YES, ONE node of {len(names)} may be stopped now, cleanly: all nodes Ready, etcd complete, Ceph HEALTH_OK, ClusterOperators healthy. "
+           "Before a second one: wait until the first is back and this check says YES again"]
+    if node and len(pick) != 1:
+        out.append(f"No single node matches {node!r}; the nodes are: {', '.join(names)}")
+    for n in pick if len(pick) == 1 else names:
+        pods = items("/api/v1/pods", {"fieldSelector": f"spec.nodeName={n},status.phase=Running"})
+        models = sorted({(p["metadata"].get("labels") or {}).get("serving.kserve.io/inferenceservice") for p in pods} - {None})
+        books = sorted(p["metadata"]["namespace"] for p in pods if "notebook-name" in (p["metadata"].get("labels") or {}))
+        out.append(f"Stops with {n}: models {', '.join(models) or 'none'} (their GPU is there: no other node can take them)" if models else f"Stops with {n}: no model")
+        out[-1] += f"; workbenches of {', '.join(books)}" if books else "; no workbench"
+    return "\n".join(out)
 
 
 def argocd_apps():
@@ -720,6 +819,7 @@ def prom(query, minutes=None, points=90, b=None):
         end = time.time()
         params.update(start=f"{end - minutes * 60:.0f}", end=f"{end:.0f}", step=str(max(15, int(minutes * 60 / points))))
         path = "/api/v1/query_range"
+    hub = hub or SINGLE
     token = read_key(HUB_TOKEN_FILE) if hub else spoke_token(b["where"])
     req = urllib.request.Request(b["thanos"] + path + "?" + urllib.parse.urlencode(params),
                                  headers={"Authorization": "Bearer " + token})
@@ -742,19 +842,30 @@ GPU_NOW = dict(GPU_SERIES, capacity="max(DCGM_FI_DEV_FB_CAPACITY_BYTES) / 2^30",
                sm="max(DCGM_FI_DEV_SM_CLOCK_HERTZ) / 1e6", replays="sum(DCGM_FI_DEV_PCIE_REPLAY_TOTAL)")
 
 
+def of_model(query, b):
+    """In a single cluster every GPU and every vLLM answer: keep those of the pod of this model."""
+    if not SINGLE:
+        return query
+    query = query.replace("{" + VLLM + "}", "{" + VLLM + f',job="{b["model"]}-metrics"' + "}")
+    return re.sub(r"(DCGM_\w+)", rf'\1{{exported_namespace="{MODEL_NAMESPACE}",exported_pod=~"{b["model"]}-predictor-.*"}}', query)
+
+
 def gpu_data(minutes=15, b=None):
     b = b or in_use()
     out = {"series": {}, "now": {}, "gpu": "", "where": b["where"], "model": b["model"], "backup": b is not BACKENDS[0]}
     for k, q in GPU_SERIES.items():
-        res = prom(q, minutes, b=b)
+        res = prom(of_model(q, b), minutes, b=b)
         out["series"][k] = [[float(t), float(v)] for t, v in (res[0]["values"] if res else [])]
     for k, q in GPU_NOW.items():
-        res = prom(q, b=b)
+        res = prom(of_model(q, b), b=b)
         out["now"][k] = float(res[0]["value"][1]) if res else None
-    lab = prom("DCGM_FI_DEV_GPU_UTIL_RATIO", b=b)
+    lab = prom(of_model("DCGM_FI_DEV_GPU_UTIL_RATIO", b), b=b)
     if lab:
         m = lab[0]["metric"]
-        out["gpu"] = f"{m.get('modelName', 'GPU')} - PCI {m.get('pci_bus_id', '?')[-7:]}"
+        out["gpu"] = f"{m.get('modelName', 'GPU')} - PCI {m.get('pci_bus_id', '?')[-7:]}" + (f" - {m.get('hostname', '?')}" if SINGLE else "")
+    if SINGLE and out["now"]["running"] is None:       # Prometheus does not read vLLM here: the samples of the app do
+        live = live_data(minutes, b)["now"]
+        out["now"].update({k: live.get(k) for k in ("running", "waiting", "kv", "tokens")})
     return out
 
 
@@ -953,7 +1064,7 @@ def prepare(action, cluster, namespace="", name="", reason=""):
                  effect=f"Its {owner['kind']} {owner['name']} creates a new pod. " + (
                      f"{n} other ready pod(s) serve meanwhile." if n else "No other ready pod: its service stops until the new pod is ready."),
                  commands=[f"oc -n {namespace} delete pod {name}"])
-        if namespace == MODEL_NAMESPACE and (target() or "the hub") == BACKENDS[0]["where"]:
+        if namespace == MODEL_NAMESPACE and (name.startswith(BACKENDS[0]["model"] + "-") if SINGLE else (target() or "the hub") == BACKENDS[0]["where"]):
             d["effect"] += " This is the project of the model of this chat: " + (
                 "the backup model answers until it is loaded again (minutes)." if len(BACKENDS) > 1 else "no answer until it is loaded again (minutes).")
     elif action == "refresh_argocd_app":
@@ -1101,9 +1212,7 @@ def find_fixes(cluster=""):
     if cluster:
         names = [HUB_NAME if cluster in HUB_ALIASES else cluster]
     else:
-        names = [HUB_NAME] + [c["metadata"]["name"] for c in items("/apis/cluster.open-cluster-management.io/v1/managedclusters")
-                              if (c["metadata"].get("labels") or {}).get("local-cluster") != "true"
-                              and cond(c, "ManagedClusterConditionAvailable")[0] == "True"]
+        names = [HUB_NAME] + managed_clusters(available=True)
     for c in names:
         if c == HUB_NAME:
             attempt("Argo CD", lambda: prepare("reload_argocd_schema", "", reason="Applications are Unknown: Argo CD keeps an API schema read while the cluster was booting"))
@@ -1213,6 +1322,18 @@ for _t in TOOLS:
     if _t["function"]["name"] in CLUSTER_TOOLS:
         _t["function"]["parameters"]["properties"]["cluster"] = {
             "type": "string", "description": f"the cluster: {HUB_NAME} (default, the hub) or a managed cluster such as spoke03 (see fleet)"}
+if SINGLE:                                             # no ACM, no other cluster: nothing to choose, nothing to mention
+    TOOLS = [t for t in TOOLS if t["function"]["name"] not in ("acm_status", "fleet")]
+    TOOLS.append(fn("storage_status", "Storage of the cluster (OpenShift Data Foundation): health of Ceph and its warnings, disks per node, S3 gateway, "
+                    "space used, volumes not bound. Call it for a volume, a slow or read-only disk, or after a node stopped."))
+    TOOLS.append(fn("node_stop_check", "Whether a node (or its host) may be stopped, rebooted or updated now, and which models and workbenches stop with it. "
+                    "Always call it for such a question: its first word, YES or NO, is the answer to give.",
+                    {"node": {"type": "string", "description": "name or number of the node; empty for all"}}))
+    for _t in TOOLS:
+        _t["function"]["parameters"]["properties"].pop("cluster", None)
+        for _a, _b in (("Overall state of the hub", "Overall state of the cluster"), ("the configuration of each cluster", "the configuration of the cluster"),
+                       (" Gives every cluster.", ""), ("(the one in use, then the other: spoke04 and the hub)", "(the one in use, then the other)")):
+            _t["function"]["description"] = _t["function"]["description"].replace(_a, _b)
 ACTION_TOOLS = [
     fn("known_fixes", "Find the problems that have a known fix (leftover pods, Argo CD Unknown after a reboot, OpenShift AI module stuck) and "
        "show each fix to the operator for approval. Use it when asked what can be fixed or cleaned up; not for a request about one given resource.",
@@ -1224,11 +1345,18 @@ ACTION_TOOLS = [
         "namespace": {"type": "string"}, "name": {"type": "string", "description": "name of the pod, or a part that only this pod has; exact name of the Application"},
         "reason": {"type": "string", "description": "the evidence, in one sentence"}}, ["action", "reason"]),
 ]
+if SINGLE:
+    for _t in ACTION_TOOLS:
+        _t["function"]["parameters"]["properties"].pop("cluster")
+        _t["function"]["description"] = _t["function"]["description"].replace(" of the hub", "")
 FUNCS = {"cluster_overview": cluster_overview, "cluster_operators": cluster_operators, "problem_pods": problem_pods,
          "warning_events": warning_events, "find_pods": find_pods, "pod_details": pod_details, "pod_logs": pod_logs, "workloads": workloads,
          "machine_config_pools": machine_config_pools, "operators": operators, "acm_status": acm_status,
          "argocd_apps": argocd_apps, "model_serving": model_serving, "fleet": fleet, "insights": insights, "gpu_metrics": gpu_metrics,
          "known_fixes": known_fixes, "propose_action": propose_action}
+if SINGLE:
+    FUNCS.update(storage_status=storage_status, node_stop_check=node_stop_check)
+    del FUNCS["acm_status"], FUNCS["fleet"]
 
 
 def run_tool(name, args):
@@ -1241,7 +1369,7 @@ def run_tool(name, args):
         allowed = f.__code__.co_varnames[:f.__code__.co_argcount]
         res = f(**{k: v for k, v in args.items() if k in allowed and v not in (None, "")})
     except urllib.error.HTTPError as e:
-        res = f"Error {e.code} from the API of the hub: {short(e.read().decode(errors='replace'), 300)}"
+        res = f"Error {e.code} from the API of {HUB_NAME if SINGLE else "the hub"}: {short(e.read().decode(errors='replace'), 300)}"
     except Exception as e:  # a tool error goes back to the model, not to the user as a crash
         res = f"Error: {type(e).__name__}: {short(e, 300)}"
     finally:
@@ -1271,6 +1399,18 @@ Rules:
   request is too vague to choose a tool.
 - Be concise. Findings first, then the likely cause, then the next steps."""
 
+if SINGLE:
+    SYSTEM = f"""You are the troubleshooting assistant of the OpenShift cluster "{HUB_NAME}": three nodes, one VM on each of three hosts, every
+node being control plane and worker. It runs OpenShift Data Foundation (Ceph on one disk per node, S3), OpenShift GitOps (Argo CD), OpenShift AI and the
+GPU operator: the two models of this chat each run on the GPU of their node and cannot move to another node. There is no ACM and no other cluster.
+You run on this cluster and you have read-only tools on its API; storage_status shows Ceph, node_stop_check tells whether a node may be stopped, gpu_metrics the GPUs, insights the known problems Red Hat found.
+Rules:
+- Call tools to get facts before you answer; never invent names, versions, numbers or messages.
+- Two of the three nodes keep etcd and Ceph alive. When a node is NotReady or Ceph is not HEALTH_OK, say first: do not stop or restart another node.
+  Otherwise do not advise against it on your own: node_stop_check decides.
+  Pods and Ceph warnings that come from a stopped node are its consequences, not separate problems.
+""" + SYSTEM[SYSTEM.index("- Name the resources"):]
+
 RULE_READ_ONLY = """- You cannot change anything: suggest oc commands for the administrator, read-only ones first, then the fix, and say when a fix is risky."""
 RULE_ACTIONS = """- You never change anything yourself. When the facts show a problem that known_fixes or propose_action covers, call the tool:
   the operator sees the action with an Approve button. Diagnose first, propose only what the evidence supports, one time.
@@ -1298,9 +1438,18 @@ configuration, up to 2 h old: list its recommendations under Problems with their
 Degraded; a cluster with NO REPORT was not analysed, say it in one line. If everything is healthy,
 say so in two sentences, and mention the leftovers to clean up if any."""
 
-HEALTH_CHECK = [("cluster_overview", {}), ("cluster_operators", {}), ("problem_pods", {}), ("warning_events", {"limit": 12, "minutes": 30}),
+if SINGLE:
+    CHECK_PROMPT = (CHECK_PROMPT.replace("""collected from the hub just now (fleet gives the managed clusters, gpu_metrics the GPUs of the
+models). Write a short health report of the hub and of its fleet""", """collected from the cluster just now (storage_status gives Ceph, gpu_metrics the GPUs of the
+models). Write a short health report of the cluster""")
+                    .replace("in one line for the hub, and one line per managed cluster: Healthy", "in one line: Healthy").replace("nodes, pods, ACM, Argo CD,", "nodes, pods, Ceph, Argo CD,")
+                    .replace("make the hub Degraded", "make the cluster Degraded"))
+
+HEALTH_CHECK = [("cluster_overview", {}), ("cluster_operators", {}), ("problem_pods", {}), ("warning_events", {"limit": 12, "minutes": 30, "current_only": True}),
                 ("machine_config_pools", {}), ("operators", {}), ("acm_status", {}), ("argocd_apps", {}), ("model_serving", {}),
                 ("fleet", {}), ("insights", {}), ("gpu_metrics", {})]
+if SINGLE:
+    HEALTH_CHECK = [("storage_status", {}) if n == "acm_status" else (n, a) for n, a in HEALTH_CHECK if n != "fleet"]
 
 
 def llm_stream(messages, tools=None, force=""):
@@ -1466,6 +1615,9 @@ def answer(messages, emit, use_tools=True):
     return stats
 
 
+WHOLE = f"the cluster {HUB_NAME}" if SINGLE else "the hub and every available managed cluster"
+
+
 def run(req, emit, user=""):
     CTX.user, CTX.emit, CTX.offers, CTX.models = user, emit, [], []
     history = [{"role": m["role"], "content": str(m["content"])[:3000]} for m in req.get("history") or []
@@ -1476,9 +1628,9 @@ def run(req, emit, user=""):
         res = known_fixes()
         emit({"type": "result", "tool": "known_fixes", "text": res, "seconds": round(time.time() - t, 2)})
         n = len(CTX.offers)
-        emit({"type": "token", "text": (f"I looked at the hub and at every available managed cluster: {n} problem(s) with a known fix. "
+        emit({"type": "token", "text": (f"I looked at {WHOLE}: {n} problem(s) with a known fix. "
               "**Nothing has changed yet**: each action runs only if you approve it." if n else
-              "No problem with a known fix on the hub and on the available managed clusters. A health check says more about their state.")
+              f"No problem with a known fix on {WHOLE}. A health check says more.")
               + ("\n\nNot everything could be checked: open the step above." if "not checked, " in res else "")})
         return {"tokens": 0, "tools": 1, "start": t, "first": time.time() - t}
     if req.get("mode") == "check":
@@ -1856,6 +2008,22 @@ document.getElementById('gpuToggle').onclick = () => {
 window.addEventListener('resize', () => { if (last) render(last); });
 loadLive().then(load); setInterval(load, 15000); setInterval(loadLive, 2000);
 </script></body></html>"""
+
+
+if SINGLE:                                             # every text must be found: a sentence about ACM left in the page would be wrong
+    for _a, _b in (("<title>Hub troubleshooter", "<title>Cluster troubleshooter"), ("<h1>Hub troubleshooter", "<h1>Cluster troubleshooter"),
+                   ("reads HUBNAME and its managed clusters through ACM;", "reads HUBNAME;"), ("running on this spoke", "running on this cluster"),
+                   ("HUBNAME and its spokes through ACM", "HUBNAME"), ("runs on this spoke", "runs on this cluster"),
+                   ("Which cluster of the fleet has a problem?", "Is the storage healthy?"),
+                   ("Diagnose spoke03: operators, nodes and pods", "May I stop a node now?"),
+                   ("Is ACM healthy and are the managed clusters available?", "Are the Argo CD applications in sync?"),
+                   ("know a problem on a cluster?", "know a problem here?"), ("What happened on the hub", "What happened"),
+                   ("of the hub or of a spoke...", "of the cluster..."), ("the OpenShift hub <b>HUBNAME</b> and its managed clusters for you", "the OpenShift cluster <b>HUBNAME</b> for you"),
+                   ("through their APIs (the spokes through ACM)", "through its API"), ("I read their state", "I read its state"),
+                   ("Run a health check of the hub and of its managed clusters", "Run a health check"), ("'hub API '", "'API '")):
+        if _a not in PAGE:
+            raise SystemExit(f"text of the page not found: {_a}")
+        PAGE = PAGE.replace(_a, _b)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
