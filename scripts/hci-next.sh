@@ -41,5 +41,9 @@ want=$(ls "$R"/ztp/waas/users/*.yaml | wc -l); have=$(o get pods -A --field-sele
 [ "${have:-0}" -ge "$want" ] && done_ "$have workspaces" || next "${have:-0} workspaces of $want" "$D workspaces"
 echo "== 6. Troubleshooter"
 [ "$(o -n hub-troubleshooter get deploy hub-troubleshooter -o jsonpath='{.status.readyReplicas}')" -ge 1 ] 2>/dev/null && done_ "troubleshooter" || next "no troubleshooter" "$D troubleshooter"
+echo "== 7. RAG and model serving"
+tested() { o get namespace "$1" -o jsonpath='{.metadata.annotations.lab/tested}' 2>/dev/null; }       # written at the end of the installation, once its questions are answered
+[ -n "$(tested rag-demo)" ] && [ "$(o -n rag-demo get deploy rag-chat -o jsonpath='{.status.readyReplicas}')" -ge 1 ] 2>/dev/null && done_ "RAG" || next "no RAG application, or its test failed" "$D rag"
+[ -n "$(tested model-serving)" ] && done_ "model serving" || next "no model serving, or its pipeline failed" "$D serving"
 
-echo "COMPLETE: the base. By hand after it, not checked here: RAG and model serving, the stop of one host (docs/18, steps 7 and 8)"
+echo "COMPLETE. By hand after it, not checked here: the stop of one node (docs/18, step 8)"

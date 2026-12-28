@@ -54,7 +54,7 @@ Not to be confused with `hci01`, the three-node spoke of ZTP on one host.
 | LVM Storage, NooBaa on spoke03 | ODF: Ceph on the three nodes (block, file, S3) |
 | Three OpenShift AI | One, on day 2: the Assisted Installer refuses it without 2 workers |
 | Models on the hub and on spoke04, relay | Both in the cluster, each on its card by the label `nvidia.com/gpu.product`; no relay |
-| Workspaces, users, RAG, model serving, `lab-admin` | The same manifests |
+| Workspaces, users, RAG, model serving, `lab-admin` | The same manifests; the RAG with a layer of its own, `ztp/hci/rag` |
 | Troubleshooter of the hub and spokes | To adapt: one cluster, no ACM |
 | Several clusters, ZTP | Lost by choice |
 
@@ -68,7 +68,7 @@ Not to be confused with `hci01`, the three-node spoke of ZTP on one host.
 | 4 | Installation with ODF | 3 nodes Ready, operators Available, Ceph `HEALTH_OK` | 50 min measured: 24 of installation, 15 of Ceph, 10 of checks |
 | 5 | Argo CD, then registry, NFD, GPU Operator, OpenShift AI; `lab-admin` | every Application Synced and Healthy, `admin` logs in | 12 min measured, with the GPU operators at the same time |
 | 6 | Models on their card, from the S3 of the cluster | both answer, `nvidia.com/gpu` 1 on nodes 0 and 1 | 14 min measured |
-| 7 | Workspaces and logins, RAG, model serving, troubleshooter | one real question to each application | 30 min |
+| 7 | Workspaces and logins, RAG, model serving, troubleshooter | one real question to each application | 30 min; RAG 12 min and model serving 5 min measured |
 | 8 | Stop node 1, then node 0, one at a time | API and S3 answer, Ceph comes back to `HEALTH_OK` | 40 min |
 
 About 4 to 5 hours from step 2. The times come from the compact cluster of `docs/08-compact-odf-ai.md` (92 min on one host) and from the rebuild of
@@ -82,6 +82,36 @@ volumes) and `node_stop_check` (may a node be stopped, what stops with it: decid
 `https://hub-troubleshooter-hub-troubleshooter.apps.hci-cluster.lab.test`, for administrators. From a shell: `KUBE_DIR=/opt/assisted-installer-deepdive/kube ztp/demos/hub-troubleshooter/ask.sh hci-cluster "question"`.
 Its limit: it runs on the cluster it diagnoses. API down or both models down: use `oc` and the skill. History of the models beyond one hour needs the monitoring of user
 projects, which is not enabled here.
+
+### RAG and model serving
+
+`scripts/hci-day2.sh rag`, then `scripts/hci-day2.sh serving`: one after the other, the script refuses two stages at once. Each one ends with real questions, and `hci-next.sh`
+says `done` only when they were answered (annotation `lab/tested` of the project).
+
+```mermaid
+graph LR
+  U[Browser] --> C[rag-chat] --> O[OGX: file_search] --> D[(pgvector)]
+  C -->|engine by hand| D
+  O --> E[embeddings, on CPU]
+  C --> E
+  O --> R[llm-relay]
+  C --> R -->|https, token| T[Route of the model] --> Q[qwen3-14b, gpu-models]
+```
+
+**RAG** (`ztp/hci/rag`, on top of `ztp/workloads/rag-demo`): `https://rag-chat-rag-demo.apps.hci-cluster.lab.test`, no login. The answers come from the largest model Ready in
+`gpu-models`, found by the script: no server outside, no closed hours. It passes by the Route because the NetworkPolicy of OpenShift AI blocks the Service from another project. The
+reasoning of Qwen3 is off (`/no_think`): it would use up the tokens of the answer. Left out: the legal knowledge base (an hour of indexing, 2 CPU and 4 GiB more). The model stops with its
+card: no answers while that node is stopped. It indexes the guides of `main` on GitHub: run `ztp/scripts/rag-ingest.sh hci-cluster rag-ingest` and `rag-ingest-ogx` after a merge.
+
+**Model serving** (`ztp/demos/model-serving`): a model of Hugging Face, checked, copied, made into an image, served from three sources on CPU.
+
+| Measured on 2026-12-28 | Result |
+| --- | --- |
+| RAG, same question to both engines | 2.4 s (OGX) and 0.9 s (by hand), right answer, with its source |
+| SmolLM2 360M from Hugging Face, bucket, image | Ready in 104, 94, 80 s; the same answer from the three, 1.2 to 1.5 s, 26 to 33 tokens/s |
+
+Not tested on this cluster: the Playground of the dashboard, the notebook of the workbench, documents added by hand. After both, node 0 has 91% of its CPU requested: free it with
+`oc -n model-serving delete inferenceservice -l app.kubernetes.io/part-of=model-serving-demo`.
 
 ### Step 8: results of 2026-12-28
 
@@ -114,6 +144,7 @@ Not in it, asked when the time comes: deleting anything else (other VMs, registr
 | **An AMD card replaces the RTX 3070**: never run here; AMD lists neither OpenShift 5.0 nor the Radeon RX as supported | Found and installed by `hub-gpu.sh`; the model of node 0 then needs vLLM for ROCm. If it fails, node 1 still serves its model. Graph: [16](16-gpu-passthrough.md) |
 | **One host stops**: the cluster goes on, its GPU model does not | The applications already try the other model |
 | **2.5 Gb/s**, and Ceph writes three copies | Enough for models and notebooks; no large copy during a demonstration |
+| **An image pull slows etcd on node 0** (measured 2026-12-28): 130 MB/s on its system disk, where etcd is too; p99 of a write from 0.01 to 1.4 s for about 90 s; controllers lose their lease and restart, a webhook answers 500 | One stage at a time (`hci-day2.sh` refuses two): shorter, not cured. To try, with a cold start of the node: `cache=none` for its disks (today the default, writeback), or a disk of its own for etcd |
 | **.80 is the busiest**: registry, Assisted Installer, node 0, disk 79% full | A check at 90%; the data of Ceph stays under 250 GiB |
 
 ## The NPU of .83 (Strix Halo)

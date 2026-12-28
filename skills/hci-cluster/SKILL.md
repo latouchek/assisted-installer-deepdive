@@ -42,7 +42,7 @@ flowchart LR
   X -->|COMPLETE| P[Delete leftover pods, report]
 ```
 
-A long command that is lost with the session: `scripts/detached.sh`, then its `--status`. Order that matters: wipe, DNS, `ai-pod.sh up` (always the latest), `preflight.sh` at 0 KO, installation, storage, Argo CD, logins, cards, models, workspaces, troubleshooter.
+A long command that is lost with the session: `scripts/detached.sh`, then its `--status`. Order that matters: wipe, DNS, `ai-pod.sh up` (always the latest), `preflight.sh` at 0 KO, installation, storage, Argo CD, logins, cards, models, workspaces, troubleshooter, RAG, model serving.
 
 ## Loop: stop one node
 
@@ -72,6 +72,8 @@ A model comes back about 5 to 10 min after its node: vLLM loads it again. That i
 | Argo CD, logins, cards, models, workspaces | `scripts/hci-day2.sh gitops`, `logins`, `gpu`, `models`, `workspaces` |
 | change what Argo CD applies | `ztp/hci/`, on a branch |
 | install or update the troubleshooter | `scripts/hci-day2.sh troubleshooter`; ask it: `ztp/demos/hub-troubleshooter/ask.sh hci-cluster "question"` (`KUBE_DIR=/opt/assisted-installer-deepdive/kube`) |
+| install or test the RAG chat | `scripts/hci-day2.sh rag`; the questions only: `ztp/hci/rag/run.sh hci-cluster --test` |
+| serve a model of Hugging Face | `scripts/hci-day2.sh serving`; another model: `ztp/demos/model-serving/run.sh hci-cluster model_id=<org/model>` |
 | delete leftover pods | `ztp/scripts/clean-leftover-pods.sh hci-cluster` |
 
 ## What to know
@@ -84,7 +86,8 @@ A model comes back about 5 to 10 min after its node: vLLM loads it again. That i
 - `oc get applications` lists another kind (`app.k8s.io`) and says "No resources found": write `applications.argoproj.io`.
 - The API says `bootstrap.ign was not found`: the Assisted Installer was still downloading `openshift-install` from an address of Quay that does not
   answer. `ai-pod.sh up` avoids those addresses; then `destroy-cluster.sh hci-cluster` (ask) and install again.
+- Many controllers restart at once, `500` from a webhook: an image pull slows etcd on node 0 for a minute or two (`docs/18-compact-three-hosts.md`, Risks). Never two stages at once; look again after 3 min.
+- `hci-next.sh` reads an annotation of the project, written when the questions of RAG or model serving were answered: never write it by hand.
 - Argo CD never deletes an operator here (`prune: false`); a workspace is deleted when its file leaves `ztp/waas/users/`.
 - The troubleshooter answers wrong: correct the fact its tool gives (`app/app.py`, then `test_actions.py`), not its prompt. A project that calls a model uses its Route:
   the NetworkPolicy of OpenShift AI blocks its Service.
-- Not ready yet: RAG and model serving on this cluster. Do not improvise them: say so.

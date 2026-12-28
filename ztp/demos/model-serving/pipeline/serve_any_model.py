@@ -348,7 +348,7 @@ In the dashboard: AI hub > Models > Registry > `{model['name']}` > version `{ver
 
 @dsl.component(base_image=BASE_IMAGE, install_kfp_package=False)
 def deploy_model(model_id: str, commit: str, name: str, source: str, location: str, task: str,
-                 max_model_len: int, cores: str) -> NamedTuple("Deployment", isvc=str, uri=str, url=str,
+                 max_model_len: int, cores: str, omp_bind: str) -> NamedTuple("Deployment", isvc=str, uri=str, url=str,
                                                                ready_seconds=float):
     """One InferenceService (runtime vllm-cpu, RawDeployment, exposed by a Route) for one source; replaces the one
     of a previous run, then waits until it is Ready. Same runtime and arguments for every source."""
@@ -356,6 +356,8 @@ def deploy_model(model_id: str, commit: str, name: str, source: str, location: s
     from collections import namedtuple
 
     import requests
+    from requests.adapters import HTTPAdapter
+    from urllib3.util.retry import Retry
 
     ns = open("/var/run/secrets/kubernetes.io/serviceaccount/namespace").read()
     token = open("/var/run/secrets/kubernetes.io/serviceaccount/token").read()
@@ -365,6 +367,9 @@ def deploy_model(model_id: str, commit: str, name: str, source: str, location: s
     # The launcher of the pipeline server sets a CA bundle in the environment of the step, which requests prefers to
     # session.verify: ignore the environment for the calls to the Kubernetes API (CA of the service account, no proxy)
     k8s.trust_env = False
+    # The API or a webhook of KServe can be away for a moment (a controller that restarts, a busy disk of etcd)
+    k8s.mount("https://", HTTPAdapter(max_retries=Retry(total=8, backoff_factor=1, allowed_methods=None,
+                                                        status_forcelist=[500, 502, 503, 504], raise_on_status=False)))
     base = f"https://kubernetes.default.svc/apis/serving.kserve.io/v1beta1/namespaces/{ns}/inferenceservices"
 
     isvc = f"{name}-{source}"
@@ -404,7 +409,9 @@ def deploy_model(model_id: str, commit: str, name: str, source: str, location: s
             "deploymentStrategy": {"type": "Recreate"},
             "model": {"runtime": "vllm-cpu", "modelFormat": {"name": "vLLM"}, "args": args,
                       # Each deployment on its own cores: three vLLM side by side do not fight for the same ones
-                      "env": [{"name": "VLLM_CPU_OMP_THREADS_BIND", "value": cores}],
+                      # On a cluster of several nodes the cores of the node are not known here: "nobind", 4 threads
+                      "env": [{"name": "VLLM_CPU_OMP_THREADS_BIND", "value": omp_bind or cores}]
+                             + ([{"name": "OMP_NUM_THREADS", "value": "4"}] if omp_bind == "nobind" else []),
                       # A chat model of a few hundred million parameters, or an embedding model (smaller, no KV
                       # cache to speak of): the requests are what it needs idle, the limits what it may burst to
                       "resources": {"requests": {"cpu": "500m", "memory": "3Gi"},
@@ -420,7 +427,9 @@ def deploy_model(model_id: str, commit: str, name: str, source: str, location: s
             time.sleep(3)
         print(f"previous {isvc} deleted")
     started = time.time()
-    k8s.post(base, json=body).raise_for_status()
+    created = k8s.post(base, json=body)
+    if created.status_code != 409:      # already there: a first try did create it, its answer was lost
+        created.raise_for_status()
     print(f"{isvc} created from {uri}")
     status = {}
     while time.time() - started < 1800:
@@ -451,17 +460,24 @@ def test_model(isvc: str, source: str, uri: str, url: str, ready_seconds: float,
     import time
 
     import requests
+    from requests.adapters import HTTPAdapter
+    from urllib3.util.retry import Retry
 
-    ns = open("/var/run/secrets/kubernetes.io/serviceaccount/namespace").read()
-    # The Service of a RawDeployment is headless: its name resolves to the pod, so the port of the container
-    endpoint = f"http://{isvc}-predictor.{ns}.svc:8080/v1"
-    served = [m["id"] for m in requests.get(f"{endpoint}/models", timeout=30).json()["data"]]
+    # Through the Route, as a client does: OpenShift AI writes a NetworkPolicy that lets only the router reach a model with
+    # a Route. The CA of the Routes is in the CA file of the service account. The router needs a moment after Ready
+    web = requests.Session()
+    web.verify = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+    web.trust_env = False
+    web.mount("https://", HTTPAdapter(max_retries=Retry(total=8, backoff_factor=1, allowed_methods=None,
+                                                        status_forcelist=[502, 503, 504])))
+    endpoint = f"{url}/v1"
+    served = [m["id"] for m in web.get(f"{endpoint}/models", timeout=30).json()["data"]]
     result = {"source": source, "isvc": isvc, "uri": uri, "url": url, "ready_seconds": ready_seconds,
               "served": served}
     if task == "chat":
         for attempt in ("cold", "warm"):
             started = time.time()
-            r = requests.post(f"{endpoint}/chat/completions", timeout=300, json={
+            r = web.post(f"{endpoint}/chat/completions", timeout=300, json={
                 "model": isvc, "messages": [{"role": "user", "content": question}],
                 "max_tokens": 128, "temperature": 0})
             r.raise_for_status()
@@ -474,7 +490,7 @@ def test_model(isvc: str, source: str, uri: str, url: str, ready_seconds: float,
         result["answer"] = body["choices"][0]["message"]["content"].strip()
     else:
         started = time.time()
-        r = requests.post(f"{endpoint}/embeddings", timeout=120, json={"model": isvc, "input": question})
+        r = web.post(f"{endpoint}/embeddings", timeout=120, json={"model": isvc, "input": question})
         r.raise_for_status()
         result["warm_seconds"] = round(time.time() - started, 2)
         result["answer"] = f"vector of {len(r.json()['data'][0]['embedding'])} dimensions"
@@ -522,7 +538,8 @@ def serve_any_model(model_id: str = "HuggingFaceTB/SmolLM2-360M-Instruct",
                     name: str = "",
                     question: str = "In two sentences, what is Kubernetes?",
                     max_size_gb: float = 4.0,
-                    registry_url: str = ""):
+                    registry_url: str = "",
+                    omp_bind: str = ""):
     model = inspect_model(model_id=model_id, revision=revision, name=name, max_size_gb=max_size_gb)
     model.set_display_name("inspect-model")
     commit, short, task = model.outputs["commit"], model.outputs["name"], model.outputs["task"]
@@ -547,7 +564,7 @@ def serve_any_model(model_id: str = "HuggingFaceTB/SmolLM2-360M-Instruct",
                                     ("s3", copy.outputs["path"], "20-23"),
                                     ("oci", package.outputs["uri"], "24-27")):
         deploy = deploy_model(model_id=model_id, commit=commit, name=short, source=source, location=location,
-                              task=task, max_model_len=length, cores=cores)
+                              task=task, max_model_len=length, cores=cores, omp_bind=omp_bind)
         deploy.set_display_name(f"deploy-from-{source}")
         test = test_model(isvc=deploy.outputs["isvc"], source=source, uri=deploy.outputs["uri"],
                           url=deploy.outputs["url"], ready_seconds=deploy.outputs["ready_seconds"], task=task,

@@ -1,0 +1,79 @@
+# rag-demo on a cluster that serves its own LLM: hci-cluster, without hub (docs/18-compact-three-hosts.md). Rendered and applied by run.sh, which
+# replaces @MODEL@ and @MODEL_HOST@ by the model found in gpu-models. Differences with the base:
+#   LLM        the Service remote-llm leads to the relay, and the relay to the Route of the model (https, CA checked): the NetworkPolicy of OpenShift AI
+#              lets nothing but the router reach a model of another project. The other objects keep their address, http://remote-llm.rag-demo.svc:8090/v1
+#   volumes    StorageClass of Ceph instead of LVM
+#   left out   the legal knowledge base (law-ogx, bge-m3): an hour of ingestion and 2 CPU / 4 GiB more
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../workloads/rag-demo
+patches:
+  - target: {kind: PersistentVolumeClaim}
+    patch: |-
+      - {op: replace, path: /spec/storageClassName, value: ocs-storagecluster-ceph-rbd}
+  - target: {kind: OGXServer, name: law-ogx}
+    patch: |-
+      {$patch: delete, apiVersion: ogx.io/v1beta1, kind: OGXServer, metadata: {name: law-ogx}}
+  - target: {kind: InferenceService, name: embeddings-bge-m3}
+    patch: |-
+      {$patch: delete, apiVersion: serving.kserve.io/v1beta1, kind: InferenceService, metadata: {name: embeddings-bge-m3}}
+  - target: {kind: Job, name: embedding-bge-m3-upload}
+    patch: |-
+      {$patch: delete, apiVersion: batch/v1, kind: Job, metadata: {name: embedding-bge-m3-upload}}
+  - target: {kind: Service, name: remote-llm}
+    patch: |-
+      - op: replace
+        path: /spec
+        value: {type: ClusterIP, selector: {app: llm-relay}, ports: [{name: http, port: 8090, targetPort: 8081}]}
+      - {op: replace, path: /metadata/annotations/openshift.io~1description, value: "The LLM served by this cluster, through llm-relay"}
+  - target: {kind: ConfigMap, name: remote-llm}
+    patch: |-
+      - {op: replace, path: /data/OPENAI_MODEL, value: "@MODEL@"}
+  - target: {kind: ConfigMap, name: llm-relay}
+    patch: |-
+      - op: replace
+        path: /data/relay.conf
+        value: |
+          server {
+            listen 8081;
+            location / {
+              proxy_pass https://@MODEL_HOST@;
+              proxy_ssl_server_name on;
+              proxy_ssl_name @MODEL_HOST@;
+              proxy_ssl_verify on;
+              proxy_ssl_verify_depth 3;
+              proxy_ssl_trusted_certificate /ca/ca.crt;
+              proxy_http_version 1.1;
+              proxy_set_header Host @MODEL_HOST@;
+              proxy_buffering off;
+              proxy_read_timeout 300s;
+              client_max_body_size 20m;
+            }
+          }
+  - target: {kind: Deployment, name: llm-relay}
+    patch: |-
+      - {op: add, path: /spec/template/metadata/annotations, value: {rag-demo/model-host: "@MODEL_HOST@"}}
+      - {op: add, path: /spec/template/spec/volumes/-, value: {name: ca, configMap: {name: kube-root-ca.crt}}}
+      - {op: add, path: /spec/template/spec/containers/0/volumeMounts/-, value: {name: ca, mountPath: /ca, readOnly: true}}
+  - target: {kind: OGXServer, name: rag-ogx}
+    patch: |-
+      - {op: test, path: /spec/workload/overrides/env/2/name, value: INFERENCE_MODEL}     # a custom resource: by index, and refused if the order changes
+      - {op: replace, path: /spec/workload/overrides/env/2/value, value: "@MODEL@"}
+      - {op: test, path: /spec/workload/overrides/env/3/name, value: VLLM_MAX_TOKENS}     # a custom resource: by index, and refused if the order changes
+      - {op: replace, path: /spec/workload/overrides/env/3/value, value: "1200"}
+  - target: {kind: Deployment, name: rag-chat}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: rag-chat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: chat
+                env:
+                  - {name: OGX_MODEL, value: "vllm-inference/@MODEL@"}
+                  - {name: LLM_QUIET_HOURS, value: ""}             # the model is ours: no hours to respect
+                  - {name: LLM_PROMPT_SUFFIX, value: " /no_think"}  # Qwen3 answers at once: its reasoning would use up the tokens of the answer
+                  - {name: LLM_MAX_TOKENS, value: "1200"}

@@ -5,6 +5,7 @@
 #    max_size_gb: float [Default: 4.0]
 #    model_id: str [Default: 'HuggingFaceTB/SmolLM2-360M-Instruct']
 #    name: str [Default: '']
+#    omp_bind: str [Default: '']
 #    question: str [Default: 'In two sentences, what is Kubernetes?']
 #    registry_url: str [Default: '']
 #    revision: str [Default: 'main']
@@ -70,6 +71,8 @@ components:
           parameterType: STRING
         name:
           parameterType: STRING
+        omp_bind:
+          parameterType: STRING
         source:
           parameterType: STRING
         task:
@@ -100,6 +103,8 @@ components:
           parameterType: STRING
         name:
           parameterType: STRING
+        omp_bind:
+          parameterType: STRING
         source:
           parameterType: STRING
         task:
@@ -129,6 +134,8 @@ components:
         model_id:
           parameterType: STRING
         name:
+          parameterType: STRING
+        omp_bind:
           parameterType: STRING
         source:
           parameterType: STRING
@@ -421,20 +428,26 @@ deploymentSpec:
         - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
           \ *\n\ndef deploy_model(model_id: str, commit: str, name: str, source: str,\
           \ location: str, task: str,\n                 max_model_len: int, cores:\
-          \ str) -> NamedTuple(\"Deployment\", isvc=str, uri=str, url=str,\n     \
-          \                                                          ready_seconds=float):\n\
+          \ str, omp_bind: str) -> NamedTuple(\"Deployment\", isvc=str, uri=str, url=str,\n\
+          \                                                               ready_seconds=float):\n\
           \    \"\"\"One InferenceService (runtime vllm-cpu, RawDeployment, exposed\
           \ by a Route) for one source; replaces the one\n    of a previous run, then\
           \ waits until it is Ready. Same runtime and arguments for every source.\"\
           \"\"\n    import time\n    from collections import namedtuple\n\n    import\
-          \ requests\n\n    ns = open(\"/var/run/secrets/kubernetes.io/serviceaccount/namespace\"\
+          \ requests\n    from requests.adapters import HTTPAdapter\n    from urllib3.util.retry\
+          \ import Retry\n\n    ns = open(\"/var/run/secrets/kubernetes.io/serviceaccount/namespace\"\
           ).read()\n    token = open(\"/var/run/secrets/kubernetes.io/serviceaccount/token\"\
           ).read()\n    k8s = requests.Session()\n    k8s.headers[\"Authorization\"\
           ] = f\"Bearer {token}\"\n    k8s.verify = \"/var/run/secrets/kubernetes.io/serviceaccount/ca.crt\"\
           \n    # The launcher of the pipeline server sets a CA bundle in the environment\
           \ of the step, which requests prefers to\n    # session.verify: ignore the\
           \ environment for the calls to the Kubernetes API (CA of the service account,\
-          \ no proxy)\n    k8s.trust_env = False\n    base = f\"https://kubernetes.default.svc/apis/serving.kserve.io/v1beta1/namespaces/{ns}/inferenceservices\"\
+          \ no proxy)\n    k8s.trust_env = False\n    # The API or a webhook of KServe\
+          \ can be away for a moment (a controller that restarts, a busy disk of etcd)\n\
+          \    k8s.mount(\"https://\", HTTPAdapter(max_retries=Retry(total=8, backoff_factor=1,\
+          \ allowed_methods=None,\n                                              \
+          \          status_forcelist=[500, 502, 503, 504], raise_on_status=False)))\n\
+          \    base = f\"https://kubernetes.default.svc/apis/serving.kserve.io/v1beta1/namespaces/{ns}/inferenceservices\"\
           \n\n    isvc = f\"{name}-{source}\"\n    if source == \"hf\":\n        uri\
           \ = f\"hf://{model_id}:{commit}\"\n        storage = {\"storageUri\": uri}\n\
           \    elif source == \"s3\":\n        uri = f\"s3 connection {location}\"\
@@ -468,29 +481,34 @@ deploymentSpec:
           },\n            \"model\": {\"runtime\": \"vllm-cpu\", \"modelFormat\":\
           \ {\"name\": \"vLLM\"}, \"args\": args,\n                      # Each deployment\
           \ on its own cores: three vLLM side by side do not fight for the same ones\n\
-          \                      \"env\": [{\"name\": \"VLLM_CPU_OMP_THREADS_BIND\"\
-          , \"value\": cores}],\n                      # A chat model of a few hundred\
-          \ million parameters, or an embedding model (smaller, no KV\n          \
-          \            # cache to speak of): the requests are what it needs idle,\
-          \ the limits what it may burst to\n                      \"resources\":\
-          \ {\"requests\": {\"cpu\": \"500m\", \"memory\": \"3Gi\"},\n           \
-          \                         \"limits\": {\"cpu\": \"4\", \"memory\": \"6Gi\"\
-          }} if task == \"chat\" else\n                                   {\"requests\"\
-          : {\"cpu\": \"250m\", \"memory\": \"2Gi\"},\n                          \
-          \          \"limits\": {\"cpu\": \"2\", \"memory\": \"6Gi\"}},\n       \
-          \               **storage}}}}\n\n    # A new deployment for each run: the\
-          \ time until Ready is the one of a start from this source\n    if k8s.get(f\"\
-          {base}/{isvc}\").status_code == 200:\n        k8s.delete(f\"{base}/{isvc}\"\
-          ).raise_for_status()\n        while k8s.get(f\"{base}/{isvc}\").status_code\
-          \ != 404:\n            time.sleep(3)\n        print(f\"previous {isvc} deleted\"\
-          )\n    started = time.time()\n    k8s.post(base, json=body).raise_for_status()\n\
-          \    print(f\"{isvc} created from {uri}\")\n    status = {}\n    while time.time()\
-          \ - started < 1800:\n        status = k8s.get(f\"{base}/{isvc}\").json().get(\"\
-          status\", {})\n        ready = {c[\"type\"]: c for c in status.get(\"conditions\"\
-          , [])}.get(\"Ready\", {})\n        if ready.get(\"status\") == \"True\"\
-          :\n            break\n        time.sleep(5)\n    else:\n        pods = k8s.get(f\"\
-          https://kubernetes.default.svc/api/v1/namespaces/{ns}/pods\",\n        \
-          \               params={\"labelSelector\": f\"serving.kserve.io/inferenceservice={isvc}\"\
+          \                      # On a cluster of several nodes the cores of the\
+          \ node are not known here: \"nobind\", 4 threads\n                     \
+          \ \"env\": [{\"name\": \"VLLM_CPU_OMP_THREADS_BIND\", \"value\": omp_bind\
+          \ or cores}]\n                             + ([{\"name\": \"OMP_NUM_THREADS\"\
+          , \"value\": \"4\"}] if omp_bind == \"nobind\" else []),\n             \
+          \         # A chat model of a few hundred million parameters, or an embedding\
+          \ model (smaller, no KV\n                      # cache to speak of): the\
+          \ requests are what it needs idle, the limits what it may burst to\n   \
+          \                   \"resources\": {\"requests\": {\"cpu\": \"500m\", \"\
+          memory\": \"3Gi\"},\n                                    \"limits\": {\"\
+          cpu\": \"4\", \"memory\": \"6Gi\"}} if task == \"chat\" else\n         \
+          \                          {\"requests\": {\"cpu\": \"250m\", \"memory\"\
+          : \"2Gi\"},\n                                    \"limits\": {\"cpu\": \"\
+          2\", \"memory\": \"6Gi\"}},\n                      **storage}}}}\n\n   \
+          \ # A new deployment for each run: the time until Ready is the one of a\
+          \ start from this source\n    if k8s.get(f\"{base}/{isvc}\").status_code\
+          \ == 200:\n        k8s.delete(f\"{base}/{isvc}\").raise_for_status()\n \
+          \       while k8s.get(f\"{base}/{isvc}\").status_code != 404:\n        \
+          \    time.sleep(3)\n        print(f\"previous {isvc} deleted\")\n    started\
+          \ = time.time()\n    created = k8s.post(base, json=body)\n    if created.status_code\
+          \ != 409:      # already there: a first try did create it, its answer was\
+          \ lost\n        created.raise_for_status()\n    print(f\"{isvc} created\
+          \ from {uri}\")\n    status = {}\n    while time.time() - started < 1800:\n\
+          \        status = k8s.get(f\"{base}/{isvc}\").json().get(\"status\", {})\n\
+          \        ready = {c[\"type\"]: c for c in status.get(\"conditions\", [])}.get(\"\
+          Ready\", {})\n        if ready.get(\"status\") == \"True\":\n          \
+          \  break\n        time.sleep(5)\n    else:\n        pods = k8s.get(f\"https://kubernetes.default.svc/api/v1/namespaces/{ns}/pods\"\
+          ,\n                       params={\"labelSelector\": f\"serving.kserve.io/inferenceservice={isvc}\"\
           }).json()\n        for p in pods.get(\"items\", []):\n            for c\
           \ in p[\"status\"].get(\"initContainerStatuses\", []) + p[\"status\"].get(\"\
           containerStatuses\", []):\n                print(p[\"metadata\"][\"name\"\
@@ -523,20 +541,26 @@ deploymentSpec:
         - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
           \ *\n\ndef deploy_model(model_id: str, commit: str, name: str, source: str,\
           \ location: str, task: str,\n                 max_model_len: int, cores:\
-          \ str) -> NamedTuple(\"Deployment\", isvc=str, uri=str, url=str,\n     \
-          \                                                          ready_seconds=float):\n\
+          \ str, omp_bind: str) -> NamedTuple(\"Deployment\", isvc=str, uri=str, url=str,\n\
+          \                                                               ready_seconds=float):\n\
           \    \"\"\"One InferenceService (runtime vllm-cpu, RawDeployment, exposed\
           \ by a Route) for one source; replaces the one\n    of a previous run, then\
           \ waits until it is Ready. Same runtime and arguments for every source.\"\
           \"\"\n    import time\n    from collections import namedtuple\n\n    import\
-          \ requests\n\n    ns = open(\"/var/run/secrets/kubernetes.io/serviceaccount/namespace\"\
+          \ requests\n    from requests.adapters import HTTPAdapter\n    from urllib3.util.retry\
+          \ import Retry\n\n    ns = open(\"/var/run/secrets/kubernetes.io/serviceaccount/namespace\"\
           ).read()\n    token = open(\"/var/run/secrets/kubernetes.io/serviceaccount/token\"\
           ).read()\n    k8s = requests.Session()\n    k8s.headers[\"Authorization\"\
           ] = f\"Bearer {token}\"\n    k8s.verify = \"/var/run/secrets/kubernetes.io/serviceaccount/ca.crt\"\
           \n    # The launcher of the pipeline server sets a CA bundle in the environment\
           \ of the step, which requests prefers to\n    # session.verify: ignore the\
           \ environment for the calls to the Kubernetes API (CA of the service account,\
-          \ no proxy)\n    k8s.trust_env = False\n    base = f\"https://kubernetes.default.svc/apis/serving.kserve.io/v1beta1/namespaces/{ns}/inferenceservices\"\
+          \ no proxy)\n    k8s.trust_env = False\n    # The API or a webhook of KServe\
+          \ can be away for a moment (a controller that restarts, a busy disk of etcd)\n\
+          \    k8s.mount(\"https://\", HTTPAdapter(max_retries=Retry(total=8, backoff_factor=1,\
+          \ allowed_methods=None,\n                                              \
+          \          status_forcelist=[500, 502, 503, 504], raise_on_status=False)))\n\
+          \    base = f\"https://kubernetes.default.svc/apis/serving.kserve.io/v1beta1/namespaces/{ns}/inferenceservices\"\
           \n\n    isvc = f\"{name}-{source}\"\n    if source == \"hf\":\n        uri\
           \ = f\"hf://{model_id}:{commit}\"\n        storage = {\"storageUri\": uri}\n\
           \    elif source == \"s3\":\n        uri = f\"s3 connection {location}\"\
@@ -570,29 +594,34 @@ deploymentSpec:
           },\n            \"model\": {\"runtime\": \"vllm-cpu\", \"modelFormat\":\
           \ {\"name\": \"vLLM\"}, \"args\": args,\n                      # Each deployment\
           \ on its own cores: three vLLM side by side do not fight for the same ones\n\
-          \                      \"env\": [{\"name\": \"VLLM_CPU_OMP_THREADS_BIND\"\
-          , \"value\": cores}],\n                      # A chat model of a few hundred\
-          \ million parameters, or an embedding model (smaller, no KV\n          \
-          \            # cache to speak of): the requests are what it needs idle,\
-          \ the limits what it may burst to\n                      \"resources\":\
-          \ {\"requests\": {\"cpu\": \"500m\", \"memory\": \"3Gi\"},\n           \
-          \                         \"limits\": {\"cpu\": \"4\", \"memory\": \"6Gi\"\
-          }} if task == \"chat\" else\n                                   {\"requests\"\
-          : {\"cpu\": \"250m\", \"memory\": \"2Gi\"},\n                          \
-          \          \"limits\": {\"cpu\": \"2\", \"memory\": \"6Gi\"}},\n       \
-          \               **storage}}}}\n\n    # A new deployment for each run: the\
-          \ time until Ready is the one of a start from this source\n    if k8s.get(f\"\
-          {base}/{isvc}\").status_code == 200:\n        k8s.delete(f\"{base}/{isvc}\"\
-          ).raise_for_status()\n        while k8s.get(f\"{base}/{isvc}\").status_code\
-          \ != 404:\n            time.sleep(3)\n        print(f\"previous {isvc} deleted\"\
-          )\n    started = time.time()\n    k8s.post(base, json=body).raise_for_status()\n\
-          \    print(f\"{isvc} created from {uri}\")\n    status = {}\n    while time.time()\
-          \ - started < 1800:\n        status = k8s.get(f\"{base}/{isvc}\").json().get(\"\
-          status\", {})\n        ready = {c[\"type\"]: c for c in status.get(\"conditions\"\
-          , [])}.get(\"Ready\", {})\n        if ready.get(\"status\") == \"True\"\
-          :\n            break\n        time.sleep(5)\n    else:\n        pods = k8s.get(f\"\
-          https://kubernetes.default.svc/api/v1/namespaces/{ns}/pods\",\n        \
-          \               params={\"labelSelector\": f\"serving.kserve.io/inferenceservice={isvc}\"\
+          \                      # On a cluster of several nodes the cores of the\
+          \ node are not known here: \"nobind\", 4 threads\n                     \
+          \ \"env\": [{\"name\": \"VLLM_CPU_OMP_THREADS_BIND\", \"value\": omp_bind\
+          \ or cores}]\n                             + ([{\"name\": \"OMP_NUM_THREADS\"\
+          , \"value\": \"4\"}] if omp_bind == \"nobind\" else []),\n             \
+          \         # A chat model of a few hundred million parameters, or an embedding\
+          \ model (smaller, no KV\n                      # cache to speak of): the\
+          \ requests are what it needs idle, the limits what it may burst to\n   \
+          \                   \"resources\": {\"requests\": {\"cpu\": \"500m\", \"\
+          memory\": \"3Gi\"},\n                                    \"limits\": {\"\
+          cpu\": \"4\", \"memory\": \"6Gi\"}} if task == \"chat\" else\n         \
+          \                          {\"requests\": {\"cpu\": \"250m\", \"memory\"\
+          : \"2Gi\"},\n                                    \"limits\": {\"cpu\": \"\
+          2\", \"memory\": \"6Gi\"}},\n                      **storage}}}}\n\n   \
+          \ # A new deployment for each run: the time until Ready is the one of a\
+          \ start from this source\n    if k8s.get(f\"{base}/{isvc}\").status_code\
+          \ == 200:\n        k8s.delete(f\"{base}/{isvc}\").raise_for_status()\n \
+          \       while k8s.get(f\"{base}/{isvc}\").status_code != 404:\n        \
+          \    time.sleep(3)\n        print(f\"previous {isvc} deleted\")\n    started\
+          \ = time.time()\n    created = k8s.post(base, json=body)\n    if created.status_code\
+          \ != 409:      # already there: a first try did create it, its answer was\
+          \ lost\n        created.raise_for_status()\n    print(f\"{isvc} created\
+          \ from {uri}\")\n    status = {}\n    while time.time() - started < 1800:\n\
+          \        status = k8s.get(f\"{base}/{isvc}\").json().get(\"status\", {})\n\
+          \        ready = {c[\"type\"]: c for c in status.get(\"conditions\", [])}.get(\"\
+          Ready\", {})\n        if ready.get(\"status\") == \"True\":\n          \
+          \  break\n        time.sleep(5)\n    else:\n        pods = k8s.get(f\"https://kubernetes.default.svc/api/v1/namespaces/{ns}/pods\"\
+          ,\n                       params={\"labelSelector\": f\"serving.kserve.io/inferenceservice={isvc}\"\
           }).json()\n        for p in pods.get(\"items\", []):\n            for c\
           \ in p[\"status\"].get(\"initContainerStatuses\", []) + p[\"status\"].get(\"\
           containerStatuses\", []):\n                print(p[\"metadata\"][\"name\"\
@@ -625,20 +654,26 @@ deploymentSpec:
         - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
           \ *\n\ndef deploy_model(model_id: str, commit: str, name: str, source: str,\
           \ location: str, task: str,\n                 max_model_len: int, cores:\
-          \ str) -> NamedTuple(\"Deployment\", isvc=str, uri=str, url=str,\n     \
-          \                                                          ready_seconds=float):\n\
+          \ str, omp_bind: str) -> NamedTuple(\"Deployment\", isvc=str, uri=str, url=str,\n\
+          \                                                               ready_seconds=float):\n\
           \    \"\"\"One InferenceService (runtime vllm-cpu, RawDeployment, exposed\
           \ by a Route) for one source; replaces the one\n    of a previous run, then\
           \ waits until it is Ready. Same runtime and arguments for every source.\"\
           \"\"\n    import time\n    from collections import namedtuple\n\n    import\
-          \ requests\n\n    ns = open(\"/var/run/secrets/kubernetes.io/serviceaccount/namespace\"\
+          \ requests\n    from requests.adapters import HTTPAdapter\n    from urllib3.util.retry\
+          \ import Retry\n\n    ns = open(\"/var/run/secrets/kubernetes.io/serviceaccount/namespace\"\
           ).read()\n    token = open(\"/var/run/secrets/kubernetes.io/serviceaccount/token\"\
           ).read()\n    k8s = requests.Session()\n    k8s.headers[\"Authorization\"\
           ] = f\"Bearer {token}\"\n    k8s.verify = \"/var/run/secrets/kubernetes.io/serviceaccount/ca.crt\"\
           \n    # The launcher of the pipeline server sets a CA bundle in the environment\
           \ of the step, which requests prefers to\n    # session.verify: ignore the\
           \ environment for the calls to the Kubernetes API (CA of the service account,\
-          \ no proxy)\n    k8s.trust_env = False\n    base = f\"https://kubernetes.default.svc/apis/serving.kserve.io/v1beta1/namespaces/{ns}/inferenceservices\"\
+          \ no proxy)\n    k8s.trust_env = False\n    # The API or a webhook of KServe\
+          \ can be away for a moment (a controller that restarts, a busy disk of etcd)\n\
+          \    k8s.mount(\"https://\", HTTPAdapter(max_retries=Retry(total=8, backoff_factor=1,\
+          \ allowed_methods=None,\n                                              \
+          \          status_forcelist=[500, 502, 503, 504], raise_on_status=False)))\n\
+          \    base = f\"https://kubernetes.default.svc/apis/serving.kserve.io/v1beta1/namespaces/{ns}/inferenceservices\"\
           \n\n    isvc = f\"{name}-{source}\"\n    if source == \"hf\":\n        uri\
           \ = f\"hf://{model_id}:{commit}\"\n        storage = {\"storageUri\": uri}\n\
           \    elif source == \"s3\":\n        uri = f\"s3 connection {location}\"\
@@ -672,29 +707,34 @@ deploymentSpec:
           },\n            \"model\": {\"runtime\": \"vllm-cpu\", \"modelFormat\":\
           \ {\"name\": \"vLLM\"}, \"args\": args,\n                      # Each deployment\
           \ on its own cores: three vLLM side by side do not fight for the same ones\n\
-          \                      \"env\": [{\"name\": \"VLLM_CPU_OMP_THREADS_BIND\"\
-          , \"value\": cores}],\n                      # A chat model of a few hundred\
-          \ million parameters, or an embedding model (smaller, no KV\n          \
-          \            # cache to speak of): the requests are what it needs idle,\
-          \ the limits what it may burst to\n                      \"resources\":\
-          \ {\"requests\": {\"cpu\": \"500m\", \"memory\": \"3Gi\"},\n           \
-          \                         \"limits\": {\"cpu\": \"4\", \"memory\": \"6Gi\"\
-          }} if task == \"chat\" else\n                                   {\"requests\"\
-          : {\"cpu\": \"250m\", \"memory\": \"2Gi\"},\n                          \
-          \          \"limits\": {\"cpu\": \"2\", \"memory\": \"6Gi\"}},\n       \
-          \               **storage}}}}\n\n    # A new deployment for each run: the\
-          \ time until Ready is the one of a start from this source\n    if k8s.get(f\"\
-          {base}/{isvc}\").status_code == 200:\n        k8s.delete(f\"{base}/{isvc}\"\
-          ).raise_for_status()\n        while k8s.get(f\"{base}/{isvc}\").status_code\
-          \ != 404:\n            time.sleep(3)\n        print(f\"previous {isvc} deleted\"\
-          )\n    started = time.time()\n    k8s.post(base, json=body).raise_for_status()\n\
-          \    print(f\"{isvc} created from {uri}\")\n    status = {}\n    while time.time()\
-          \ - started < 1800:\n        status = k8s.get(f\"{base}/{isvc}\").json().get(\"\
-          status\", {})\n        ready = {c[\"type\"]: c for c in status.get(\"conditions\"\
-          , [])}.get(\"Ready\", {})\n        if ready.get(\"status\") == \"True\"\
-          :\n            break\n        time.sleep(5)\n    else:\n        pods = k8s.get(f\"\
-          https://kubernetes.default.svc/api/v1/namespaces/{ns}/pods\",\n        \
-          \               params={\"labelSelector\": f\"serving.kserve.io/inferenceservice={isvc}\"\
+          \                      # On a cluster of several nodes the cores of the\
+          \ node are not known here: \"nobind\", 4 threads\n                     \
+          \ \"env\": [{\"name\": \"VLLM_CPU_OMP_THREADS_BIND\", \"value\": omp_bind\
+          \ or cores}]\n                             + ([{\"name\": \"OMP_NUM_THREADS\"\
+          , \"value\": \"4\"}] if omp_bind == \"nobind\" else []),\n             \
+          \         # A chat model of a few hundred million parameters, or an embedding\
+          \ model (smaller, no KV\n                      # cache to speak of): the\
+          \ requests are what it needs idle, the limits what it may burst to\n   \
+          \                   \"resources\": {\"requests\": {\"cpu\": \"500m\", \"\
+          memory\": \"3Gi\"},\n                                    \"limits\": {\"\
+          cpu\": \"4\", \"memory\": \"6Gi\"}} if task == \"chat\" else\n         \
+          \                          {\"requests\": {\"cpu\": \"250m\", \"memory\"\
+          : \"2Gi\"},\n                                    \"limits\": {\"cpu\": \"\
+          2\", \"memory\": \"6Gi\"}},\n                      **storage}}}}\n\n   \
+          \ # A new deployment for each run: the time until Ready is the one of a\
+          \ start from this source\n    if k8s.get(f\"{base}/{isvc}\").status_code\
+          \ == 200:\n        k8s.delete(f\"{base}/{isvc}\").raise_for_status()\n \
+          \       while k8s.get(f\"{base}/{isvc}\").status_code != 404:\n        \
+          \    time.sleep(3)\n        print(f\"previous {isvc} deleted\")\n    started\
+          \ = time.time()\n    created = k8s.post(base, json=body)\n    if created.status_code\
+          \ != 409:      # already there: a first try did create it, its answer was\
+          \ lost\n        created.raise_for_status()\n    print(f\"{isvc} created\
+          \ from {uri}\")\n    status = {}\n    while time.time() - started < 1800:\n\
+          \        status = k8s.get(f\"{base}/{isvc}\").json().get(\"status\", {})\n\
+          \        ready = {c[\"type\"]: c for c in status.get(\"conditions\", [])}.get(\"\
+          Ready\", {})\n        if ready.get(\"status\") == \"True\":\n          \
+          \  break\n        time.sleep(5)\n    else:\n        pods = k8s.get(f\"https://kubernetes.default.svc/api/v1/namespaces/{ns}/pods\"\
+          ,\n                       params={\"labelSelector\": f\"serving.kserve.io/inferenceservice={isvc}\"\
           }).json()\n        for p in pods.get(\"items\", []):\n            for c\
           \ in p[\"status\"].get(\"initContainerStatuses\", []) + p[\"status\"].get(\"\
           containerStatuses\", []):\n                print(p[\"metadata\"][\"name\"\
@@ -977,15 +1017,21 @@ deploymentSpec:
           \ -> str:\n    \"\"\"The OpenAI API of the endpoint: the model it serves,\
           \ then one question (twice: the second is the warm\n    figure) or one embedding.\
           \ Returns a JSON summary for the comparison.\"\"\"\n    import json\n  \
-          \  import time\n\n    import requests\n\n    ns = open(\"/var/run/secrets/kubernetes.io/serviceaccount/namespace\"\
-          ).read()\n    # The Service of a RawDeployment is headless: its name resolves\
-          \ to the pod, so the port of the container\n    endpoint = f\"http://{isvc}-predictor.{ns}.svc:8080/v1\"\
-          \n    served = [m[\"id\"] for m in requests.get(f\"{endpoint}/models\",\
-          \ timeout=30).json()[\"data\"]]\n    result = {\"source\": source, \"isvc\"\
+          \  import time\n\n    import requests\n    from requests.adapters import\
+          \ HTTPAdapter\n    from urllib3.util.retry import Retry\n\n    # Through\
+          \ the Route, as a client does: OpenShift AI writes a NetworkPolicy that\
+          \ lets only the router reach a model with\n    # a Route. The CA of the\
+          \ Routes is in the CA file of the service account. The router needs a moment\
+          \ after Ready\n    web = requests.Session()\n    web.verify = \"/var/run/secrets/kubernetes.io/serviceaccount/ca.crt\"\
+          \n    web.trust_env = False\n    web.mount(\"https://\", HTTPAdapter(max_retries=Retry(total=8,\
+          \ backoff_factor=1, allowed_methods=None,\n                            \
+          \                            status_forcelist=[502, 503, 504])))\n    endpoint\
+          \ = f\"{url}/v1\"\n    served = [m[\"id\"] for m in web.get(f\"{endpoint}/models\"\
+          , timeout=30).json()[\"data\"]]\n    result = {\"source\": source, \"isvc\"\
           : isvc, \"uri\": uri, \"url\": url, \"ready_seconds\": ready_seconds,\n\
           \              \"served\": served}\n    if task == \"chat\":\n        for\
           \ attempt in (\"cold\", \"warm\"):\n            started = time.time()\n\
-          \            r = requests.post(f\"{endpoint}/chat/completions\", timeout=300,\
+          \            r = web.post(f\"{endpoint}/chat/completions\", timeout=300,\
           \ json={\n                \"model\": isvc, \"messages\": [{\"role\": \"\
           user\", \"content\": question}],\n                \"max_tokens\": 128, \"\
           temperature\": 0})\n            r.raise_for_status()\n            seconds\
@@ -994,7 +1040,7 @@ deploymentSpec:
           ] = round(seconds, 2)\n        result[\"tokens\"] = tokens\n        result[\"\
           tokens_per_second\"] = round(tokens / seconds, 1)\n        result[\"answer\"\
           ] = body[\"choices\"][0][\"message\"][\"content\"].strip()\n    else:\n\
-          \        started = time.time()\n        r = requests.post(f\"{endpoint}/embeddings\"\
+          \        started = time.time()\n        r = web.post(f\"{endpoint}/embeddings\"\
           , timeout=120, json={\"model\": isvc, \"input\": question})\n        r.raise_for_status()\n\
           \        result[\"warm_seconds\"] = round(time.time() - started, 2)\n  \
           \      result[\"answer\"] = f\"vector of {len(r.json()['data'][0]['embedding'])}\
@@ -1027,15 +1073,21 @@ deploymentSpec:
           \ -> str:\n    \"\"\"The OpenAI API of the endpoint: the model it serves,\
           \ then one question (twice: the second is the warm\n    figure) or one embedding.\
           \ Returns a JSON summary for the comparison.\"\"\"\n    import json\n  \
-          \  import time\n\n    import requests\n\n    ns = open(\"/var/run/secrets/kubernetes.io/serviceaccount/namespace\"\
-          ).read()\n    # The Service of a RawDeployment is headless: its name resolves\
-          \ to the pod, so the port of the container\n    endpoint = f\"http://{isvc}-predictor.{ns}.svc:8080/v1\"\
-          \n    served = [m[\"id\"] for m in requests.get(f\"{endpoint}/models\",\
-          \ timeout=30).json()[\"data\"]]\n    result = {\"source\": source, \"isvc\"\
+          \  import time\n\n    import requests\n    from requests.adapters import\
+          \ HTTPAdapter\n    from urllib3.util.retry import Retry\n\n    # Through\
+          \ the Route, as a client does: OpenShift AI writes a NetworkPolicy that\
+          \ lets only the router reach a model with\n    # a Route. The CA of the\
+          \ Routes is in the CA file of the service account. The router needs a moment\
+          \ after Ready\n    web = requests.Session()\n    web.verify = \"/var/run/secrets/kubernetes.io/serviceaccount/ca.crt\"\
+          \n    web.trust_env = False\n    web.mount(\"https://\", HTTPAdapter(max_retries=Retry(total=8,\
+          \ backoff_factor=1, allowed_methods=None,\n                            \
+          \                            status_forcelist=[502, 503, 504])))\n    endpoint\
+          \ = f\"{url}/v1\"\n    served = [m[\"id\"] for m in web.get(f\"{endpoint}/models\"\
+          , timeout=30).json()[\"data\"]]\n    result = {\"source\": source, \"isvc\"\
           : isvc, \"uri\": uri, \"url\": url, \"ready_seconds\": ready_seconds,\n\
           \              \"served\": served}\n    if task == \"chat\":\n        for\
           \ attempt in (\"cold\", \"warm\"):\n            started = time.time()\n\
-          \            r = requests.post(f\"{endpoint}/chat/completions\", timeout=300,\
+          \            r = web.post(f\"{endpoint}/chat/completions\", timeout=300,\
           \ json={\n                \"model\": isvc, \"messages\": [{\"role\": \"\
           user\", \"content\": question}],\n                \"max_tokens\": 128, \"\
           temperature\": 0})\n            r.raise_for_status()\n            seconds\
@@ -1044,7 +1096,7 @@ deploymentSpec:
           ] = round(seconds, 2)\n        result[\"tokens\"] = tokens\n        result[\"\
           tokens_per_second\"] = round(tokens / seconds, 1)\n        result[\"answer\"\
           ] = body[\"choices\"][0][\"message\"][\"content\"].strip()\n    else:\n\
-          \        started = time.time()\n        r = requests.post(f\"{endpoint}/embeddings\"\
+          \        started = time.time()\n        r = web.post(f\"{endpoint}/embeddings\"\
           , timeout=120, json={\"model\": isvc, \"input\": question})\n        r.raise_for_status()\n\
           \        result[\"warm_seconds\"] = round(time.time() - started, 2)\n  \
           \      result[\"answer\"] = f\"vector of {len(r.json()['data'][0]['embedding'])}\
@@ -1077,15 +1129,21 @@ deploymentSpec:
           \ -> str:\n    \"\"\"The OpenAI API of the endpoint: the model it serves,\
           \ then one question (twice: the second is the warm\n    figure) or one embedding.\
           \ Returns a JSON summary for the comparison.\"\"\"\n    import json\n  \
-          \  import time\n\n    import requests\n\n    ns = open(\"/var/run/secrets/kubernetes.io/serviceaccount/namespace\"\
-          ).read()\n    # The Service of a RawDeployment is headless: its name resolves\
-          \ to the pod, so the port of the container\n    endpoint = f\"http://{isvc}-predictor.{ns}.svc:8080/v1\"\
-          \n    served = [m[\"id\"] for m in requests.get(f\"{endpoint}/models\",\
-          \ timeout=30).json()[\"data\"]]\n    result = {\"source\": source, \"isvc\"\
+          \  import time\n\n    import requests\n    from requests.adapters import\
+          \ HTTPAdapter\n    from urllib3.util.retry import Retry\n\n    # Through\
+          \ the Route, as a client does: OpenShift AI writes a NetworkPolicy that\
+          \ lets only the router reach a model with\n    # a Route. The CA of the\
+          \ Routes is in the CA file of the service account. The router needs a moment\
+          \ after Ready\n    web = requests.Session()\n    web.verify = \"/var/run/secrets/kubernetes.io/serviceaccount/ca.crt\"\
+          \n    web.trust_env = False\n    web.mount(\"https://\", HTTPAdapter(max_retries=Retry(total=8,\
+          \ backoff_factor=1, allowed_methods=None,\n                            \
+          \                            status_forcelist=[502, 503, 504])))\n    endpoint\
+          \ = f\"{url}/v1\"\n    served = [m[\"id\"] for m in web.get(f\"{endpoint}/models\"\
+          , timeout=30).json()[\"data\"]]\n    result = {\"source\": source, \"isvc\"\
           : isvc, \"uri\": uri, \"url\": url, \"ready_seconds\": ready_seconds,\n\
           \              \"served\": served}\n    if task == \"chat\":\n        for\
           \ attempt in (\"cold\", \"warm\"):\n            started = time.time()\n\
-          \            r = requests.post(f\"{endpoint}/chat/completions\", timeout=300,\
+          \            r = web.post(f\"{endpoint}/chat/completions\", timeout=300,\
           \ json={\n                \"model\": isvc, \"messages\": [{\"role\": \"\
           user\", \"content\": question}],\n                \"max_tokens\": 128, \"\
           temperature\": 0})\n            r.raise_for_status()\n            seconds\
@@ -1094,7 +1152,7 @@ deploymentSpec:
           ] = round(seconds, 2)\n        result[\"tokens\"] = tokens\n        result[\"\
           tokens_per_second\"] = round(tokens / seconds, 1)\n        result[\"answer\"\
           ] = body[\"choices\"][0][\"message\"][\"content\"].strip()\n    else:\n\
-          \        started = time.time()\n        r = requests.post(f\"{endpoint}/embeddings\"\
+          \        started = time.time()\n        r = web.post(f\"{endpoint}/embeddings\"\
           , timeout=120, json={\"model\": isvc, \"input\": question})\n        r.raise_for_status()\n\
           \        result[\"warm_seconds\"] = round(time.time() - started, 2)\n  \
           \      result[\"answer\"] = f\"vector of {len(r.json()['data'][0]['embedding'])}\
@@ -1196,6 +1254,8 @@ root:
               taskOutputParameter:
                 outputParameterKey: name
                 producerTask: inspect-model
+            omp_bind:
+              componentInputParameter: omp_bind
             source:
               runtimeValue:
                 constant: hf
@@ -1235,6 +1295,8 @@ root:
               taskOutputParameter:
                 outputParameterKey: name
                 producerTask: inspect-model
+            omp_bind:
+              componentInputParameter: omp_bind
             source:
               runtimeValue:
                 constant: s3
@@ -1274,6 +1336,8 @@ root:
               taskOutputParameter:
                 outputParameterKey: name
                 producerTask: inspect-model
+            omp_bind:
+              componentInputParameter: omp_bind
             source:
               runtimeValue:
                 constant: oci
@@ -1479,6 +1543,10 @@ root:
         isOptional: true
         parameterType: STRING
       name:
+        defaultValue: ''
+        isOptional: true
+        parameterType: STRING
+      omp_bind:
         defaultValue: ''
         isOptional: true
         parameterType: STRING

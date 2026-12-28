@@ -8,10 +8,10 @@
 #   4. where to look in the dashboard
 #
 # Usage: demos/model-serving/run.sh [spoke] [--pause] [parameter=value ...]
-#   spoke       default spoke03
+#   spoke       default spoke03; hci-cluster: scripts/hci-day2.sh serving
 #   --pause     wait for Enter before each step (live demo)
 #   parameters  of the pipeline: model_id (default HuggingFaceTB/SmolLM2-360M-Instruct), revision (main), name
-#               (from the model id), question, max_size_gb (4)
+#               (from the model id), question, max_size_gb (4), omp_bind (nobind on several nodes)
 #   example     demos/model-serving/run.sh spoke03 --pause model_id=Qwen/Qwen3-0.6B
 # Needs the credentials of the spoke (scripts/spoke-credentials.sh), podman (the kfp client runs in a container),
 # the profile sno-rhoai compliant (DSC Ready, ODF for the bucket, internal registry), about 4 free CPUs and 12 GiB.
@@ -31,7 +31,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 CREDS=${CREDS_DIR:-/opt/assisted-installer-deepdive}
 KUBE=$CREDS/kube/config-$SPOKE
 NS=model-serving
-[ -s "$KUBE" ] || { echo "no kubeconfig $KUBE: scripts/spoke-credentials.sh $SPOKE" >&2; exit 1; }
+[ -s "$KUBE" ] || { echo "no kubeconfig $KUBE (a spoke: scripts/spoke-credentials.sh $SPOKE)" >&2; exit 1; }
 export KUBECONFIG=$KUBE
 ARGS=$(python3 -c '
 import json, sys
@@ -65,6 +65,10 @@ oc -n $NS get servingruntime,dspa,istag
 # The registry found above, unless the command line gives registry_url
 if [ -n "$REGISTRY" ] && ! printf '%s\n' "${PARAMS[@]}" | grep -q '^registry_url='; then
   ARGS=$(python3 -c 'import json,sys; a=json.loads(sys.argv[1]); a["registry_url"]=sys.argv[2]; print(json.dumps(a))' "$ARGS" "$REGISTRY")
+fi
+# The pipeline gives each deployment its own cores, numbered for one large node; on several nodes, of several sizes: no binding
+if [ "$(oc get nodes -o name | wc -l)" -gt 1 ] && ! printf '%s\n' "${PARAMS[@]}" | grep -q '^omp_bind='; then
+  ARGS=$(python3 -c 'import json,sys; a=json.loads(sys.argv[1]); a["omp_bind"]="nobind"; print(json.dumps(a))' "$ARGS")
 fi
 step "2. Pipeline serve-any-model ($ARGS)"
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT; chmod 700 "$WORK"
@@ -137,6 +141,7 @@ for isvc in $(oc -n $NS get inferenceservice -l app.kubernetes.io/part-of=model-
       echo "$json" | jq -r --arg t "$t" '"(\($t) s, \(.usage.completion_tokens) tokens) " + .choices[0].message.content'; }
 done
 
+oc annotate namespace $NS lab/tested="$(date -Is)" --overwrite >/dev/null      # all of it passed: read by scripts/hci-next.sh
 step "4. In the dashboard: https://rh-ai.apps.$SPOKE.lab.test"
 cat <<EOF
   Develop & train > Pipelines > Runs, project $NS   the graph of the run, the model card (inspect-model), the copy
