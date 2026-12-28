@@ -2,7 +2,7 @@
 
 [Hermes](https://hermes-agent.nousresearch.com) is an AI agent for the terminal. With the skills of this repository and a model on your
 own GPU, it builds, checks and repairs the lab, and you keep the decisions. This guide goes from the installation to a complete
-rebuild of the lab. It was written while Hermes 1.0.0 rebuilt the lab (2026-12-27) with Gemma 4 31B, 64K tokens of context.
+rebuild of the lab. It was written while Hermes 1.0.0 rebuilt the lab (2026-12-27 and 28) with Gemma 4 31B, 64K tokens of context.
 
 ## How it works
 
@@ -97,7 +97,21 @@ flowchart TD
 ```bash
 scripts/hermes-lab.sh turn task.md               # prints the session and the file of the answer
 scripts/hermes-lab.sh turn next.md <session>     # goes on with the same session
+scripts/hermes-lab.sh auto next.md <session> 4   # follows the graph alone: waits for the log, sends "go on", 4 turns at most
 ```
+
+`auto` stops on a question, on COMPLETE, on a failed step, or when no log is named. Check the lab when it stops, before you start it again.
+
+### Watch it work
+
+```bash
+hermes webapp password --username admin          # once; you type the password
+hermes webapp --host 0.0.0.0 --no-open           # http://<host>:9120, in a home network only
+tail -f /root/agent-chat/hermes/turns/<n>.txt    # the same, in a terminal
+```
+
+The conversation is in **Chats**. Give it a name: `hermes sessions rename <session> "Rebuild of the lab"`. Nothing moves there while
+Hermes waits: follow the log of the step. Do not write in the conversation during a turn, and do not restart the gateway of Hermes: it stops the turn.
 
 A task that works says the goal, the exact end, what is already agreed, what needs a question, and how to answer:
 
@@ -121,12 +135,32 @@ Compare the two: did it run what it says it ran?
 
 ## What we saw in the rebuild
 
-<!-- to complete at the end of the test: duration of each stage, number of turns, questions, errors -->
+The lab, wiped, was complete again with 0 KO: hub, `spoke03`, `spoke04`, two models on GPUs, the shared S3, the users, the troubleshooter.
+**13 turns, 49 minutes of work of the model**; the rest is the installations.
+
+| Stage | Turns | Time of the step |
+| --- | --- | --- |
+| Hub (OpenShift 5.0.1) | 1 | 49 min |
+| ZTP on the hub, machines of the spokes, Argo CD | 2, 3 | 21 min of Hermes |
+| `spoke03` and `spoke04` (5.0.4), together | 4, 5 | 53 min |
+| Credentials, GPU of the hub | 6 to 9 | 13 min |
+| OpenShift AI on the hub, both models, users, troubleshooter | 9 to 12 | 21 min |
+| From 2 KO to 0 | 13 | 2 min |
+
+It was not alone: another agent watched, wrote the messages between the turns and corrected the certificate of `spoke03` in Git. That
+certificate is no longer in Git, and what Hermes got wrong is now in the scripts. **They have not been through a new rebuild yet.**
+
 
 | Seen | What to do |
 | --- | --- |
 | Asked for a plan and a first question, it started the work in the same turn | For a plan only, say "do not run anything that changes the lab" |
 | It wrote a settings file of a host without asking, although `build-next.sh` said "ask" | The block list for what must never happen; a check after each turn for the rest. The block list covers commands, not the files Hermes writes |
+| It put `a && b && c` in one argument of `detached.sh`, three times, and said "WAITING" for a step that never began | `detached.sh` now refuses it. In your message: "after each detached.sh, wait 15 seconds and run --status" |
+| It printed a file of passwords to read the names in it | On the block list, and `build-next.sh` gives the names |
+| It wrote COMPLETE with 2 KO, "a known state"; the fix was in `references/debug.md` | `build-next.sh` now says COMPLETE only at 0 KO. Told to read that file, it fixed them in one turn |
+| It called a broken workbench "transient", without looking | Ask for the line of `debug.md` for each WARN, not for an opinion |
+| It said that it had written two notes: there was one | Check what it says it wrote |
+| It edited a script of the repository on `main` to get past an error | Look at `git status` after each turn. The error was a real defect: tell it to report, not to repair |
 | It did not open the second skill that `build-next.sh` named | Name the skill in your message when the stage changes |
 
 ## When it goes wrong
