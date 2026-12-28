@@ -13,6 +13,29 @@ Three layers, in order:
 | VM | the GPU and its audio function as `hostdev` of the VM | `PCI_PASSTHROUGH` → `terraform/sno` (`pci_passthrough`), or `virsh attach-device` on a running VM |
 | Cluster | Node Feature Discovery, NVIDIA GPU Operator, `ClusterPolicy` with a RHEL 10 driver image | `scripts/install-operator.sh`, `manifests/gpu/` |
 
+## A card was changed: the graph
+
+```mermaid
+flowchart TD
+  C[Card changed, host on] --> D[scripts/lab-hosts.py discover: maker, address, IOMMU group] --> K{Given to a VM?}
+  K -->|no: the line of the card says why| X[Stop: report that line]
+  K -->|yes| P[scripts/lab-hosts.py prepare]
+  P -->|KO: PCI_PASSTHROUGH of local.env is the former address| L[Put the new functions in config/local.env of that host] --> P
+  P -->|TODO: reserve the GPU| G[Ask once: prepare --apply --gpu, stop of the VM, reboot] --> P
+  P -->|0 KO, 0 to do| V{host-pci-passthrough.sh status: the VM has the new functions?}
+  V -->|the former ones too| H[Take the former hostdev out, VM off] --> V
+  V -->|yes| O[scripts/hub-gpu.sh: NVIDIA or AMD, found by itself]
+  O -->|every card offered| M[The model for this maker and this memory]
+  O -->|KO, 2nd time| S[Stop: pods and events of the operator]
+```
+
+**AMD** (written 2026-12-28, tested without a card: placement and PCI on simulated cards, fields against the definition of the operator):
+- The address changes even in the same slot: an AMD card holds a PCIe switch, its GPU is at `0000:03:00.0` for example. ASPM and the speed cap go
+  to the port of the host, above that switch.
+- `manifests/gpu/amd-deviceconfig.yaml` uses the `amdgpu` driver of RHCOS. AMD documents OpenShift up to 4.22, not 5.0, and no support for the Radeon RX.
+- The models of the lab run on vLLM CUDA. OpenShift AI has a template for AMD, `vllm-rocm-runtime-template`: the version of the lab for it is still to write, for
+  the memory of the card.
+
 ## 1. The host
 
 ### Find the device and its IOMMU group

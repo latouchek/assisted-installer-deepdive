@@ -94,6 +94,11 @@ if ai_ready; then
   ok "assisted-service /ready"
   [ "$(curl -s -m5 -o /dev/null -w '%{http_code}' "$IMAGE_SERVICE_URL/health")" = 200 ] \
     && ok "image-service /health" || ko "image-service not ready (podman logs assisted-installer-image-service)"
+  # Rule of the lab: latest Assisted Installer, latest releases of 4.22 and later and of 5.x
+  if [ -z "${MIRROR_RESOURCES_DIR:-}" ] && [[ "$TOPO" != *okd* ]]; then
+    rc=0; r=$("$REPO_DIR/scripts/ai-pod.sh" check 2>/dev/null) || rc=$?
+    case $rc in 0) ok "Assisted Installer $r" ;; 1) ko "Assisted Installer $r (scripts/ai-pod.sh up)" ;; *) echo "WARN  Assisted Installer: ${r:-not compared}" ;; esac
+  fi
   echo "     versions: $(curl -s "$API/openshift-versions" | jq -r 'to_entries | map(.key + (if .value.default then "*" else "" end)) | join(" ")')"
   [ -z "$(cluster_id_by_name "$CLUSTER_NAME")" ] && ok "no cluster named $CLUSTER_NAME" \
     || ko "a cluster named $CLUSTER_NAME already exists (scripts/destroy-cluster.sh $TOPO)"

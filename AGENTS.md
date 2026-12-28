@@ -13,6 +13,8 @@ Rules that always apply:
 1. **Git: never commit on `main`, never push `main`, never merge.** A change goes on a branch and a pull request
    that the user merges (`git switch -c <topic> origin/main` ... `gh pr create --base main`), pushed only with the
    user's agreement. Never leave files uncommitted on `main`, never tell the user to push to `main`.
+   **3 branches at most on GitHub**, `main` included: go on in the open branch rather than start one; after each merge, and before a new branch,
+   `scripts/clean-branches.sh --apply` (no need to ask: it deletes only what is entirely in `main`). A branch it keeps: ask.
 2. **Never print or commit a secret** (`credentials/`, `kube/`, keys and passwords of the host): say where it is.
 3. **Decide alone, or ask: the table below.** Ask before destroying a VM, cluster, namespace, workspace or user. Do not ask for the rest
    of what the task needs: a question about something the table allows is an interruption for nothing.

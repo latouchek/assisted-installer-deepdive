@@ -252,12 +252,11 @@ Ask the service what it can install:
 curl -s $API/openshift-versions | jq -r 'to_entries[] | "\(.key)\(if .value.default then " (default)" else "" end)"'
 ```
 ```
-4.21.42 (default)
-4.22.22
-5.0.1
+4.22.27
+5.0.6 (default)
 ```
 
-`OCP_VERSION` in `config/lab.env` picks the version (default `4.21`). The outputs of this guide come
+`OCP_VERSION` in `config/lab.env` picks the version (default `5.0`). The outputs of this guide come
 from a run with `export OCP_VERSION=5.0`. Two more questions you can ask:
 
 ```bash
@@ -774,6 +773,7 @@ In the order of this guide:
 | [14-disconnected](docs/14-disconnected.md) | A disconnected lab: mirror registry, RHCOS image server, Git mirror, the VMs kept on the LAN, the hub installed from the mirror |
 | [15-web-consoles](docs/15-web-consoles.md) | The web consoles of the lab: every address and login (hub, Fleet management, Argo CD, spokes, OpenShift AI, Quay, Gitea), with screenshots |
 | [16-gpu-passthrough](docs/16-gpu-passthrough.md) | A GPU for the SNO: PCI passthrough of an OCuLink GeForce RTX 3070 (vfio-pci, PCIe ASPM), NVIDIA GPU Operator on OpenShift 5.0 |
+| [18-compact-three-hosts](docs/18-compact-three-hosts.md) | Plan of `hci-cluster`: one node per host, without ZTP; the Assisted Installer always up to date |
 | [17-hermes](docs/17-hermes.md) | Run the lab with an AI agent, Hermes, and a model on your own GPU: skills, block list, long tasks turn by turn |
 | [troubleshooting](docs/troubleshooting.md) | Problems met and their fixes |
 
