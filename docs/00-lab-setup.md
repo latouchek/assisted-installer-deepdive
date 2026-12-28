@@ -169,7 +169,7 @@ What to know about `configmap.yml`:
   `podman play kube` starts from an empty database. Stop with `podman play kube --down pod.yml`.
 - **`OS_IMAGES`**: the image-service downloads *every* ISO listed there at startup, and a single
   download error is fatal (the pod is `restartPolicy: Never`). Keep the list short (here: x86_64,
-  4.21, 4.22, 5.0).
+  4.22, 5.0).
 - **`RELEASE_IMAGES`** must match `OS_IMAGES`, with exactly one `"default": true`.
 - `SERVICE_BASE_URL` must be reachable from the VMs (`http://10.17.3.1:8090`).
 - `AUTH_TYPE: none`: no token needed for the API.

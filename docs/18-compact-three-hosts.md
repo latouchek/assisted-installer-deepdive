@@ -1,69 +1,36 @@
 # Plan: `hci-cluster`, one OpenShift cluster on the three hosts, without ZTP
 
-**Status: first plan, 2026-12-27. Nothing here was tested.** Goal: a compact cluster (3 control-plane nodes that also run the
-applications), one node VM per host, with the features the hub and the spokes give today.
+**Status: plan of 2026-12-28, measured on the hosts, not built yet.** Goal: a compact cluster (3 control-plane nodes that also run the
+applications), one node VM per host, with the features that the hub and the spokes give today. No ZTP, no ACM.
 
-## Shape
-
-```mermaid
-flowchart TB
-  AI[Assisted Installer on .80] --> N0 & N1 & N2
-  subgraph H80 [.80, 93 GiB]
-    N0[node 0<br/>RTX 3070]
-  end
-  subgraph H82 [.82, 60 GiB]
-    N1[node 1<br/>RTX 5080]
-  end
-  subgraph H83 [.83, 123 GiB]
-    N2[node 2<br/>the largest]
-  end
-  N0 <-->|etcd, Ceph on the LAN| N1 <--> N2 <--> N0
-  GIT[This repository] --> CD[Argo CD in the cluster] --> F[Operators, OpenShift AI, S3, workspaces, models]
-```
-
-| Host | RAM | Node (proposal) | GPU | LAN |
-| --- | --- | --- | --- | --- |
-| .80 | 93 GiB | 12 vCPU, 72 GiB | RTX 3070 | 2.5 Gb/s |
-| .82 | 60 GiB | 20 vCPU, 50 GiB | RTX 5080 | 2.5 Gb/s |
-| .83 | 123 GiB | 28 vCPU, 100 GiB | none | 10 Gb/s |
-
-About 222 GiB for the cluster. It **cannot run next to the hub and the spokes**: the same RAM and the same GPUs.
-
-## Why it can work
-- The minimum with ODF is 12 cores and 40 GiB per node (`docs/08-compact-odf-ai.md`): each host has it. The 2 nodes that stay keep the quorum when one host stops.
-- All hosts have their VMs on the LAN (`br0`), under 1 ms from .83 (ping, 2026-12-27).
-- `ztp/lab/terraform/spoke` already creates a VM on another host (`libvirt_uri`), with a GPU (`pci_passthrough`), one workspace per node.
-
-## The features: what replaces ZTP
-
-| Today | On this cluster |
-| --- | --- |
-| SiteConfig, TALM, hub | Assisted Installer and its API, as `docs/03-compact.md` |
-| Policies of ACM | The same `ztp/policies/source-crs`, applied by Argo CD inside the cluster, in waves. To redo: what the policies read on the hub with templates (CA, login) |
-| LVM Storage, shared S3 of spoke03 | ODF: Ceph on the 3 nodes and its S3. No more CA of another cluster to copy |
-| GPU of the hub, GPU of spoke04 | Both in one cluster: GPU Operator, each model placed on its card by the label of the node |
-| OpenShift AI on three clusters | One, on day 2: the Assisted Installer refuses it without 2 workers |
-| Workspaces, users, RAG, model serving, `lab-admin` | The same manifests, on the cluster itself |
-| Hub troubleshooter | To adapt: one cluster instead of three |
-| ZTP, several clusters | Lost by choice. ACM can stay out |
-
-## Risks, by order
-1. **RAM of .82**: control plane, Ceph and the model on 50 GiB. Test first.
-2. **etcd** needs a fast disk on each host: measure with `fio` before the installation. Ceph writes three times over 2.5 Gb/s.
-3. **A host that stops**: the cluster stays, but its GPU model is lost, and the other nodes need room for the pods.
-4. **OpenShift 5.0**: the compact profile was validated on 4.21 with OpenShift AI 2.25. Check ODF and OpenShift AI on 5.0 with three nodes.
-5. `terraform/compact` knows one host only.
-
-## Steps
+## In short
 
 ```mermaid
 flowchart LR
-  A[1 Measure: disks, RAM, network] --> B[2 VMs on three hosts] --> C[3 Cluster and ODF] --> D[4 Argo CD in the cluster: operators, login] --> E[5 GPUs and models] --> F[6 S3, OpenShift AI, workspaces] --> G[7 Applications] --> H[8 Stop one host: does it hold?] --> I[9 Skill, graph, loop, build-next]
+  P[1 Prepare: scripts, manifests, skill<br/>the lab of today still runs] --> G{One yes<br/>of the user}
+  G --> S[2 Switch off the three clusters<br/>kept on disk] --> V[3 Three VMs, DNS] --> I[4 Installation, ODF] --> A[5 Argo CD: operators, login]
+  A --> M[6 GPUs, models] --> W[7 OpenShift AI, workspaces, applications] --> T[8 Tests, one host stopped] --> K{0 KO?}
+  K -->|yes| E[Report. The former lab: keep or delete, the user decides]
+  K -->|no, no way forward| B[Back: hci-cluster off, former lab on]
 ```
 
-## Decided (2026-12-27)
-- After the Hermes test, as a **separate skill** with its own graphs and loops. No ACM.
-- Name `hci-cluster`, domain `hci-cluster.lab.test`. Not to be confused with `hci01`, the three-node spoke of ZTP on one host.
+**Nothing is deleted.** The disks of the former lab stay: it comes back by starting its three VMs.
+
+## The cluster
+
+| | node 0, .80 | node 1, .82 | node 2, .83 |
+| --- | --- | --- | --- |
+| Host | 16 threads, 93 GiB | 24 threads, 60 GiB | 32 threads, 123 GiB |
+| VM | 14 vCPU, 72 GiB | 20 vCPU, 50 GiB | 28 vCPU, 96 GiB |
+| Left to the host | 21 GiB (registry, Assisted Installer) | 10 GiB | 27 GiB (Hermes, Claude) |
+| GPU | RTX 3070, 8 GB: `qwen3-4b` | RTX 5080, 16 GB: `qwen3-14b` | none: workbenches, pipelines, databases |
+| Disks of the VM (thin) | 200 + 250 GiB | 200 + 250 GiB | 200 + 250 GiB |
+| Free on the host | 589 GiB | 661 GiB | 670 GiB |
+| LAN | 2.5 Gb/s | 2.5 Gb/s | 10 Gb/s |
+| Write with `fdatasync`, p99 | 1.9 ms | 3.0 ms | **19 ms**, with spoke03 running |
+
+218 GiB for the cluster. The three clusters of today use 113 GiB and request 126 GiB, control planes and three OpenShift AI included.
+OpenShift: the latest 5.0 (5.0.6 today). Usable Ceph storage: 250 GiB (three copies).
 
 | Name | Address | MAC of the VM | On the router |
 | --- | --- | --- | --- |
@@ -73,5 +40,75 @@ flowchart LR
 | `hci-cluster-node1` (.82) | 192.168.8.63 | `ba:bb:cc:11:63:20` | reservation, name |
 | `hci-cluster-node2` (.83) | 192.168.8.64 | `ba:bb:cc:11:64:20` | reservation, name |
 
-They are outside the DHCP range of the router (.100 to .249), and were free that day (no reservation, no answer to ARP).
-Still to do in step 2: the dnsmasq of .80 and .83 answer for `lab.test` themselves and do not know these names yet.
+Not to be confused with `hci01`, the three-node spoke of ZTP on one host.
+
+## The features: what replaces ZTP
+
+| Today | On `hci-cluster` |
+| --- | --- |
+| SiteConfig, metal3, hub | Assisted Installer on .80, always the latest (rule below), and its API |
+| Policies of ACM, TALM | Argo CD **in the cluster**: the same `ztp/policies/source-crs`, in sync waves, followed on `main` |
+| Hub templates (login, CA) | The login by a script; the CA is not needed any more: S3 is in the cluster |
+| LVM Storage, NooBaa on spoke03 | ODF: Ceph on the three nodes (block, file, S3) |
+| Three OpenShift AI | One, on day 2: the Assisted Installer refuses it without 2 workers |
+| Models on the hub and on spoke04, relay | Both in the cluster, each on its card by the label `nvidia.com/gpu.product`; no relay |
+| Workspaces, users, RAG, model serving, `lab-admin` | The same manifests |
+| Troubleshooter of the hub and spokes | To adapt: one cluster, no ACM |
+| Several clusters, ZTP | Lost by choice |
+
+## Step by step
+
+| Step | What | Proof before the next one | Time |
+| --- | --- | --- | --- |
+| 1 | Write `config/hci-cluster.env`, the three `.tfvars`, `scripts/deploy-hci.sh`, `scripts/hci-next.sh`, the folder of Argo CD, the skill. The manifests are tried on the clusters of today (server dry run) | `check-skills.sh` 0 KO, dry run accepted, pull request merged | preparation, the lab runs |
+| 2 | Switch off spoke03, spoke04, sno-hub, in this order; take away their automatic start | 3 VMs `shut off`, memory free; `fdatasync` of .83 again: p99 under 10 ms | 10 min |
+| 3 | `ai-pod.sh up` (latest), cluster and ISO, names in dnsmasq of .80 and .83, three VMs with their GPU | 3 hosts `known`, no failed validation | 15 min |
+| 4 | Installation with ODF | 3 nodes Ready, operators Available, Ceph `HEALTH_OK` | 50 to 90 min |
+| 5 | Argo CD, then registry, NFD, GPU Operator, OpenShift AI; `lab-admin` | every Application Synced and Healthy, `admin` logs in | 40 min |
+| 6 | Models on their card, from the S3 of the cluster | both answer, `nvidia.com/gpu` 1 on nodes 0 and 1 | 30 min |
+| 7 | Workspaces and logins, RAG, model serving, troubleshooter | one real question to each application | 30 min |
+| 8 | Stop node 1, then node 0, one at a time | API and S3 answer, Ceph comes back to `HEALTH_OK` | 40 min |
+
+About 4 to 5 hours from step 2. The times come from the compact cluster of `docs/08-compact-odf-ai.md` (92 min on one host) and from the rebuild of
+2026-12-28; steps 5 to 8 are estimates.
+
+## The one question
+
+A yes to this plan covers, until the end:
+
+1. switch off `spoke03`, `spoke04` and `sno-hub` (nothing deleted), and take away their automatic start (libvirt, `gpu-vm-start`);
+2. make `gpu-vm-start` of .80 and .82 start the new node instead;
+3. add the names of `hci-cluster` to dnsmasq on .80 and .83;
+4. create the three VMs and the cluster;
+5. at step 8, stop one node at a time.
+
+Not in it, asked when the time comes: deleting the former lab, any change of the router, a reboot of a host. During the work, the applications of today do not answer.
+
+## Risks
+
+| Risk | What we do |
+| --- | --- |
+| **Memory of .82**: control plane, Ceph and the 14B model on 50 GiB (spoke04 uses 31 GiB today, without Ceph) | ODF profile `lean`, nothing else heavy on this node. Too short: the 14B model gets a smaller context, or Ceph less memory |
+| **etcd on .83**: 19 ms at p99, 10 ms at most is wanted. Two causes possible: spoke03 writes on the same disk, btrfs | Measured again at step 2, alone. Still over 10 ms: the disk of node 2 goes elsewhere before anything is installed |
+| **OpenShift 5.0 with ODF by the Assisted Installer, three nodes**: proven here on 4.21 only | The Assisted Installer of today says "supported" for ODF, Local Storage and the NVIDIA GPU on 5.0 bare metal, and the packages are in the 5.0 catalog (ODF 5.0.4). If the Assisted Installer refuses, ODF on day 2, as `ztp/policies/hci-ai.yaml` does |
+| **One host stops**: the cluster goes on, its GPU model does not | The applications already try the other model |
+| **2.5 Gb/s**, and Ceph writes three copies | Enough for models and notebooks; no large copy during a demonstration |
+| **.80 is the busiest**: registry, Assisted Installer, node 0, disk 79% full | A check at 90%; the data of Ceph stays under 250 GiB |
+
+## The Assisted Installer is always the latest
+
+Rule of the user, 2026-12-28: before each installation, the service runs its latest images, and only the latest release of **4.22 and later** and of
+**5.x** is offered and downloaded.
+
+```mermaid
+flowchart TD
+  U[scripts/ai-pod.sh up] --> L[Reads mirror.openshift.com: latest 4.22+ and 5.x] --> E{A pod exists?}
+  E -->|no| D[Downloads the images] --> N[New pod, ISO of these releases only]
+  E -->|yes| C{Behind? images or releases}
+  C -->|no| OK[Up to date]
+  C -->|yes| B{A cluster not installed yet in it?}
+  B -->|yes| K[Kept, WARN: again when it is finished]
+  B -->|no| P[Downloads the images FIRST] -->|all there| N
+  P -->|failed| S[The former pod stays, WARN]
+  N --> F[preflight.sh: KO if behind]
+```

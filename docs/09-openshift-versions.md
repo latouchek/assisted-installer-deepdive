@@ -2,7 +2,7 @@
 
 ## Choose the OpenShift version of a cluster
 
-The version comes from `OCP_VERSION` in `config/lab.env` (default `4.21`). Set it there, or for one
+The version comes from `OCP_VERSION` in `config/lab.env` (default `5.0`). Set it there, or for one
 run on the command line:
 
 ```bash
@@ -49,7 +49,7 @@ ISO can be downloaded. It only rewrites those two lines of the ConfigMap.
 ```bash
 scripts/update-ai-versions.sh -n                       # show what would change
 scripts/update-ai-versions.sh                          # latest z-streams of the minors already listed
-scripts/update-ai-versions.sh -d 4.22 4.21 4.22 5.0    # choose the minors and the default
+scripts/update-ai-versions.sh -d 4.22 4.22 5.0         # choose the minors and the default
 scripts/update-ai-versions.sh -c fast 5.0              # another channel
 ```
 
@@ -92,8 +92,9 @@ releases and ISOs by minor version, so OpenShift 5.0 and OKD 5.0 cannot be offer
 
 The pod uses the `:latest` images of `quay.io/edge-infrastructure` (assisted-service, image-service,
 UI), built from the upstream main branch, with `imagePullPolicy: Always` in `pod.yml`: every
-`podman play kube` pulls the newest build. Restarting the pod is therefore how you update it, and
-`scripts/update-ai-versions.sh --restart` does both updates at once.
+`podman play kube` pulls the newest build. `scripts/ai-pod.sh up` compares the images and the releases at each start and
+replaces a pod that is behind, once the new images are downloaded; it keeps one that holds a cluster not installed yet. `scripts/ai-pod.sh check`
+only compares, and `scripts/preflight.sh` says KO when the pod is behind. Only 4.22 and later and 5.x are offered (graph: [18](18-compact-three-hosts.md)).
 
 Which build is running:
 

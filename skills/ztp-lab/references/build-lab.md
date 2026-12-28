@@ -29,7 +29,7 @@ flowchart TD
     LD[lab-hosts.py discover: who is there, who does what] --> LP[lab-hosts.py prepare: 0 KO, 0 to do on each host] --> DNS[lab-hosts.py git: the files of the spokes match]
   end
   subgraph HUB [2 and 3 Hub]
-    CM[Same commit of the repository on both hosts] --> AI[ai-pod.sh up] --> PF[preflight.sh sno-hub: 0 KO] --> DEP[deploy-sno-hub.sh by detached.sh, ~56 min] --> CR[kubeconfig copied to the spokes host] --> PH[prepare-hub.sh, ~10 min]
+    CM[Same commit of the repository on both hosts] --> AI[ai-pod.sh up: always the latest, 4.22+ and 5.x only] --> PF[preflight.sh sno-hub: 0 KO] --> DEP[deploy-sno-hub.sh by detached.sh, ~56 min] --> CR[kubeconfig copied to the spokes host] --> PH[prepare-hub.sh, ~10 min]
   end
   subgraph M [4 Machines, before Argo CD]
     VM[terraform, setup-sushy.sh, dnsmasq] --> SEC[create-spoke-secrets.sh] --> SP[spoke-preflight.py: 0 KO for each spoke]

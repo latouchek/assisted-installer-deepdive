@@ -5,16 +5,19 @@
 # Assisted Installer images (imagePullPolicy: Always in pod.yml).
 #
 # Usage: scripts/update-ai-versions.sh [options] [minor...]
-#   minor...             versions to offer, e.g. 4.21 4.22 5.0 (default: the ones in configmap.yml)
-#   -d, --default <x.y>  default version (default: the current default if still listed, else the first)
+#   minor...             versions to offer, e.g. 4.22 5.0 (default: every minor with a stable release, from MIN_MINOR on)
+#   -d, --default <x.y>  default version (default: the current default if still listed, else the newest)
 #   -c, --channel <name> release channel: stable (default), fast or candidate
 #   -n, --dry-run        print the new lists, change nothing
+#   --out <file>         write the result there instead of configmap.yml (scripts/ai-pod.sh up does it at each start)
+#   --hub                print ztp/hub/agentserviceconfig.yaml with the latest ISOs (ztp/scripts/prepare-hub.sh does it)
 #   --restart            restart the Assisted Installer pod afterwards. Refused if it holds clusters:
 #                        the pod has no persistent volume, a restart forgets them.
 # Examples:
 #   scripts/update-ai-versions.sh -n                     # what would change
 #   scripts/update-ai-versions.sh --restart              # same versions, latest z-streams, restart
-#   scripts/update-ai-versions.sh -d 4.22 4.21 4.22 5.0  # 4.22 becomes the default
+#   scripts/update-ai-versions.sh -d 4.22 4.22 5.0       # 4.22 becomes the default
+# Rule of the lab: only the latest release of 4.22 and later and of 5.x is offered and downloaded. MIN_MINOR (4.22) is that limit.
 set -o pipefail
 source "$(dirname "$(readlink -f "$0")")/lib/common.sh"
 source "$REPO_DIR/config/lab.env"
@@ -22,6 +25,7 @@ source "$REPO_DIR/config/lab.env"
 MIRROR="${MIRROR:-https://mirror.openshift.com/pub/openshift-v4/x86_64}"
 CM="$REPO_DIR/assisted-installer/configmap.yml"
 POD="$REPO_DIR/assisted-installer/pod.yml"
+MIN_MINOR=${MIN_MINOR:-4.22}; OUT=""; HUB=0
 CHANNEL=stable; DEFAULT=""; DRY=0; RESTART=0; MINORS=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -29,7 +33,9 @@ while [ $# -gt 0 ]; do
     -c|--channel) CHANNEL=$2; shift ;;
     -n|--dry-run) DRY=1 ;;
     --restart) RESTART=1 ;;
-    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    --out) OUT=$2; shift ;;
+    --hub) HUB=1 ;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
     -*) die "unknown option $1" ;;
     *) MINORS+=("$1") ;;
   esac
@@ -45,10 +51,17 @@ PY
 }
 CUR_REL=$(current RELEASE_IMAGES) || die "cannot read RELEASE_IMAGES in $CM"
 CUR_OS=$(current OS_IMAGES) || die "cannot read OS_IMAGES in $CM"
-[ ${#MINORS[@]} -gt 0 ] || mapfile -t MINORS < <(jq -r '.[].openshift_version' <<<"$CUR_REL")
+at_least() { [ "$(printf '%s\n' "$1" "$2" | sort -V | head -1)" = "$2" ]; }     # at_least 5.0 4.22
+if [ ${#MINORS[@]} -eq 0 ]; then
+  # Every folder stable-x.y of the mirror. One without a release yet is left out
+  LIST=$(curl -sf -m 20 "$MIRROR/clients/ocp/" | grep -oE "$CHANNEL-[0-9]+\.[0-9]+/" | grep -oE '[0-9]+\.[0-9]+' | sort -uV)
+  [ -n "$LIST" ] || die "no answer of $MIRROR"
+  for m in $LIST; do at_least "$m" "$MIN_MINOR" && curl -sf -m 20 -o /dev/null "$MIRROR/clients/ocp/$CHANNEL-$m/release.txt" && MINORS+=("$m"); done
+fi
+for m in "${MINORS[@]}"; do at_least "$m" "$MIN_MINOR" || die "$m is older than $MIN_MINOR: not offered in this lab (MIN_MINOR=$m for one time)"; done
 CUR_DEFAULT=$(jq -r '.[] | select(.default == true) | .openshift_version' <<<"$CUR_REL")
 if [ -z "$DEFAULT" ]; then
-  DEFAULT=${MINORS[0]}
+  DEFAULT=${MINORS[-1]}
   for m in "${MINORS[@]}"; do [ "$m" = "$CUR_DEFAULT" ] && DEFAULT=$m; done
 fi
 [[ " ${MINORS[*]} " == *" $DEFAULT "* ]] || die "default $DEFAULT is not in the list: ${MINORS[*]}"
@@ -70,7 +83,7 @@ for m in "${MINORS[@]}"; do
   [ -n "$RHCOS" ] || die "$m: no rhcos-id.txt"
   # One unreachable URL stops the image-service at startup: check it now
   [ "$(curl -s -m 20 -o /dev/null -I -w '%{http_code}' "$ISO_URL")" = 200 ] || die "$m: ISO not reachable: $ISO_URL"
-  log "$m: release $REL ($CHANNEL), RHCOS ISO $Z ($RHCOS)$([ "$m" = "$DEFAULT" ] && echo ', default')"
+  log "$m: release $REL ($CHANNEL), RHCOS ISO $Z ($RHCOS)$([ "$m" = "$DEFAULT" ] && echo ', default')" >&2
   OS_IMAGES=$(jq -c --arg m "$m" --arg u "$ISO_URL" --arg v "$RHCOS" \
     '. + [{openshift_version: $m, cpu_architecture: "x86_64", url: $u, version: $v}]' <<<"$OS_IMAGES")
   RELEASE_IMAGES=$(jq -c --arg m "$m" --arg r "$REL" --argjson d "$([ "$m" = "$DEFAULT" ] && echo true || echo false)" \
@@ -82,8 +95,20 @@ done
 # minor: release, RHCOS ISO (z-stream from the URL), default flag
 summary() { jq -rn --argjson rel "$1" --argjson os "$2" '$rel[] | .openshift_version as $m
   | "  \($m): release \(.version), ISO \([$os[] | select(.openshift_version == $m) | .url | capture("rhcos-(?<z>[0-9.]+)-").z][0] // "none")\(if .default then " (default)" else "" end)"'; }
+if [ $HUB = 1 ]; then
+  "$PY3" -I - "$REPO_DIR/ztp/hub/agentserviceconfig.yaml" "$OS_IMAGES" <<'PY' || die "agentserviceconfig.yaml not understood"
+import json, re, sys
+text, images = open(sys.argv[1]).read(), json.loads(sys.argv[2])
+new = "  osImages:\n" + "".join(f'    - openshiftVersion: "{i["openshift_version"]}"\n      cpuArchitecture: {i["cpu_architecture"]}\n'
+                             f'      version: "{i["version"]}"\n      url: {i["url"]}\n' for i in images)
+text, n = re.subn(r"  osImages:\n(?:    .*\n?)+", new, text)
+sys.exit(1) if n != 1 else print(text, end="")
+PY
+  exit 0
+fi
 echo "--- before"; summary "$CUR_REL" "$CUR_OS"
 echo "--- after";  summary "$RELEASE_IMAGES" "$OS_IMAGES"
+[ -z "$OUT" ] || { cp "$CM" "$OUT" && CM=$OUT; }
 [ $DRY = 1 ] && { echo "dry run: $CM not changed"; exit 0; }
 
 # Rewrite only the two lines, keeping the rest of the file as it is
@@ -99,6 +124,7 @@ open(path, "w").write(text)
 PY
 [ $? = 0 ] || die "could not update $CM"
 log "Updated $CM"
+[ -z "$OUT" ] || exit 0
 
 if [ $RESTART = 0 ]; then
   echo "Restart the pod to use it (it forgets every cluster it holds):"

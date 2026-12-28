@@ -144,7 +144,9 @@ if [ -n "${MIRROR_REGISTRY:-}" ]; then
   oc patch agentserviceconfig agent --type merge -p '{"spec":{"mirrorRegistryRef":{"name":"mirror-registry-config"}}}' >/dev/null
   log "   disconnected: ISOs from $IMAGES_URL, mirrors of $(grep -c '^\[\[registry\]\]' "$regconf") sources handed to the spokes"
 else
-  oc apply -f $HUB_DIR/agentserviceconfig.yaml >/dev/null
+  # The latest ISOs of 4.22 and later and of 5.x (rule of the lab); without an answer of the mirror, those of the file
+  if [ "$HUB_DIR" = hub ] && asc=$(../scripts/update-ai-versions.sh --hub 2>/dev/null) && [ -n "$asc" ]; then oc apply -f - <<<"$asc" >/dev/null
+  else log "   ISOs of the file: the latest ones could not be read"; oc apply -f $HUB_DIR/agentserviceconfig.yaml >/dev/null; fi
 fi
 wait_for 900 "assisted-service" oc -n $MCE_NS rollout status deployment/assisted-service --timeout=10s
 wait_for 900 "assisted-image-service" oc -n $MCE_NS rollout status statefulset/assisted-image-service --timeout=10s

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts or stops the Assisted Installer pod (assisted-installer/pod.yml).
 #
-#   scripts/ai-pod.sh up|down|restart|render [configmap]   configmap: file of assisted-installer/ (default configmap.yml,
+#   scripts/ai-pod.sh up|down|restart|render|check [configmap]   configmap: file of assisted-installer/ (default configmap.yml,
 #                                                     configmap-okd.yml for OKD, docs/11-okd-sno.md,
 #                                                     configmap-disconnected.yml for a disconnected lab, docs/14-disconnected.md)
 #
@@ -11,7 +11,10 @@
 # configmap-disconnected.yml goes with pod-disconnected.yml: images from MIRROR_REGISTRY, and the @...@ values
 # filled in from config/lab.env, the oc-mirror resources (MIRROR_RESOURCES_DIR) and the CA (MIRROR_CA_FILE).
 # render writes the files 'up' would use to assisted-installer/rendered/ (ignored by git), without starting anything.
-# up on a stopped pod starts it again with its clusters. down removes it: it forgets every cluster, and the next up downloads the ISOs again (docs/00-lab-setup.md).
+# Always up to date (rule of the lab): 'up' reads the latest releases (4.22 and later, 5.x) and the latest Assisted Installer images first.
+# A pod that exists and is behind is replaced, unless it holds a cluster that is not installed yet: then it stays, and says so.
+# check changes nothing: exit 0 = up to date, 1 = behind, 2 = no pod, 3 = cannot tell (no Internet). OKD and disconnected pods: not compared.
+# down removes it: it forgets every cluster, and the next up downloads the ISOs again (docs/00-lab-setup.md).
 set -euo pipefail
 source "$(dirname "$0")/lib/common.sh"
 source "$REPO_DIR/config/lab.env"
@@ -50,15 +53,84 @@ open(pod_out, "w").write(pod.replace("@MIRROR_HOSTNAMES@", ", ".join(f'"{h}"' fo
 PY
 }
 
+LATEST="$REPO_DIR/assisted-installer/rendered/latest.yml"       # configmap.yml with the lists of the day
+LISTS="$REPO_DIR/assisted-installer/rendered/running.lists"     # the lists given to the pod that exists
+STANDARD=""; [ "$(basename "$CM_FILE")" != configmap.yml ] || STANDARD=1
+lists() { grep -E '^ *(OS_IMAGES|RELEASE_IMAGES):' "$1"; }
+
+fetch_latest() {
+  mkdir -p "$(dirname "$LATEST")"
+  "$REPO_DIR/scripts/update-ai-versions.sh" --out "$LATEST.new" >/dev/null && mv "$LATEST.new" "$LATEST"
+}
+
+behind() {   # prints why the pod that exists is behind; 0 = behind, 1 = up to date, 3 = cannot tell
+  local why="" n want have
+  cmp -s <(lists "$LATEST") "$LISTS" || why="OpenShift versions"
+  for n in assisted-service:assisted-installer-service assisted-image-service:assisted-installer-image-service assisted-installer-ui:assisted-installer-ui; do
+    want=$(curl -sf -m 15 "https://quay.io/api/v1/repository/edge-infrastructure/${n%%:*}/tag/?specificTag=latest&onlyActiveTags=true" | jq -r '.tags[0].manifest_digest // empty') || true
+    [ -n "$want" ] || return 3
+    # an image of several architectures has the digest of its list, and the one of its own architecture
+    have=$(podman image inspect "$(podman container inspect "${n#*:}" --format '{{.Image}}')" --format '{{join .RepoDigests " "}}' 2>/dev/null)
+    [[ "$have" == *"$want"* ]] || why+="${why:+, }image ${n%%:*}"
+  done
+  [ -n "$why" ] || return 1
+  echo "$why"
+}
+
+busy() {   # clusters that a new pod would lose while they still need it: all but the installed ones
+  curl -sf -m 10 "$API/clusters" | jq -r '[.[] | select(.status != "installed") | "\(.name) (\(.status))"] | join(", ")'
+}
+
+pull_images() {   # all of them before anything is stopped; 0 = every image of the pod is the latest
+  local imgs hosts="" h ip a; imgs=$(sed -nE 's/^ *-? *image: *//p' "$POD" | sort -u)
+  # Quay sends to a CDN of which some addresses did not answer from this lab (2026-12-28): podman then waits for minutes. An address
+  # that answers is used for this download only, in its own mount namespace: /etc/hosts of the host is not changed, TLS is still checked
+  for h in cdn01.quay.io cdn02.quay.io cdn03.quay.io; do
+    curl -s -m 5 -o /dev/null "https://$h/" && ! getent ahostsv4 "$h" | awk '{print $1}' | sort -u | while read -r a; do curl -s -m 3 -o /dev/null --resolve "$h:443:$a" "https://$h/" || echo bad; done | grep -q bad && continue
+    for ip in $({ getent ahostsv4 "$h" | awk '{print $1}'; for a in 8.8.8.8 9.9.9.9 1.1.1.1; do dig +short +time=2 +tries=1 "@$a" "$h" 2>/dev/null; done; } | grep -E '^[0-9.]+$' | sort -u); do
+      curl -s -m 3 -o /dev/null --resolve "$h:443:$ip" "https://$h/" && { hosts+="$ip $h"$'\n'; break; }
+    done
+  done
+  [ -z "$hosts" ] || log "Some addresses of the CDN of Quay do not answer: using $(paste -sd' ' <<<"${hosts%$'\n'}")"
+  IMGS=$imgs HOSTS=$hosts unshare -m bash -c '
+    if [ -n "$HOSTS" ]; then f=$(mktemp); { cat /etc/hosts; printf %s "$HOSTS"; } > "$f"; chmod 644 "$f"; mount --bind "$f" /etc/hosts; fi
+    rc=0; pids=(); for i in $IMGS; do ( for _ in 1 2; do timeout 300 podman pull -q "$i" >/dev/null 2>&1 && exit 0; sleep 3; done; echo "not downloaded: $i" >&2; exit 1 ) & pids+=($!); done
+    for p in "${pids[@]}"; do wait "$p" || rc=1; done; [ -z "${f:-}" ] || rm -f "$f"; exit $rc'
+}
+
+check() {
+  podman pod exists assisted-installer || { echo "no pod"; return 2; }
+  [ -n "$STANDARD" ] || { echo "not compared: $(basename "$CM_FILE")"; return 0; }
+  fetch_latest || { echo "the latest versions cannot be read (no Internet?)"; return 3; }
+  local why rc=0; why=$(behind) || rc=$?
+  case $rc in 0) echo "behind: $why"; return 1 ;; 1) echo "up to date"; return 0 ;; *) echo "Quay does not answer"; return 3 ;; esac
+}
+
 up() {
-  local cm pod state
+  local cm pod state why b rc=0 src=$CM_FILE pulled=""
+  if [ -n "$STANDARD" ]; then
+    if fetch_latest; then src=$LATEST; log "Latest: $(lists "$LATEST" | grep -oE '"version":"[0-9]+\.[0-9]+\.[0-9]+"' | grep -oE '[0-9.]+' | xargs)"
+    elif [ -s "$LATEST" ]; then src=$LATEST; log "WARN: mirror.openshift.com does not answer: versions of $(date -r "$LATEST" +%F)"
+    else log "WARN: mirror.openshift.com does not answer: versions of configmap.yml"; fi
+  fi
+  # A start that was interrupted leaves a pod without its four containers: it holds nothing
+  if podman pod exists assisted-installer && ! podman container exists assisted-installer-service; then log "Incomplete pod: removed"; down; fi
   # After a reboot of the host the pod exists, stopped: "play kube" refuses it. Start it, with the clusters it holds
   if podman pod exists assisted-installer; then
     state=$(podman pod inspect assisted-installer | jq -r 'if type == "array" then .[0] else . end | .State')
-    [ "$state" = Running ] && { log "Already running (restart = a new pod, without its clusters)"; return; }
-    log "The pod exists ($state): starting it, with the clusters it held (restart = a new pod, without them)"
-    podman pod start assisted-installer >/dev/null
-    return
+    if [ "$state" != Running ]; then log "The pod exists ($state): starting it, with the clusters it held"; podman pod start assisted-installer >/dev/null; fi
+    [ -n "$STANDARD" ] && [ -s "$LATEST" ] || { log "Running (restart = a new pod, without its clusters)"; return; }
+    why=$(behind) || rc=$?
+    [ $rc = 1 ] && { log "Up to date"; return; }
+    [ $rc = 0 ] || { log "WARN: Quay does not answer, the images were not compared: the pod stays"; return; }
+    wait_for 1200 "assisted-service, to read its clusters" ai_ready || die "the pod is behind ($why) and does not answer: podman logs assisted-installer-service, then scripts/ai-pod.sh restart"
+    b=$(busy) || die "clusters not readable: $API/clusters"
+    [ -z "$b" ] || { log "WARN: behind ($why), kept for its clusters: $b. When they are installed or destroyed: scripts/ai-pod.sh up"; return; }
+    log "Behind ($why): downloading the images first"
+    pull_images || { log "WARN: images not downloaded: the pod stays as it is. Again later: scripts/ai-pod.sh up"; return; }
+    pulled=1
+    log "A new pod. It forgets its installed clusters, which do not need it"
+    down
   fi
   cm=$(mktemp --suffix=.yml); pod=$(mktemp --suffix=.yml)
   trap 'rm -f "$cm" "$pod"' RETURN
@@ -68,9 +140,13 @@ up() {
     log "Starting the Assisted Installer (disconnected): images from $MIRROR_REGISTRY, ISOs from $IMAGES_URL, SERVICE_BASE_URL=$AI_URL"
     podman play kube --authfile "$MIRROR_AUTH_FILE" --configmap "$cm" "$pod" >/dev/null
   else
-    sed -E "s#^(\s*SERVICE_BASE_URL:).*#\1 $AI_URL#" "$CM_FILE" > "$cm"
+    sed -E "s#^(\s*SERVICE_BASE_URL:).*#\1 $AI_URL#" "$src" > "$cm"
+    mkdir -p "$(dirname "$LISTS")"; lists "$src" > "$LISTS"
     log "Starting the Assisted Installer: $(basename "$CM_FILE"), SERVICE_BASE_URL=$AI_URL"
-    podman play kube --configmap "$cm" "$POD" >/dev/null
+    # Images already here: play kube must not need the network once the former pod is gone
+    [ -n "$pulled" ] || pull_images || log "WARN: some images could not be downloaded: those already on this host are used"
+    sed 's/imagePullPolicy: Always/imagePullPolicy: IfNotPresent/' "$POD" > "$pod"
+    podman play kube --configmap "$cm" "$pod" >/dev/null
   fi
   log "Pod started. The image-service downloads every ISO of OS_IMAGES first: GET $AI_URL/ready, $IMAGE_SERVICE_URL/health"
 }
@@ -98,6 +174,7 @@ case "$ACTION" in
   up) up ;;
   render) render ;;
   down) down ;;
+  check) check ;;
   restart) down; up ;;
-  *) die "usage: $0 up|down|restart|render [configmap]" ;;
+  *) die "usage: $0 up|down|restart|render|check [configmap]" ;;
 esac

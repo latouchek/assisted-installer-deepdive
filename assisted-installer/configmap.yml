@@ -25,12 +25,12 @@ data:
   ISO_IMAGE_TYPE: "full-iso"
   LISTEN_PORT: "8888"
   NTP_DEFAULT_SERVER: ""
-  OS_IMAGES: '[{"openshift_version":"4.21","cpu_architecture":"x86_64","url":"https://mirror.openshift.com/pub/openshift-v4/x86_64/dependencies/rhcos/4.21/4.21.41/rhcos-4.21.41-x86_64-live-iso.x86_64.iso","version":"9.6.20261027-0"},{"openshift_version":"4.22","cpu_architecture":"x86_64","url":"https://mirror.openshift.com/pub/openshift-v4/x86_64/dependencies/rhcos/4.22/4.22.24/rhcos-4.22.24-x86_64-live-iso.x86_64.iso","version":"9.8.20261108-0"},{"openshift_version":"5.0","cpu_architecture":"x86_64","url":"https://mirror.openshift.com/pub/openshift-v4/x86_64/dependencies/rhcos/5.0/5.0.3/rhcos-5.0.3-x86_64-live-iso.x86_64.iso","version":"9.8.20261108-0"}]'
+  OS_IMAGES: '[{"openshift_version":"4.22","cpu_architecture":"x86_64","url":"https://mirror.openshift.com/pub/openshift-v4/x86_64/dependencies/rhcos/4.22/4.22.27/rhcos-4.22.27-x86_64-live-iso.x86_64.iso","version":"9.8.20261108-0"},{"openshift_version":"5.0","cpu_architecture":"x86_64","url":"https://mirror.openshift.com/pub/openshift-v4/x86_64/dependencies/rhcos/5.0/5.0.6/rhcos-5.0.6-x86_64-live-iso.x86_64.iso","version":"9.8.20261108-0"}]'
   POSTGRESQL_DATABASE: installer
   POSTGRESQL_PASSWORD: admin
   POSTGRESQL_USER: admin
   PUBLIC_CONTAINER_REGISTRIES: 'quay.io,registry.ci.openshift.org'
-  RELEASE_IMAGES: '[{"openshift_version":"4.21","cpu_architecture":"x86_64","cpu_architectures":["x86_64"],"url":"quay.io/openshift-release-dev/ocp-release:4.21.42-x86_64","version":"4.21.42","default":true},{"openshift_version":"4.22","cpu_architecture":"x86_64","cpu_architectures":["x86_64"],"url":"quay.io/openshift-release-dev/ocp-release:4.22.22-x86_64","version":"4.22.22"},{"openshift_version":"5.0","cpu_architecture":"x86_64","cpu_architectures":["x86_64"],"url":"quay.io/openshift-release-dev/ocp-release:5.0.1-x86_64","version":"5.0.1"}]'
+  RELEASE_IMAGES: '[{"openshift_version":"4.22","cpu_architecture":"x86_64","cpu_architectures":["x86_64"],"url":"quay.io/openshift-release-dev/ocp-release:4.22.27-x86_64","version":"4.22.27"},{"openshift_version":"5.0","cpu_architecture":"x86_64","cpu_architectures":["x86_64"],"url":"quay.io/openshift-release-dev/ocp-release:5.0.6-x86_64","version":"5.0.6","default":true}]'
   SERVICE_BASE_URL: http://10.17.3.1:8090
   STORAGE: filesystem
   ENABLE_UPGRADE_AGENT: "true"

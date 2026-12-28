@@ -100,25 +100,24 @@ After a host reboot, the Open vSwitch VLAN ports lose their IPs: `terraform/netw
 changes host networking) or `lab-ovs.service`. Missing DNS/NTP entries mean changing host files (`config/dnsmasq-ocp.conf`, `config/chrony-lab.conf`):
 ask before editing `/etc`.
 
-### 1. Assisted Installer (if `curl -s -o /dev/null -w '%{http_code}' $AI_URL/ready` ≠ 200)
+### 1. Assisted Installer: always the latest (rule of the user)
 ```bash
-scripts/ai-pod.sh restart        # = podman play kube --down / --configmap configmap.yml, SERVICE_BASE_URL from AI_URL
+scripts/ai-pod.sh up             # before EVERY installation, also when it already answers; ~1 min, ~10 min when images and ISOs are new
+scripts/ai-pod.sh check          # compares only: 0 up to date, 1 behind
 scripts/ai-pod.sh restart configmap-disconnected.yml   # disconnected lab (MIRROR_RESOURCES_DIR set): pod and images from the mirror
 ```
-Disconnected lab: always `configmap-disconnected.yml` (the plain one pulls from quay.io and the VMs could not use
-it); `scripts/ai-pod.sh render configmap-disconnected.yml` writes the filled-in files to `assisted-installer/rendered/`
-to check them; `openshift-versions` lists only the mirrored releases (4.22.22, 5.0.1).
+`up` offers only the latest release of 4.22 and later and of 5.x, never an older minor, and replaces a pod that is behind: images first, then
+the pod. It keeps a pod that holds a cluster not installed yet: then finish or destroy that one, no question. Never add a version by hand in
+`configmap.yml`. Graph: `docs/18-compact-three-hosts.md`; details: `docs/09-openshift-versions.md`, `scripts/update-ai-versions.sh -n`.
+Disconnected lab: always `configmap-disconnected.yml`; `scripts/ai-pod.sh render` writes the filled-in files to `assisted-installer/rendered/`.
 No persistent volume, on purpose: never switch to one. Wait for `http://127.0.0.1:8888/health` = 200.
-Versions: `OS_IMAGES` / `RELEASE_IMAGES` in `configmap.yml` (short lists, one `"default": true`), rebuilt from
-mirror.openshift.com by `scripts/update-ai-versions.sh [-n] [-d x.y] [minor...]`; `--restart` restarts the pod and
-pulls the newest Assisted Installer images. A restart forgets every cluster in the Assisted Installer: never restart
-while one is installing. Cluster version: `OCP_VERSION=x.y scripts/deploy-...` (`docs/09-openshift-versions.md`).
+Cluster version: `OCP_VERSION=x.y scripts/deploy-...` (default 5.0).
 
 ### 2. Deploy
 
 ```mermaid
 flowchart LR
-  R[ai-pod.sh up: API 200] --> P[preflight.sh topology] -->|KO: fix, again| P
+  R[ai-pod.sh up: latest images, latest 4.22+ and 5.x] --> P[preflight.sh topology] -->|KO: fix, again| P
   P -->|0 KO| D[deploy script, detached] --> T[tail the log every 1-2 min]
   T -->|EXIT=0| S[status.sh] --> C[ztp/scripts/clean-leftover-pods.sh] --> N{Hub of ZTP?}
   T -->|EXIT=3| Y[day2.sh topology, one time] --> S

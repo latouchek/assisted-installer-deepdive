@@ -4,6 +4,25 @@
 own GPU, it builds, checks and repairs the lab, and you keep the decisions. This guide goes from the installation to a complete
 rebuild of the lab. It was written while Hermes 1.0.0 rebuilt the lab (2026-12-27 and 28) with Gemma 4 31B, 64K tokens of context.
 
+## In five minutes
+
+```bash
+cd /opt/assisted-installer-deepdive
+scripts/hermes-lab.sh check                # 0 KO, else: scripts/hermes-lab.sh setup
+hermes -s ztp-lab                          # a conversation; -s assisted-installer-lab for a cluster without ZTP
+```
+
+| You want | Say, word for word |
+| --- | --- |
+| The state of the lab | "Run ztp/scripts/lab-health.sh. For each KO and WARN: its cause, its fix, alone or ask." |
+| A repair | "Bring lab-health.sh to 0 KO. Do each fix marked [alone], ask me once for the others." |
+| A new spoke, or the whole lab | "Read what this task will need, then give me one plan with everything you must ask. After my yes, go on until COMPLETE." |
+| A user | "Create the workspace of dave on spoke03, with the login. Stop before the push." |
+| To understand | "Explain the graph of the skill for this step. Run nothing." |
+
+It works for a long time alone? `scripts/hermes-lab.sh auto` (step 4). You watch: `http://<host>:9120`, **Chats**. You check at the end:
+`ztp/scripts/build-next.sh` says COMPLETE and `ztp/scripts/lab-health.sh` 0 KO. You decide: deletions, reboots, network, updates of OpenShift, push and merge.
+
 ## How it works
 
 ```mermaid
@@ -137,6 +156,20 @@ or less freedom, change that table, not your messages.
 
 What the block list refuses stays refused, even after your yes: you run those commands. The approvals of Hermes also stop some commands that
 change a host (`systemctl restart`, a copy to `/etc`) in a turn that nobody watches: it then has to ask, whatever the table says.
+
+### The next one: `hci-cluster` with Hermes
+
+[The plan](18-compact-three-hosts.md) is written; its scripts and its skill come first, then this message starts the construction (not before: today Hermes would have
+to invent the scripts):
+
+```text
+Build hci-cluster, following docs/18-compact-three-hosts.md and its skill, without ZTP and without ACM.
+Finished when its next-step script says COMPLETE and its health check shows 0 KO.
+My yes to the plan covers its section "The one question", nothing else. Delete nothing: the former clusters stay, switched off.
+Before the installation, scripts/ai-pod.sh up: the Assisted Installer must be the latest.
+One stage at a time. A long step runs with scripts/detached.sh, log in /var/log; after 15 seconds, --status.
+End each answer with the stage, what you checked, and one line WAITING: <log>, QUESTION: or COMPLETE.
+```
 
 ## Step 5. Check what it says
 
