@@ -85,9 +85,11 @@ def gpus():
         group = [g for g in group if not rd(f"/sys/bus/pci/devices/{g}/class").startswith("0x06")]
         same = sorted(os.path.basename(f) for f in glob.glob(p.rsplit(".", 1)[0] + ".*"))
         bar = max([int(e, 16) - int(s, 16) + 1 for s, e, _ in (l.split() for l in rd(p + "/resource").splitlines()) if int(e, 16)] or [0])
+        # a Radeon inside an AMD processor is not on bus 00 and can be alone in its group: functions of the processor (vendor 1022) share its slot
+        in_cpu = any(rd(f"/sys/bus/pci/devices/{f}/vendor") == "0x1022" for f in same)
         r.append({"address": a, "vendor": rd(p + "/vendor")[2:], "device": rd(p + "/device")[2:], "functions": same, "group": group,
                   "alone": not set(group) - set(same), "driver": link(p + "/driver"), "boot_display": rd(p + "/boot_vga") == "1",
-                  "root_bus": a.split(":")[1] == "00", "bar_mib": bar >> 20,
+                  "root_bus": a.split(":")[1] == "00" or in_cpu, "bar_mib": bar >> 20,
                   "name": re.sub(r"^\S+ ", "", sh(f"command -v lspci >/dev/null && lspci -s {a}")) or f"{rd(p + '/vendor')}:{rd(p + '/device')}"})
     return r
 

@@ -24,6 +24,7 @@ flowchart LR
 | VM | 14 vCPU, 72 GiB | 20 vCPU, 50 GiB | 28 vCPU, 96 GiB |
 | Left to the host | 21 GiB (registry, Assisted Installer) | 10 GiB | 27 GiB (Hermes, Claude) |
 | GPU | RTX 3070, 8 GB: `qwen3-4b` | RTX 5080, 16 GB: `qwen3-14b` | none: workbenches, pipelines, databases |
+| Card found by itself | `lab-hosts.py`, `hub-gpu.sh`: NVIDIA or AMD | same | the Radeon and the NPU of the processor stay with the host |
 | Disks of the VM (thin) | 200 + 250 GiB | 200 + 250 GiB | 200 + 250 GiB |
 | Free on the host | 589 GiB | 661 GiB | 670 GiB |
 | LAN | 2.5 Gb/s | 2.5 Gb/s | 10 Gb/s |
@@ -91,9 +92,16 @@ Not in it, asked when the time comes: deleting the former lab, any change of the
 | **Memory of .82**: control plane, Ceph and the 14B model on 50 GiB (spoke04 uses 31 GiB today, without Ceph) | ODF profile `lean`, nothing else heavy on this node. Too short: the 14B model gets a smaller context, or Ceph less memory |
 | **etcd on .83**: 19 ms at p99, 10 ms at most is wanted. Two causes possible: spoke03 writes on the same disk, btrfs | Measured again at step 2, alone. Still over 10 ms: the disk of node 2 goes elsewhere before anything is installed |
 | **OpenShift 5.0 with ODF by the Assisted Installer, three nodes**: proven here on 4.21 only | The Assisted Installer of today says "supported" for ODF, Local Storage and the NVIDIA GPU on 5.0 bare metal, and the packages are in the 5.0 catalog (ODF 5.0.4). If the Assisted Installer refuses, ODF on day 2, as `ztp/policies/hci-ai.yaml` does |
+| **An AMD card replaces the RTX 3070**: never run here; AMD lists neither OpenShift 5.0 nor the Radeon RX as supported | Found and installed by `hub-gpu.sh`; the model of node 0 then needs vLLM for ROCm. If it fails, node 1 still serves its model. Graph: [16](16-gpu-passthrough.md) |
 | **One host stops**: the cluster goes on, its GPU model does not | The applications already try the other model |
 | **2.5 Gb/s**, and Ceph writes three copies | Enough for models and notebooks; no large copy during a demonstration |
 | **.80 is the busiest**: registry, Assisted Installer, node 0, disk 79% full | A check at 90%; the data of Ceph stays under 250 GiB |
+
+## The NPU of .83 (Strix Halo)
+
+Not in the cluster. AMD: "Due to hardware constraint, the NPU device can't be passed through to a VM" (`amd/xdna-driver`, issue 178), and the node is a VM. RHCOS
+10.2 has no `amdxdna` driver either (looked for on spoke03), and no Kubernetes plugin for it was found. What can work: a model server on the **host** .83 (its
+driver is loaded, `/dev/accel/accel0`), for example Lemonade with FastFlowLM, called by the cluster as an external model. Small models only; not tried.
 
 ## The Assisted Installer is always the latest
 

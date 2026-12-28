@@ -111,7 +111,8 @@ check_gpu_host() {   # the host of spoke04 (README part 25)
   local r
   r=$(timeout 20 ssh -n -o BatchMode=yes -o ConnectTimeout=5 "root@$GPU_HOST" '
     echo "up $(cut -d. -f1 /proc/uptime)"; echo "vm $(virsh domstate spoke04-node0 2>/dev/null | head -1)"
-    echo "gpu $(lspci -nnk -d 10de: | grep -c "driver in use: vfio-pci")"
+    n=0 v=0; for a in $(virsh dumpxml spoke04-node0 2>/dev/null | tr -d "\n" | grep -oE "<hostdev[^>]*type=.pci.*</hostdev>" | grep -oE "<source>[^/]*<address [^/]*/>" | sed -E "s/.*domain=.0x([0-9a-f]+). bus=.0x([0-9a-f]+). slot=.0x([0-9a-f]+). function=.0x([0-9a-f]+).*/\1:\2:\3.\4/"); do
+      n=$((n+1)); [ "$(basename "$(readlink "/sys/bus/pci/devices/$a/driver")")" = vfio-pci ] && v=$((v+1)); done; echo "gpu $v/$n"
     echo "sushy $(systemctl is-active sushy-tools)"
     echo "mem $(free -g | awk "/^Mem/{print \$7}")"; echo "disk $(df --output=pcent / | tail -1 | tr -d " ")"') \
     || { ko "no ssh to root@$GPU_HOST; fix: is the host on?"; return; }
@@ -119,7 +120,7 @@ check_gpu_host() {   # the host of spoke04 (README part 25)
   boot_info "$(get up)"
   [ "$(get vm)" = running ] && ok "VM spoke04-node0 running" \
     || ko "VM spoke04-node0 $(get vm); fix: on $GPU_HOST, systemctl status gpu-vm-start, then virsh start spoke04-node0"
-  [ "$(get gpu)" = 2 ] && ok "GPU and its audio on vfio-pci" || ko "GPU not on vfio-pci; fix: scripts/host-pci-passthrough.sh status there"
+  [[ $(get gpu) =~ ^([1-9][0-9]*)/([0-9]+)$ && ${BASH_REMATCH[1]} = "${BASH_REMATCH[2]}" ]] && ok "GPU of the VM on vfio-pci ($(get gpu) functions)" || ko "GPU not on vfio-pci ($(get gpu)); fix: scripts/host-pci-passthrough.sh status there"
   [ "$(get sushy)" = active ] && ok "BMC emulator sushy-tools" || warn "sushy-tools $(get sushy): needed only to install spoke04"
   info "memory available: $(get mem) GiB (the VM pins 50); disk /: $(get disk) used"
 }

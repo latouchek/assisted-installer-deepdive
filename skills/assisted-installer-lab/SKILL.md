@@ -210,9 +210,8 @@ Delete temporary JSON files that contain the pull secret.
   the boot settings of the host: ask first.
 - VM: `PCI_PASSTHROUGH="0000:01:00.0 0000:01:00.1"` in `config/local.env` before `deploy-sno*.sh` (preflight checks
   it), or `virsh attach-device <vm> <hostdev.xml> --live --config` on a running VM.
-- Cluster: `install-operator.sh nfd`, `install-operator.sh gpu-operator-certified -s certified-operators`,
-  `oc apply -f manifests/gpu/nfd-instance.yaml`, then `manifests/gpu/clusterpolicy.yaml` (RHEL 10 driver image:
-  the CSV default is RHEL 9 and fails on OpenShift 5.0). Expected: ClusterPolicy `ready`, node `nvidia.com/gpu: 1`.
+- Cluster: `scripts/hub-gpu.sh` (`KUBECONFIG` = any cluster) finds the maker of each card and installs its operator: NVIDIA
+  `nvidia.com/gpu`, AMD `amd.com/gpu`; `--check` only looks. A card was changed: graph in `docs/16-gpu-passthrough.md`.
 
 ## Rules
 - Ask for confirmation before any destruction, or before editing host files, unless the user explicitly asked for it.

@@ -34,9 +34,15 @@ source "$(dirname "$(readlink -f "$0")")/lib/common.sh"
 MODE=${1:-status}
 DRY=0; [ "${2:-}" = --dry-run ] && DRY=1
 DEVS=(${PCI_PASSTHROUGH:-})
-[ ${#DEVS[@]} -gt 0 ] || die "PCI_PASSTHROUGH is empty: set it in config/local.env (lspci -D -nn | grep -i nvidia)"
+[ ${#DEVS[@]} -gt 0 ] || die "PCI_PASSTHROUGH is empty: set it in config/local.env (lspci -D -nn | grep -E '\[03')"
 for d in "${DEVS[@]}"; do [ -e "/sys/bus/pci/devices/$d" ] || die "no PCI device $d (lspci -D)"; done
 
+# The port of the host that the card is plugged into. An AMD card holds a PCIe switch of its own: its GPU is two bridges further
+# (0000:03:00.0 for a card in 0000:01), and the link of the slot or of the dock is above these bridges, not just above the GPU.
+card_port() {
+  local up v; v=$(cat "/sys/bus/pci/devices/$1/vendor"); up=$(dirname "$(readlink -f "/sys/bus/pci/devices/$1")")
+  while [ "$(cat "$up/vendor" 2>/dev/null)" = "$v" ]; do up=$(dirname "$up"); done; basename "$up"
+}
 ids() {  # vendor:device of every device, unique, in the order of PCI_PASSTHROUGH, comma separated
   for d in "${DEVS[@]}"; do
     printf '%s:%s\n' "$(sed 's/^0x//' "/sys/bus/pci/devices/$d/vendor")" "$(sed 's/^0x//' "/sys/bus/pci/devices/$d/device")"
@@ -61,7 +67,7 @@ status() {
   echo "IOMMU groups: $(find /sys/kernel/iommu_groups -mindepth 1 -maxdepth 1 | wc -l) (0 = IOMMU off: VT-d/AMD-Vi in the BIOS)"
   local d port
   for d in "${DEVS[@]}"; do
-    port=$(basename "$(dirname "$(readlink -f "/sys/bus/pci/devices/$d")")")
+    port=$(card_port "$d")
     echo "$d $(lspci -s "$d" | cut -d' ' -f2-)"
     echo "   driver $(basename "$(readlink "/sys/bus/pci/devices/$d/driver" 2>/dev/null)" 2>/dev/null || echo none)," \
          "IOMMU group $(basename "$(readlink "/sys/bus/pci/devices/$d/iommu_group")"): $(ls "/sys/bus/pci/devices/$d/iommu_group/devices" | paste -sd' ')"
@@ -102,13 +108,15 @@ force_drivers+=\" vfio vfio_iommu_type1 vfio_pci \""
 # Turn PCIe ASPM (L0s/L1) off on the link of the passthrough devices ($IDS), before the VMs start.
 # The BIOS may enable ASPM and keep PCIe control (_OSC): the kernel argument pcie_aspm=off then cannot clear it,
 # and with it an OCuLink GPU link fails (AER CmpltTO, \"PCIe link permanently failed\") when a driver starts the GPU.
-# Order: the devices (downstream) first, then their upstream port. Written by scripts/host-pci-passthrough.sh.
+# Order: the devices (downstream) first, then the bridges of the card (AMD), then the port of the host. Written by scripts/host-pci-passthrough.sh.
 set -u
 ports=()
 for id in ${IDS//,/ }; do
   for dev in \$(lspci -D -n -d \"\$id\" | awk '{print \$1}'); do
     setpci -s \"\$dev\" CAP_EXP+10.w=0000:0003
-    ports+=(\"\$(basename \"\$(dirname \"\$(readlink -f /sys/bus/pci/devices/\$dev)\")\")\")
+    v=\$(cat /sys/bus/pci/devices/\$dev/vendor); up=\$(dirname \"\$(readlink -f /sys/bus/pci/devices/\$dev)\")
+    while [ \"\$(cat \"\$up/vendor\" 2>/dev/null)\" = \"\$v\" ]; do setpci -s \"\$(basename \"\$up\")\" CAP_EXP+10.w=0000:0003; up=\$(dirname \"\$up\"); done
+    ports+=(\"\$(basename \"\$up\")\")
   done
 done
 [ \${#ports[@]} -eq 0 ] && { echo \"no passthrough device found: nothing to do\"; exit 0; }

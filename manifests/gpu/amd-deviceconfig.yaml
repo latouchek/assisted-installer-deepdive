@@ -1,0 +1,19 @@
+# DeviceConfig of the AMD GPU Operator (amd-gpu-operator v1.5.2, certified-operators). Applied by scripts/hub-gpu.sh, in the namespace of
+# the operator. NOT RUN WITH A CARD YET (2026-12-28).
+# - driver.enable false: the amdgpu driver of RHCOS (kernel 6.12, with KFD and the firmware of the RX 7000 and 9000) is used. No build, no
+#   blacklist, no reboot. The other way, the driver of AMD built by Kernel Module Management, is documented by AMD for OpenShift up to 4.22.
+# - selector: any AMD card, by the maker label of our Node Feature Discovery. The rule of AMD lists device numbers: a card that is not in it gets no label.
+apiVersion: amd.com/v1alpha1
+kind: DeviceConfig
+metadata:
+  name: amd-gpu
+spec:
+  driver:
+    enable: false
+  devicePlugin:
+    enableDevicePlugin: true
+    enableNodeLabeller: true
+  metricsExporter:
+    enable: true
+  selector:
+    feature.node.kubernetes.io/pci-1002.present: "true"

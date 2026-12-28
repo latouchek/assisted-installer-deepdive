@@ -13,7 +13,7 @@ Exit code: 0 nothing to do, 1 something to do, 2 a problem only a person can sol
 Hosts looked at: this one, LAB_HOSTS or the arguments, and otherwise the neighbours of the LAN whose SSH key this host already
 trusts (known_hosts) and that accept its key. Nothing is scanned, no unknown host is contacted.
 What must run: the hub (terraform/sno/hub.tfvars) and the spokes in service (siteconfig/kustomization.yaml, their .tfvars).
-Forced choices, in config/local.env: LAB_HOSTS="a b", LAB_EXCLUDE="c", LAB_PLACE="sno-hub=a spoke03=b", LAB_GPU_VENDORS="10de".
+Forced choices, in config/local.env: LAB_HOSTS="a b", LAB_EXCLUDE="c", LAB_PLACE="sno-hub=a spoke03=b", LAB_GPU_VENDORS="10de 1002".
 """
 import base64, concurrent.futures as cf, glob, hashlib, hmac, ipaddress, itertools, json, os, re, shlex, socket, subprocess, sys
 
@@ -33,7 +33,8 @@ def local_env():
 
 
 ENV = {**local_env(), **os.environ}
-VENDORS = ENV.get("LAB_GPU_VENDORS", "10de").split()     # NVIDIA: the only GPU Operator of the policies
+VENDORS = ENV.get("LAB_GPU_VENDORS", "10de 1002").split()     # NVIDIA, AMD: scripts/hub-gpu.sh installs the operator of the card it finds
+POLICY_VENDOR = "10de"                                        # the policies of the spokes (ztp/policies/sno-rhoai-gpu.yaml) are for NVIDIA only
 
 
 def run(cmd, data=None, timeout=60):
@@ -190,11 +191,13 @@ def plan(d):
                 bad = bad or f"{a}: {' + '.join(here)} need {m} GiB of memory, {x['free']} can be given"
             pool = list(x["cards"])
             for c in sorted(here, key=lambda c: not need[c]["gpu"]):       # the ones that cannot do without are served first
-                if (need[c]["gpu"] or need[c]["gpu_wish"]) and pool:
-                    gpu[c] = pool.pop(0)
+                fit = [g for g in pool if need[c]["gpu_wish"] or g["vendor"] == POLICY_VENDOR]
+                if (need[c]["gpu"] or need[c]["gpu_wish"]) and fit:
+                    gpu[c] = fit[0]
+                    pool.remove(fit[0])
                     score += 40 if need[c]["gpu_wish"] else 0
                 elif need[c]["gpu"]:
-                    bad = bad or f"{a}: {c} needs a GPU, none is free there"
+                    bad = bad or f"{a}: {c} needs an NVIDIA GPU (its policies), none is free there"
             score -= 30 * max(0, len(here) - 1)                             # one host each when possible
             score -= 20 * sum(need[c]["vcpu"] > x["h"]["cpus"] for c in here)
             score -= 25 * (sum(need[c]["disk_gib"] for c in here) / 2 > x["disk"])
@@ -302,7 +305,7 @@ def show(d, p):
         for g in h["gpus"]:
             to = next((c for c in cs if c in p["gpu"] and p["gpu"][c]["address"] == g["address"]), "")
             print(f"                GPU {g['address']} {re.sub(r'^.*?: ', '', g['name'])}: " + (f"to {to} ({' '.join(p['gpu'][to]['devices'])})" + (", the display of the host: SSH only afterwards" if g["boot_display"] else "") if to
-                  else "stays with the host" + ("" if g["vendor"] in VENDORS else ", not a GPU the lab supports") + ("" if g["alone"] else ", shares its IOMMU group")))
+                  else "stays with the host" + (", a part of the processor" if g["root_bus"] else "" if g["vendor"] in VENDORS else ", not a GPU the lab supports") + ("" if g["alone"] else ", shares its IOMMU group")))
         for c in cs:
             n = p["need"][c]
             print(f"                -> {c}: {n['memory_gib']} GiB, {n['vcpu']} vCPU, {' '.join(p['ip'][c])}" + (", WITHOUT GPU: no model on it" if n["gpu_wish"] and c not in p["gpu"] else ""))

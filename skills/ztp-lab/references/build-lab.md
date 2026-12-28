@@ -39,7 +39,7 @@ flowchart TD
   end
   subgraph APP [7 Applications]
     US[spoke-users.sh spoke03, first: names from Git, without it spoke03 refuses every login]
-    GH[scripts/hub-gpu.sh, then hub-openshift-ai.sh] --> M4[qwen3-4b]
+    GH[scripts/hub-gpu.sh: finds NVIDIA or AMD, then hub-openshift-ai.sh] --> M4[qwen3-4b]
     S3[S3 of spoke03 Ready] --> CA[scripts/shared-s3-ca.sh: its CA on the hub and spoke04, nobody to ask] --> M14[demos/spoke-gpu-model/run.sh spoke04]
     M4 --> RL[demos/hub-gpu-model/run.sh spoke03] --> TR[demos/hub-troubleshooter/run.sh spoke03]
     M14 --> TR
@@ -80,7 +80,7 @@ flowchart TD
 
 - A host is used only if it is Fedora, RHEL or its rebuilds, Debian or Ubuntu, not an appliance (TrueNAS, Proxmox), not a laptop,
   not on Wi-Fi, and trusted by SSH already. An unknown device is never contacted.
-- The GPU: NVIDIA, alone in its IOMMU group, not a part of the processor. Two cards of the same model both leave the host.
+- The GPU: NVIDIA or AMD, alone in its IOMMU group, not a part of the processor. An AMD card goes to the hub only: the policies of the spokes are for NVIDIA. Two cards of the same model both leave the host.
 - It never formats a disk (an empty one is only reported), reboots, moves a VM, or replaces a line of `config/local.env`.
 - Tested from blank on Fedora 44 and Ubuntu 26.04, reboot included. Not on RHEL, nor with a real card on a blank host.
 

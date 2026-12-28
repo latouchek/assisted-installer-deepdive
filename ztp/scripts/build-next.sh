@@ -75,7 +75,8 @@ done
 
 # The CA of the ingress of spoke03 as the cluster has it and as Git gives it to the hub and to spoke04 (public certificates)
 echo "== 7. GPU, S3, models, applications"
-gpu() { [ "$("$@" get nodes -o jsonpath='{.items[0].status.allocatable.nvidia\.com/gpu}' 2>/dev/null)" -ge 1 ] 2>/dev/null; }
+gpu() { "$@" get nodes -o json 2>/dev/null | jq -e '[.items[].status.allocatable | (."nvidia.com/gpu" // "0", ."amd.com/gpu" // "0") | tonumber] | add > 0' >/dev/null 2>&1; }   # any maker
+amd() { "$@" get nodes -o json 2>/dev/null | jq -e '[.items[].status.allocatable | ."amd.com/gpu" // "0" | tonumber] | add > 0' >/dev/null 2>&1; }
 isvc() { [ "$("$@" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
 if grep -qx spoke03 <<<"$SPOKES"; then      # first: without them spoke03 refuses every login
   # the identity provider lab-users (policy waas-identity-provider) without its Secret: authentication is Degraded
@@ -83,7 +84,7 @@ if grep -qx spoke03 <<<"$SPOKES"; then      # first: without them spoke03 refuse
     || next "spoke03: users of waas/users/ without a login" "scripts/spoke-users.sh spoke03   (it takes the names from Git)"
 fi
 gpu hub && done_ "GPU of the hub" || next "no GPU on the hub" "$REPO/docs/16-gpu-passthrough.md: section 2 if the VM has no hostdev (PCI_PASSTHROUGH missing in config/local.env of the hub host when it was created; ask), then ../scripts/detached.sh /var/log/hub-gpu.log $REPO/scripts/hub-gpu.sh (~10 min)"
-isvc hub -n gpu-models get inferenceservice qwen3-4b && done_ "qwen3-4b on the hub" || next "no model on the hub" "scripts/hub-openshift-ai.sh, then demos/hub-gpu-model/run.sh spoke03 (README Steps 79 to 81)"
+isvc hub -n gpu-models get inferenceservice qwen3-4b && done_ "qwen3-4b on the hub" || if amd hub; then ask "no model on the hub: its card is an AMD" "demos/hub-gpu-model is for NVIDIA (vLLM CUDA); may I write its AMD version, from the template vllm-rocm-runtime-template of OpenShift AI?" "references/openshift-ai.md"; else next "no model on the hub" "scripts/hub-openshift-ai.sh, then demos/hub-gpu-model/run.sh spoke03 (README Steps 79 to 81)"; fi
 if grep -qx spoke03 <<<"$SPOKES"; then
   [ "$(sp spoke03 -n openshift-storage get noobaa noobaa -o jsonpath='{.status.phase}' 2>/dev/null)" = Ready ] && done_ "shared S3 on spoke03" || next "NooBaa of spoke03 is not Ready" "references/debug.md, layer TALM / policies"
   if grep -qx spoke04 <<<"$SPOKES"; then
