@@ -119,10 +119,11 @@ resource "libvirt_domain" "node" {
   }
 
   devices = {
+    # cache none: etcd suffers less when its disk is saturated by large writes (docs/18-compact-three-hosts.md, scripts/hci-etcd-disk-test.sh)
     disks = [
       {
         device = "disk"
-        driver = { name = "qemu", type = "qcow2" }
+        driver = { name = "qemu", type = "qcow2", cache = "none" }
         source = { volume = { pool = var.pool, volume = libvirt_volume.os.name } }
         target = { dev = "vda", bus = "virtio" }
       },
@@ -135,7 +136,7 @@ resource "libvirt_domain" "node" {
       },
       {
         device = "disk"
-        driver = { name = "qemu", type = "qcow2" }
+        driver = { name = "qemu", type = "qcow2", cache = "none" }
         source = { volume = { pool = var.pool, volume = libvirt_volume.data.name } }
         target = { dev = "vdb", bus = "virtio" }
       },
