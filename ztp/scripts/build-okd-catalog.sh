@@ -17,4 +17,4 @@ mkdir -p "$W/okd-lab-operators"
 podman build -q -t "$IMAGE" -f "$W/okd-lab-operators.Dockerfile" "$W" >/dev/null
 podman push -q --authfile "$AUTH_FILE" "$IMAGE"
 echo "Catalog image: $IMAGE ($(skopeo inspect --authfile "$AUTH_FILE" --format '{{.Digest}}' "docker://$IMAGE"))"
-python3 -I -c 'import sys, yaml; print("Packages:", *[d["name"] for d in yaml.safe_load_all(open(sys.argv[1])) if d and d.get("schema") == "olm.package"])' "$W/okd-lab-operators/catalog.yaml"
+/usr/bin/python3 -I -c 'import sys, yaml; print("Packages:", *[d["name"] for d in yaml.safe_load_all(open(sys.argv[1])) if d and d.get("schema") == "olm.package"])' "$W/okd-lab-operators/catalog.yaml"

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Renders the manifests of NooBaa (S3 object storage, the upstream of the Multicloud Object Gateway of ODF) for the
 OKD spokes: the deploy/ folder of github.com/noobaa/noobaa-operator at a release tag, in the namespace
 openshift-storage (so the ObjectBucketClaim StorageClass keeps its OpenShift name, openshift-storage.noobaa.io).

@@ -35,7 +35,7 @@ for rel in $OKD_RELEASES; do
   [ $rc = 0 ] || { echo "release $rel: still failing, $W/release-$rel.log" >&2; exit 1; }
 done
 # The mirror instructions are the same for every release (quay.io/okd/scos-release and scos-content): keep the last
-python3 -I - "$W/release-${OKD_RELEASES##* }.log" "$R/idms-okd-release.yaml" <<'PY'
+/usr/bin/python3 -I - "$W/release-${OKD_RELEASES##* }.log" "$R/idms-okd-release.yaml" <<'PY'
 import sys, yaml
 text = open(sys.argv[1]).read()
 start = text.index("apiVersion: config.openshift.io/v1")

@@ -194,6 +194,10 @@ building the infra-env. The scripts now pick a `python3` that has PyYAML (`find_
 `scripts/lib/common.sh`: `$PYTHON`, then `python3`, `/usr/bin/python3`, `/usr/local/bin/python3`);
 preflight prints the one chosen.
 
+Again on 2026-12-28 in `ztp/`: `spoke-preflight.py` started with `env python3`, so `build-next.sh` showed `<spoke>: preflight` as the next
+step without any `KO`, and the agent edited `build-next.sh` itself. The programs that read YAML now start with `#!/usr/bin/python3`;
+`skills/check-skills.sh` checks it.
+
 ### An agent starts the deployment twice
 
 Seen twice on 2026-12-06 with Hermes: it starts the deploy script detached, then again in the foreground,
