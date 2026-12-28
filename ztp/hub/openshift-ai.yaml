@@ -15,28 +15,7 @@ spec:
     namespace: redhat-ods-monitoring
   trustedCABundle:
     managementState: Managed
-    # The CA of the ingress of spoke03 (public certificate): the shared S3 of the lab is https://s3-openshift-storage.
-    # apps.spoke03.lab.test (README part 25, scripts/shared-s3.sh). To renew when spoke03 is installed again.
-    customCABundle: |
-      -----BEGIN CERTIFICATE-----
-      MIIDDDCCAfSgAwIBAgIBATANBgkqhkiG9w0BAQsFADAmMSQwIgYDVQQDDBtpbmdy
-      ZXNzLW9wZXJhdG9yQDE3OTg0NTYxOTIwHhcNMjYxMjI4MTEwOTUxWhcNMjgxMjI3
-      MTEwOTUyWjAmMSQwIgYDVQQDDBtpbmdyZXNzLW9wZXJhdG9yQDE3OTg0NTYxOTIw
-      ggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQCqXP9hw/ZEW+DqDnZE8D0V
-      3vsDchkhnRBVfOPUYOuG/OjP9aZtfNoWeFJplOO7tMrEUnEMIm30aS9KpYpDl8zh
-      naZeWkA6STwc8VwS17eZzLE70GaEGz0xHRbkWTa+mPAY121NQMlfbcetZz4Qulp+
-      Bje7120vkasasjvDGVVW+zcAhobPkK/+zhO/1cFugsVwsmx5bRv2KWP5XUqgq6TS
-      Wcf3IjhI4MPEVAGtnw+8THkoWYGSEwae7LRGANam9uLctajnuFZEpa9gsB2akI3M
-      pHN5QwicKAdaBMui+V5MvgGN2NzZz0gSlJ2uCvrma9YbUjW5z1CjpZPFhpxgipbF
-      AgMBAAGjRTBDMA4GA1UdDwEB/wQEAwICpDASBgNVHRMBAf8ECDAGAQH/AgEAMB0G
-      A1UdDgQWBBSZ2XBsLBHBtjQXLjQU8xc15zRm8DANBgkqhkiG9w0BAQsFAAOCAQEA
-      EiiCY2Bbl0o1XfRGJq6gy5/O/D7td4ZoCv6WjOwpADeMF3MaRIuLoW9dM4JDk2rD
-      8vTmE43wDvzCD49pvWGwNAsZr6P4C+jEh9NQLCTNGoPmxZierJs6k5gDFUVQN0RT
-      neD5J5bAkIW8ynEwAeMrpcwrouY0cg0xMHXxcsR+qtJSWnAeywi5oACDaF1if3mS
-      7a5UP5Lsg41/PSwY35KgshdgFkfYrMF/sXCXJcGEVz8hW+duoOFEg3zgpA1F5Kgc
-      7WZmVMNZ5SxdE54UirTvjMS5fUgj++yiMC83vDnYY4A2HcZtMDBG65TdadzqtQqB
-      /1SrDleOJauqD+ehG4dPzA==
-      -----END CERTIFICATE-----
+    # customCABundle, the CA of the shared S3, is not here: it changes with spoke03 (scripts/shared-s3-ca.sh)
 ---
 apiVersion: datasciencecluster.opendatahub.io/v2
 kind: DataScienceCluster

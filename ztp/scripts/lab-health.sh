@@ -3,7 +3,8 @@
 #
 # Usage: scripts/lab-health.sh        (on the spokes host, as root)
 #   OK    checked and good           WARN  look at it, the lab works without it
-#   KO    broken, "fix:" says how    INFO  context
+#   KO    broken; both: "fix:" says how, [alone] or [ask]
+#           INFO  context
 # Exit code: number of KO. It never repairs anything.
 # Variables: HUB_HOST, SPOKES_HOST, GPU_HOST (host of spoke04): found by scripts/lab-hosts.py; KUBE_DIR (<repo>/kube), VLANS ("20 21 22 23 24 25"),
 #            LEASE_MAX (300 s: older heartbeat of a spoke = its state on the hub is stale)
@@ -20,6 +21,40 @@ ok()   { echo "  OK    $*"; }
 warn() { echo "  WARN  $*"; }
 ko()   { echo "  KO    $*"; }
 info() { echo "  INFO  $*"; }
+# A failed unit that is not of the lab is only context: the hosts run other things
+LAB_UNITS='^(virt|libvirt|openvswitch|ovs|lab-|gpu-|dnsmasq|chronyd|sushy|quay|podman|NetworkManager|sshd|haproxy|registry)'
+units() { local u lab="" other=""; for u in $1; do if [[ $u =~ $LAB_UNITS ]]; then lab+=" $u"; else other+=" $u"; fi; done
+  [ -z "$lab" ] || warn "failed units of the lab:$lab"; [ -z "$other" ] || info "failed units, not of the lab:$other"; }
+# Each KO and WARN ends with what to do, and who decides: [alone] = the agent does it and reports, [ask] = the user first (AGENTS.md).
+# One table here, so that no line is left to a guess. First match wins.
+advise() {
+  local l fix; while IFS= read -r l; do
+    fix=""
+    case "$l" in
+      "  KO "*|"  WARN "*) ;;
+      *) echo "$l"; continue ;;
+    esac
+    case "$l" in
+      *setup-ovs.sh*|*host-pci-passthrough*|*16-gpu-passthrough*|*"is the host on?"*) echo "$l [ask]"; continue ;;
+      *"; fix: "*) echo "$l [alone]"; continue ;;
+      *"min ago"*|*"min only"*|*progressing*|*"GPU Operator"*|*STALE*) fix="wait 5 min, run this again; still there 20 min after the start: references/debug.md [alone]" ;;
+      *"policy "*cluster-version*"at its target"*) fix="scripts/apply-policies.sh ${CUR} --yes $(sed -E 's/.*policy ztp-policies\.([^:]*):.*/\1/' <<<"$l") (nothing is updated) [alone]" ;;
+      *"policy "*cluster-version*) fix="an update of OpenShift, ~1 h and reboots: references/configuration.md [ask]" ;;
+      *"policy "*lab-admin*) fix="scripts/lab-admin.sh [alone]" ;;
+      *"policy "*shared-s3-ca*) fix="scripts/shared-s3-ca.sh [alone]" ;;
+      *"policy "*) fix="scripts/apply-policies.sh ${CUR} (dry run), then --yes; twice without effect: references/debug.md [alone]" ;;
+      *"Application policies"*) fix="the KO of the policies, below: this one follows them [alone]" ;;
+      *"pod "*ImagePullBackOff*|*"pod "*ErrImagePull*) fix="scripts/clean-leftover-pods.sh ${CUR}; if it says nothing about this pod: its events, then references/debug.md [alone]" ;;
+      *"clusteroperator authentication"*) fix="scripts/spoke-users.sh ${CUR} --check; else references/debug.md [alone]" ;;
+      *"no spoke"*|*"no policy"*) fix="scripts/build-next.sh [alone]" ;;
+      *"silent for"*|*"API of "*|*"last heartbeat"*) fix="is its VM running (above)? then references/debug.md [alone]" ;;
+      *lab-ovs.service*) fix="systemctl enable lab-ovs.service [ask]" ;;
+      *Ollama*) fix="ollama stop <model>, if a spoke needs the memory [ask]" ;;
+      *) fix="the cause first: events and logs, references/debug.md [alone]" ;;
+    esac
+    echo "$l; fix: $fix"
+  done
+}
 k()    { local cfg=$1; shift; oc --kubeconfig "$cfg" --request-timeout=8s "$@"; }
 
 boot_info() {   # <seconds since boot>
@@ -50,7 +85,7 @@ check_spokes_host() {
   info "memory available: $(free -g | awk '/^Mem/{print $7}') GiB; disk /: $(df --output=pcent / | tail -1 | tr -d ' ') used"
   [ -n "$(curl -s -m 3 http://127.0.0.1:11434/api/ps 2>/dev/null | jq -r '.models[]?.name' 2>/dev/null)" ] \
     && warn "Ollama has a model loaded: memory taken from the spokes"
-  s=$(systemctl --failed --no-legend --plain | awk '{print $1}' | xargs); [ -z "$s" ] || warn "failed units: $s"
+  units "$(systemctl --failed --no-legend --plain | awk '{print $1}' | xargs)"
 }
 
 check_hub_host() {
@@ -66,7 +101,7 @@ check_hub_host() {
   boot_info "$(get up)"
   [ "$(get vm)" = running ] && ok "VM sno-hub running" \
     || ko "VM sno-hub $(get vm); fix: on $HUB_HOST, systemctl status gpu-vm-start, then virsh start sno-hub"
-  [ -z "$(get failed)" ] || warn "failed units: $(get failed)"
+  units "$(get failed)"
   info "disk /: $(get disk) used; Assisted Installer pod: $(get ai) (needed only to deploy the hub or a compact cluster)"
 }
 
@@ -122,9 +157,10 @@ check_cluster() {   # <name> <kubeconfig>: what is the same on the hub and on a 
   r=$(k "$cfg" get clusterversion version -o jsonpath='{.status.desired.version}' 2>/dev/null); info "OpenShift ${r:-?}"
   # installer-*/revision-pruner-* in Error are leftovers of old revisions
   r=$(k "$cfg" get pods -A --no-headers 2>/dev/null) && [ -n "$r" ] \
-    && awk '$4=="Completed"||($4=="Error"&&$2~/^(installer|revision-pruner)-/){next}
+    && awk 'NR==FNR{if($2~/^noobaa-core-/&&$3=="2/2") lead=1; next}      # its second pod is a standby, 1/2 for as long as the first leads
+            $4=="Completed"||($4=="Error"&&$2~/^(installer|revision-pruner)-/)||(lead&&$2~/^noobaa-core-/&&$4=="Running"){next}
             {split($3,a,"/")} $4!="Running"||a[1]!=a[2]{n++; if(n<=10) print "  WARN  pod "$1"/"$2" "$3" "$4}
-            END{if(n>10) print "  WARN  ... "n-10" more pods"; if(!n) print "  OK    pods"}' <<<"$r" || ko "pods not readable"
+            END{if(n>10) print "  WARN  ... "n-10" more pods"; if(!n) print "  OK    pods"}' <(echo "$r") <(echo "$r") || ko "pods not readable"
   r=$(k "$cfg" get pods -A --field-selector=status.phase=Failed --no-headers 2>/dev/null | wc -l)
   [ "$r" = 0 ] || info "$r failed pod(s): scripts/clean-leftover-pods.sh deletes those that are leftovers"
   r=$(k "$cfg" get inferenceservice -A -o json 2>/dev/null) && jq -r '.items[]
@@ -171,7 +207,7 @@ check_spokes() {
 }
 
 check_spoke() {
-  local s=$1 cfg=$HUB_KUBECONFIG a t age stale=""
+  local s=$1 cfg=$HUB_KUBECONFIG a t v age stale=""
   echo "== Spoke $s"
   a=$(k "$cfg" get managedcluster "$s" -o jsonpath='{.status.conditions[?(@.type=="ManagedClusterConditionAvailable")].status}' 2>/dev/null)
   t=$(k "$cfg" -n "$s" get lease managed-cluster-lease -o jsonpath='{.spec.renewTime}' 2>/dev/null)
@@ -181,10 +217,11 @@ check_spoke() {
   else ko "ACM Available=${a:-?}, last heartbeat ${t:-never}"; stale=1; fi
   if [ -n "$stale" ]; then info "policies and Applications of $s on the hub are STALE: they date from before the loss"
   else
-    k "$cfg" -n "$s" get policies.policy.open-cluster-management.io -o json 2>/dev/null | jq -r '
+    v=$(k "$KUBE_DIR/config-$s" get clusterversion version -o jsonpath='{.status.desired.version}' 2>/dev/null)
+    k "$cfg" -n "$s" get policies.policy.open-cluster-management.io -o json 2>/dev/null | jq -r --arg v "$v" '
       [.items[] | select(.status.compliant!="Compliant")] as $b
       | if (.items|length)==0 then "  WARN  no policy" elif ($b|length)==0 then "  OK    \(.items|length) policies Compliant"
-        else $b[] | "  KO    policy \(.metadata.name): \(.status.compliant // "no status")" end' || ko "policies not readable"
+        else $b[] | "  KO    policy \(.metadata.name): \(.status.compliant // "no status")\(if (.metadata.name | test("cluster-version$")) and $v != "" and ([.. | .desiredUpdate?.version? // empty][0] == $v) then ", at its target \($v)" else "" end)" end' || ko "policies not readable"
   fi
   if [ -s "$KUBE_DIR/config-$s" ]; then check_cluster "$s" "$KUBE_DIR/config-$s"
   else warn "no $KUBE_DIR/config-$s: the spoke itself was not checked; fix: scripts/spoke-credentials.sh $s"; fi
@@ -199,6 +236,7 @@ check_services    > "$OUT/3" 2>&1 &
 check_hub         > "$OUT/4" 2>&1 &
 check_spokes      > "$OUT/5" 2>&1 &
 wait
+for f in "$OUT"/*; do CUR=${f##*/6-}; [ "$CUR" != "$f" ] || CUR=hub-cluster; advise < "$f" > "$f.out"; mv "$f.out" "$f"; done
 cat "$OUT"/*
 n=$(cat "$OUT"/* | grep -c '^  KO ')
 echo "== Result: $n KO, $(cat "$OUT"/* | grep -c '^  WARN ') WARN"

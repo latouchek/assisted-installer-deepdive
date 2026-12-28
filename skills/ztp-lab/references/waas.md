@@ -5,10 +5,10 @@ no secret printed, ask before destroying, never claim a check you did not run. P
 `KUBECONFIG` is the hub (`SKILL.md`, "Source of truth").
 
 ### 7d. Workspace as a Service (README part 22)
-One workspace per user on clusters labelled `ztp-waas=enabled` (spoke03): namespace `ws-<user>`, user `admin`, quota
+One workspace per user on clusters labelled `ztp-waas=enabled` (spoke03), created once every policy is applied (`ztp-done`): namespace `ws-<user>`, user `admin`, quota
 (3 CPU / 6 GiB requested, 2 workbenches), PVC, bucket, workbench. Two paths, same objects. **Both need the login of
 the user**, which the workspace does not create:
-`scripts/spoke-users.sh spoke03 <user>` (identity provider `lab-users`, password generated into
+`scripts/spoke-users.sh spoke03 [user]`, without a name every user of `waas/users/`, `--check` compares (identity provider `lab-users`, password generated into
 `credentials/users-spoke03`, never printed). It restarts the OAuth server of the spoke: logins fail for about a
 minute.
 

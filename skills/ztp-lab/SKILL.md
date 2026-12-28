@@ -39,7 +39,7 @@ The hub itself (deploying the SNO) is the skill `assisted-installer-lab`.
    branch and say so. Never leave files uncommitted on `main`, and never tell the user to push to `main`.
 2. **Secrets: never print or commit them** (passwords, keys, tokens, kubeconfigs: `credentials/`, `kube/`,
    `/etc/ztp-lab/llm-api-key`, `/etc/sushy/bmc-password`). Say where they are.
-3. **Ask before destroying** (VM, cluster, namespace, workspace, user) or changing a file of the host.
+3. **Decide alone or ask**: the table of `../../AGENTS.md`. Destroying (VM, cluster, namespace, workspace, user) = ask; one question for a whole plan.
 4. **Never claim a check you did not run.** If a tool is missing (`helm` is not installed on the hosts), say what
    was not verified. Report with numbers; separate what you checked (cite the command) from what you assume.
 5. **Never edit the `status` of a resource**, never patch a policy to make it compliant: fix the cause or report.
@@ -89,6 +89,7 @@ flowchart TD
 | build the hub and the spokes, or find where a construction stopped | `scripts/build-next.sh`: it names the next command (`references/build-lab.md`) |
 | run a step longer than a few minutes | `../scripts/detached.sh <log> <command>`, then `--status <log>`: never `nohup` by hand |
 | know if an operator exists for an OpenShift version | `scripts/catalog-channels.sh <5.0> [operator]`: no cluster needed |
+| install the GPU operators on the hub | `../scripts/hub-gpu.sh` |
 | install OpenShift AI on the hub | `scripts/hub-openshift-ai.sh` |
 | delete failed pods | `scripts/clean-leftover-pods.sh` |
 | fill or check the local registry, add an image to it | `../airgap/registry-status.sh`, then the skill `local-registry` |
@@ -99,6 +100,7 @@ flowchart TD
 | write a ClusterGroupUpgrade | `scripts/apply-policies.sh <spoke>` (shows), `--yes` (applies, waits) |
 | create a bucket, install ODF on another cluster | `scripts/shared-s3.sh <cluster> <project>` |
 | read the kubeconfig or password of a new spoke | `scripts/spoke-credentials.sh <spoke>` |
+| give the CA of the shared S3 to its clients (new spoke03) | `scripts/shared-s3-ca.sh`: no pull request, no approval |
 | set or change the administrator login of the clusters | `scripts/lab-admin.sh`; the user types the password (`set`), never the agent |
 | create the Secrets of a spoke | `scripts/create-spoke-secrets.sh <spoke>` |
 | prepare a host for a GPU, put it on the LAN | `../scripts/host-pci-passthrough.sh`, `../terraform/network/lan-bridge.sh` (NetworkManager) or `../terraform/network/lan-bridge-netplan.sh` (Ubuntu) |
@@ -114,8 +116,8 @@ A script that fails is repaired in the repository (branch, PR), not replaced by 
 A loop repeats only when something changed since the last round. **The same check failing twice after the same fix, or
 three rounds in all: stop, report what was tried and what was seen, ask.** Never widen a fix to get out of a loop.
 
-1. **Repair**: `scripts/lab-health.sh` → the first `KO` → its `fix:` or README part 14 → agreement of the user (rule 3) →
-   fix → `scripts/lab-health.sh`. A `started ... min ago` is not a round: wait, most boots settle within 15 min.
+1. **Repair**: `scripts/lab-health.sh` → the first `KO` → its `fix:` → `[alone]`: do it; `[ask]`: ask (rule 3) →
+   `scripts/lab-health.sh`, then the same for each `WARN`. A `started ... min ago` is not a round: wait, most boots settle within 15 min.
 2. **Change**: edit on a branch → `scripts/render-policies.sh --check` (policies) or `scripts/spoke-preflight.py <spoke>`
    (spokes) → until 0 KO → PR, the user merges → refresh Argo CD → `scripts/apply-policies.sh <spoke>` if it was already installed → check
    on the cluster. Then the local `main`:
@@ -132,7 +134,7 @@ three rounds in all: stop, report what was tried and what was seen, ask.** Never
 
 **Leftover pods are deleted, always** (rule of the user, no need to ask): after an installation, a reboot, an update or a repair,
 once `lab-health.sh` shows 0 KO, run `scripts/clean-leftover-pods.sh`. It deletes only failed pods whose work is done by a
-healthy owner. What it lists as `KEPT` is not a leftover: read its log and report it, never delete it to clean a report.
+healthy owner, and pods created before the registry. What it lists as `KEPT` is not a leftover: read its log and report it, never delete it to clean a report.
 
 ## Index of the procedures
 
@@ -179,7 +181,7 @@ reboot of a host; first thing when something does not answer; and again after a 
 it between the steps of one procedure. Then `scripts/status.sh <spoke>` for the detail of one spoke.
 
 **How to read it**: exit code = number of `KO`; each `KO` says how to fix it when the fix is known. Report the `KO`,
-then the `WARN` that matter. The script repairs nothing: ask the user before a repair (rule 3).
+then the `WARN` that matter. The script repairs nothing: do each `fix:` marked `[alone]`, ask for those marked `[ask]`.
 - `STALE`: the hub keeps the last known state of a spoke that is off (`Compliant`, `Synced`, even `Available=True` for
   some minutes). Never report it as the present state.
 - `booted ... min ago`, `started ... min ago`, `Ready for ... min only`: an `OK` may still be an old status. Wait and

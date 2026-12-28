@@ -1,0 +1,12 @@
+# The CA of the shared S3 (ingress of spoke03) in the OpenShift AI of a client, read on the hub when ACM sends the policy.
+# The rest of this object is in source-crs/rhoai/datasciencecluster-gpu.yaml.
+apiVersion: dscinitialization.opendatahub.io/v2
+kind: DSCInitialization
+metadata:
+  name: default-dsci
+spec:
+  applicationsNamespace: redhat-ods-applications
+  trustedCABundle:
+    managementState: Managed
+    customCABundle: |
+      {{hub fromConfigMap "ztp-policies" "shared-s3-ca" "ca.crt" | autoindent hub}}

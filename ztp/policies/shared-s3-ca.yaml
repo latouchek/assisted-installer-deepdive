@@ -1,0 +1,26 @@
+# The CA of the shared S3 on the clusters that use the one of spoke03 (label ztp-profile=sno-rhoai-gpu). It changes each time
+# spoke03 is installed, so it is not in Git: scripts/shared-s3-ca.sh writes it in the ConfigMap shared-s3-ca of ztp-policies.
+# Like lab-admin.yaml: enforced by ACM itself, no ztp-deploy-wave, so a new CA reaches the clusters without a pull request
+# or a ClusterGroupUpgrade. Without the ConfigMap this policy alone is in error: the installation and the others go on.
+apiVersion: policy.open-cluster-management.io/v1
+kind: PolicyGenerator
+metadata:
+  name: shared-s3-ca
+placementBindingDefaults:
+  name: shared-s3-ca-placement-binding
+policyDefaults:
+  namespace: ztp-policies
+  placement:
+    name: shared-s3-ca-placement
+    labelSelector:
+      ztp-profile: sno-rhoai-gpu
+  remediationAction: enforce
+  severity: medium
+  complianceType: musthave
+  evaluationInterval:
+    compliant: 10m
+    noncompliant: 30s
+policies:
+  - name: shared-s3-ca
+    manifests:
+      - path: source-crs/shared-s3/ca.yaml

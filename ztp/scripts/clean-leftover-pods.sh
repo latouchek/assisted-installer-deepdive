@@ -4,6 +4,8 @@
 #   - ReplicaSet, StatefulSet, DaemonSet: all the replicas wanted are ready (for a Deployment: those of the Deployment);
 #   - installer-*, revision-pruner-* of the control plane: its ClusterOperator is Available, not Degraded, not Progressing;
 #   - Job of a namespace openshift-*: the Job has ended (Failed or Complete), it will not use the pod again.
+# Also deleted, in any phase: a pod that waits for an image of the internal registry without a pull secret, when its ServiceAccount has
+# one now and a controller creates it again (it was created before the registry; its volumes stay).
 # Kept, and listed: a pod without owner, a Job of a user (its log is the evidence), a pod whose owner is not healthy.
 #
 # Usage: scripts/clean-leftover-pods.sh [--dry-run] [cluster...]     default: hub-cluster and each spoke with a kubeconfig
@@ -50,7 +52,14 @@ for c in "${CLUSTERS[@]}"; do
             else "keep Job \($r.name) still runs" end
           else "keep owner \($r.kind): not a known case" end;
       $p[0].items[] | "\(.metadata.namespace) \(.metadata.name) \(why)"'); then echo "$c: answer of the API not understood, nothing deleted"; rc=1; continue; fi
-  [ -n "$list" ] || { echo "$c: no failed pod"; continue; }
+  stuck=$(jq -rn --slurpfile p <(k get pods -A --field-selector=status.phase=Pending -o json 2>/dev/null || echo '{"items":[]}') --slurpfile s <(k get serviceaccounts -A -o json 2>/dev/null || echo '{"items":[]}') '
+    ($s[0].items | INDEX("\(.metadata.namespace)/\(.metadata.name)")) as $sa | $p[0].items[]
+    | select((.spec.imagePullSecrets // []) == [] and any(.metadata.ownerReferences[]?; .controller)
+        and any(.status.containerStatuses[]?; (.state.waiting.reason // "" | test("^(ImagePullBackOff|ErrImagePull)$")) and (.image | startswith("image-registry.openshift-image-registry.svc")))
+        and (($sa["\(.metadata.namespace)/\(.spec.serviceAccountName)"].imagePullSecrets // []) != []))
+    | "\(.metadata.namespace) \(.metadata.name) delete created before the registry, without a pull secret"')
+  list=$(printf '%s\n%s\n' "$list" "$stuck" | sed '/^$/d')
+  [ -n "$list" ] || { echo "$c: no leftover pod"; continue; }
   while read -r ns pod what why; do
     if [ "$what" = delete ] && [ -z "$DRY" ]; then k -n "$ns" delete pod "$pod" --wait=false >/dev/null && echo "$c: deleted $ns/$pod ($why)" || rc=1
     else echo "$c: $([ "$what" = delete ] && echo would delete || echo KEPT) $ns/$pod ($why)"; fi

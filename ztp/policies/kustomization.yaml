@@ -14,4 +14,5 @@ generators:
   - hci-trunk.yaml # their trunk NIC as an Open vSwitch bridge for the virtual machines (label ztp-network)
   - hci-ai.yaml    # hyperconverged storage + OpenShift AI, without OpenShift Virtualization (part 20)
   - waas.yaml      # Workspace as a Service: identity provider of the users (label ztp-waas, part 22)
+  - shared-s3-ca.yaml # the same clusters: the CA of that S3, written by scripts/shared-s3-ca.sh
   - lab-admin.yaml # every spoke: the administrator login of scripts/lab-admin.sh

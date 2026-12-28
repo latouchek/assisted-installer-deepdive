@@ -17,6 +17,9 @@ if [ "$1" = --status ]; then
   tail -n 1 "$LOG"; [ "$code" = 0 ] && exit 0 || exit 1
 fi
 LOG=$1; shift
+# Said at once, not in a log that nobody reads: an agent gave "a && b" as one argument, then waited for a step that never began
+command -v -- "$1" >/dev/null 2>&1 || { echo "not a command: $1" >&2; case "$1" in *[[:space:]]*) echo "one command and its arguments, each one apart. Several commands: a script of the repository, or: bash -c '<commands>'" >&2 ;; esac; exit 2; }
+case "$LOG" in /*) ;; *) echo "the log needs a full path, /var/log/<step>.log for example: $LOG" >&2; exit 2 ;; esac
 exec 9> "$LOG.lock"          # taken here and inherited: --status is right from the first second
 flock -n 9 || { echo "already running, see $LOG" >&2; exit 1; }
 setsid bash -c '
