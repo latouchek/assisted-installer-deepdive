@@ -170,8 +170,8 @@ wait_for 600 "Argo CD repo server with the plugin" bash -c \
    oc -n openshift-gitops rollout status deployment/openshift-gitops-repo-server --timeout=10s'
 
 log "6. The administrator login of the lab"
-CREDS=${CREDS_DIR:-/opt/assisted-installer-deepdive}
-if [ -s "$CREDS/credentials/lab-admin" ]; then scripts/lab-admin.sh || log "   not applied: run scripts/lab-admin.sh again (the hub is ready without it)"
+# Not CREDS_DIR: config/lab.env, read above, gives it another meaning (the folder credentials itself)
+if [ -s "$REPO_ROOT/credentials/lab-admin" ]; then CREDS_DIR=$REPO_ROOT scripts/lab-admin.sh || log "   not applied: run scripts/lab-admin.sh again (the hub is ready without it)"
 else log "   none chosen: scripts/lab-admin.sh set, in a terminal, by the user (kubeadmin until then)"; fi
 
 log "Hub ready for GitOps ZTP. Argo CD: https://$(oc -n openshift-gitops get route openshift-gitops-server -o jsonpath='{.spec.host}')"

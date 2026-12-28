@@ -15,6 +15,8 @@ hub() { oc --kubeconfig "$KUBE_DIR/config-hub-cluster" --request-timeout=10s "$@
 sp() { local c=$1; shift; oc --kubeconfig "$KUBE_DIR/config-$c" --request-timeout=10s "$@"; }
 done_() { echo "  done  $*"; }
 next() { echo "  TODO  $1"; echo "NEXT: $2"; exit 1; }
+# A step that changes a host: on its own line and first, an agent read "ask, then <command>" and ran the command
+ask() { echo "  TODO  $1"; echo "STOP: ask the user first, and wait for the answer: $2"; echo "NEXT: only after a yes: $3"; exit 1; }
 quiet() { "$@" >/dev/null 2>&1; }
 
 echo "== 1. Hosts"
@@ -23,7 +25,7 @@ HOSTS=../scripts/lab-hosts.py
 . ../scripts/lib/hosts.sh
 done_ "plan: hub on $HUB_HOST, spokes on $SPOKES_HOST${GPU_HOST:+, GPU spoke on $GPU_HOST}"
 if out=$($HOSTS prepare); then done_ "hosts prepared: $LAB_HOSTS_ALL"
-else grep -E '^(==|TODO|KO)' <<<"$out" | sed 's/^/      /'; next "a host is not ready" "ask, then ../scripts/lab-hosts.py prepare --apply; --network and --gpu only for the lines that name them (references/build-lab.md, Hosts)"; fi
+else grep -E '^(==|TODO|KO)' <<<"$out" | sed 's/^/      /'; ask "a host is not ready" "may I run lab-hosts.py prepare --apply, for the lines above?" "../scripts/lab-hosts.py prepare --apply; --network and --gpu only for the lines that name them (references/build-lab.md, Hosts)"; fi
 quiet $HOSTS git && done_ "files of the spokes match the hosts" || next "the files of the spokes in Git name other hosts" "../scripts/lab-hosts.py git --write on a branch, then a pull request (the user merges)"
 
 echo "== 2. Hub cluster"
@@ -46,7 +48,10 @@ echo "== 3. ZTP hub"
 ready() { [ "$(hub get mch -A -o jsonpath='{.items[0].status.phase}' 2>/dev/null)" = Running ] \
   && quiet hub get agentserviceconfig agent && quiet hub get provisioning.metal3.io provisioning-configuration && quiet hub get crd clustergroupupgrades.ran.openshift.io clusterinstances.siteconfig.open-cluster-management.io \
   && hub -n openshift-gitops get deploy openshift-gitops-repo-server -o jsonpath='{.spec.template.spec.initContainers[*].name}' 2>/dev/null | grep -q policy-generator; }
-ready && done_ "ACM, SiteConfig, Assisted service, metal3, TALM, PolicyGenerator plugin" || next "operators of ZTP missing or not ready" "scripts/prepare-hub.sh (~10 min, can be run again)"
+ready && done_ "ACM, SiteConfig, Assisted service, metal3, TALM, PolicyGenerator plugin" || next "operators of ZTP missing or not ready" "../scripts/detached.sh /var/log/prepare-hub.log $PWD/scripts/prepare-hub.sh (~10 min, can be run again), then ../scripts/detached.sh --status /var/log/prepare-hub.log"
+if [ -s "$REPO/credentials/lab-admin" ]; then
+  quiet hub -n ztp-policies get secret lab-admin-htpasswd && done_ "administrator login of the lab" || next "the login chosen by the user is not on the hub" "scripts/lab-admin.sh"
+fi
 
 echo "== 4. Machines of the spokes, before Argo CD creates the clusters"
 joined() { [ "$(hub get managedcluster "$1" -o jsonpath='{.status.conditions[?(@.type=="ManagedClusterJoined")].status}' 2>/dev/null)" = True ]; }
