@@ -165,7 +165,7 @@ to invent the scripts):
 ```text
 Build hci-cluster, following docs/18-compact-three-hosts.md and its skill, without ZTP and without ACM.
 Finished when its next-step script says COMPLETE and its health check shows 0 KO.
-My yes to the plan covers its section "The one question", nothing else. Delete nothing: the former clusters stay, switched off.
+My yes to the plan covers its section "What the yes covers", nothing else: wipe the VMs spoke03, spoke04 and sno-hub, no other one.
 Before the installation, scripts/ai-pod.sh up: the Assisted Installer must be the latest.
 One stage at a time. A long step runs with scripts/detached.sh, log in /var/log; after 15 seconds, --status.
 End each answer with the stage, what you checked, and one line WAITING: <log>, QUESTION: or COMPLETE.

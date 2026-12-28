@@ -8,13 +8,14 @@ applications), one node VM per host, with the features that the hub and the spok
 ```mermaid
 flowchart LR
   P[1 Prepare: scripts, manifests, skill<br/>the lab of today still runs] --> G{One yes<br/>of the user}
-  G --> S[2 Switch off the three clusters<br/>kept on disk] --> V[3 Three VMs, DNS] --> I[4 Installation, ODF] --> A[5 Argo CD: operators, login]
+  G --> S[2 Wipe the three clusters<br/>VMs and disks] --> V[3 Three VMs, DNS] --> I[4 Installation, ODF] --> A[5 Argo CD: operators, login]
   A --> M[6 GPUs, models] --> W[7 OpenShift AI, workspaces, applications] --> T[8 Tests, one host stopped] --> K{0 KO?}
-  K -->|yes| E[Report. The former lab: keep or delete, the user decides]
-  K -->|no, no way forward| B[Back: hci-cluster off, former lab on]
+  K -->|yes| E[Report]
+  K -->|no, no way forward| B[Back: the former lab built again from Git, build-next.sh]
 ```
 
-**Nothing is deleted.** The disks of the former lab stay: it comes back by starting its three VMs.
+**Approved by the user on 2026-12-28, with the wipe of the three VMs and of their disks**, just before the construction (step 2), not earlier. No way back but
+a new construction from Git (`ztp/scripts/build-next.sh`, about 5 hours). What is only on these disks is lost: files of the workspaces, buckets of the S3.
 
 ## The cluster
 
@@ -62,7 +63,7 @@ Not to be confused with `hci01`, the three-node spoke of ZTP on one host.
 | Step | What | Proof before the next one | Time |
 | --- | --- | --- | --- |
 | 1 | Write `config/hci-cluster.env`, the three `.tfvars`, `scripts/deploy-hci.sh`, `scripts/hci-next.sh`, the folder of Argo CD, the skill. The manifests are tried on the clusters of today (server dry run) | `check-skills.sh` 0 KO, dry run accepted, pull request merged | preparation, the lab runs |
-| 2 | Switch off spoke03, spoke04, sno-hub, in this order; take away their automatic start | 3 VMs `shut off`, memory free; `fdatasync` of .83 again: p99 under 10 ms | 10 min |
+| 2 | Wipe spoke03, spoke04, sno-hub, in this order: VMs, disks, automatic start | no VM, no disk of theirs in the pools, memory free; `fdatasync` of .83 again: p99 under 10 ms | 10 min |
 | 3 | `ai-pod.sh up` (latest), cluster and ISO, names in dnsmasq of .80 and .83, three VMs with their GPU | 3 hosts `known`, no failed validation | 15 min |
 | 4 | Installation with ODF | 3 nodes Ready, operators Available, Ceph `HEALTH_OK` | 50 to 90 min |
 | 5 | Argo CD, then registry, NFD, GPU Operator, OpenShift AI; `lab-admin` | every Application Synced and Healthy, `admin` logs in | 40 min |
@@ -73,17 +74,17 @@ Not to be confused with `hci01`, the three-node spoke of ZTP on one host.
 About 4 to 5 hours from step 2. The times come from the compact cluster of `docs/08-compact-odf-ai.md` (92 min on one host) and from the rebuild of
 2026-12-28; steps 5 to 8 are estimates.
 
-## The one question
+## What the yes covers
 
-A yes to this plan covers, until the end:
+Given on 2026-12-28, until the end:
 
-1. switch off `spoke03`, `spoke04` and `sno-hub` (nothing deleted), and take away their automatic start (libvirt, `gpu-vm-start`);
+1. wipe the VMs `spoke03`, `spoke04` and `sno-hub` with their disks, and take away their automatic start (libvirt, `gpu-vm-start`);
 2. make `gpu-vm-start` of .80 and .82 start the new node instead;
 3. add the names of `hci-cluster` to dnsmasq on .80 and .83;
 4. create the three VMs and the cluster;
 5. at step 8, stop one node at a time.
 
-Not in it, asked when the time comes: deleting the former lab, any change of the router, a reboot of a host. During the work, the applications of today do not answer.
+Not in it, asked when the time comes: deleting anything else (other VMs, registry, images), any change of the router, a reboot of a host. During the work, the applications of today do not answer.
 
 ## Risks
 
