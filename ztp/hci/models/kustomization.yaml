@@ -1,0 +1,15 @@
+# Both models of the lab in one project, each on the node of its card (memory of the card, label of the NVIDIA operator).
+# AMD card: not here, its runtime is vLLM ROCm (docs/16-gpu-passthrough.md).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../demos/spoke-gpu-model
+  - ../../demos/hub-gpu-model/hub/hardware-profile.yaml
+  - ../../demos/hub-gpu-model/hub/inference.yaml
+patches:
+  - target: {kind: InferenceService, name: qwen3-14b}
+    patch: |
+      - {op: add, path: /spec/predictor/affinity, value: {nodeAffinity: {requiredDuringSchedulingIgnoredDuringExecution: {nodeSelectorTerms: [{matchExpressions: [{key: nvidia.com/gpu.memory, operator: Gt, values: ["15000"]}]}]}}}}
+  - target: {kind: InferenceService, name: qwen3-4b}
+    patch: |
+      - {op: add, path: /spec/predictor/affinity, value: {nodeAffinity: {requiredDuringSchedulingIgnoredDuringExecution: {nodeSelectorTerms: [{matchExpressions: [{key: nvidia.com/gpu.memory, operator: Lt, values: ["15000"]}]}]}}}}

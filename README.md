@@ -790,7 +790,7 @@ Repository layout:
 | `scripts/` | Deploy, day 2, destroy, preflight, status, operators, registry, S3, versions, host setup for GPU passthrough |
 | `docs/` | The guides above |
 | `examples/` | Variants: SNO with a single NIC |
-| `skills/` | Agent skills: hub (`assisted-installer-lab`), spokes (`ztp-lab`), local registry (`local-registry`) |
+| `skills/` | Agent skills: hub (`assisted-installer-lab`), spokes (`ztp-lab`), local registry (`local-registry`), three nodes on three hosts (`hci-cluster`) |
 | `legacy-2021/` | The 2021 version (OpenShift 4.8, API v1), which also shows how to add workers to an installed cluster |
 
 References:

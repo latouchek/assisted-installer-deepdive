@@ -1,6 +1,6 @@
 # Plan: `hci-cluster`, one OpenShift cluster on the three hosts, without ZTP
 
-**Status: plan of 2026-12-28, measured on the hosts, not built yet.** Goal: a compact cluster (3 control-plane nodes that also run the
+**Status: plan of 2026-12-28, measured on the hosts. Scripts and skill (`skills/hci-cluster`) written the same day, tried in dry run; not built yet.** What comes next, at any time: `scripts/hci-next.sh`. Goal: a compact cluster (3 control-plane nodes that also run the
 applications), one node VM per host, with the features that the hub and the spokes give today. No ZTP, no ACM.
 
 ## In short
@@ -49,7 +49,7 @@ Not to be confused with `hci01`, the three-node spoke of ZTP on one host.
 | Today | On `hci-cluster` |
 | --- | --- |
 | SiteConfig, metal3, hub | Assisted Installer on .80, always the latest (rule below), and its API |
-| Policies of ACM, TALM | Argo CD **in the cluster**: the same `ztp/policies/source-crs`, in sync waves, followed on `main` |
+| Policies of ACM, TALM | Argo CD **in the cluster** (`ztp/hci`): the same `ztp/policies/source-crs`, in sync waves, followed on `main`; storage and registry by `scripts/day2.sh`, GPU operators by `scripts/hub-gpu.sh` |
 | Hub templates (login, CA) | The login by a script; the CA is not needed any more: S3 is in the cluster |
 | LVM Storage, NooBaa on spoke03 | ODF: Ceph on the three nodes (block, file, S3) |
 | Three OpenShift AI | One, on day 2: the Assisted Installer refuses it without 2 workers |
@@ -62,7 +62,7 @@ Not to be confused with `hci01`, the three-node spoke of ZTP on one host.
 
 | Step | What | Proof before the next one | Time |
 | --- | --- | --- | --- |
-| 1 | Write `config/hci-cluster.env`, the three `.tfvars`, `scripts/deploy-hci.sh`, `scripts/hci-next.sh`, the folder of Argo CD, the skill. The manifests are tried on the clusters of today (server dry run) | `check-skills.sh` 0 KO, dry run accepted, pull request merged | preparation, the lab runs |
+| 1 | Write `config/hci-cluster.env`, the three `.tfvars`, `scripts/hci-vms.sh`, `scripts/hci-day2.sh`, `scripts/hci-next.sh`, the folder of Argo CD, the skill. The manifests are tried on the clusters of today (server dry run) | `check-skills.sh` 0 KO, dry run accepted, pull request merged | preparation, the lab runs |
 | 2 | Wipe spoke03, spoke04, sno-hub, in this order: VMs, disks, automatic start | no VM, no disk of theirs in the pools, memory free; `fdatasync` of .83 again: p99 under 10 ms | 10 min |
 | 3 | `ai-pod.sh up` (latest), cluster and ISO, names in dnsmasq of .80 and .83, three VMs with their GPU | 3 hosts `known`, no failed validation | 15 min |
 | 4 | Installation with ODF | 3 nodes Ready, operators Available, Ceph `HEALTH_OK` | 50 to 90 min |

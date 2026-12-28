@@ -1,0 +1,10 @@
+# Both logins of the lab in one object: the administrator (scripts/hci-day2.sh, credentials/lab-admin) and the users (scripts/spoke-users.sh).
+# Applied by scripts/hci-day2.sh once both Secrets exist: a provider without its Secret degrades the authentication.
+apiVersion: config.openshift.io/v1
+kind: OAuth
+metadata:
+  name: cluster
+spec:
+  identityProviders:
+    - {name: lab-admin, mappingMethod: claim, type: HTPasswd, htpasswd: {fileData: {name: lab-admin-htpasswd}}}
+    - {name: lab-users, mappingMethod: claim, type: HTPasswd, htpasswd: {fileData: {name: htpass-secret}}}
