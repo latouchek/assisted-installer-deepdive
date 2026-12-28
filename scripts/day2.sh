@@ -7,7 +7,7 @@
 #   0. DAY2_UPDATE:           update to the latest recommended version of the channel (update-cluster.sh):
 #                             no (default: run update-cluster.sh later), or latest to do it here, first
 #   1. all clusters:          clean up an image-pruner job that failed during the installation
-#   2. odf in OLM_OPERATORS:  wait for the StorageCluster, DAY2_ODF_PROFILE (lean|balanced|performance),
+#   2. odf in OLM_OPERATORS:  wait for the StorageCluster, DAY2_ODF_PROFILE (lean|balanced|performance), DAY2_S3_SMALL (yes|no),
 #                             Ceph HEALTH_OK, ocs-storagecluster-ceph-rbd default StorageClass if none
 #   2b. DAY2_MANIFESTS:       files of manifests/ applied once the API accepts them (resources of operators
 #                             installed with the cluster: LVMCluster, DataScienceCluster...), then LVMCluster Ready
@@ -90,6 +90,17 @@ if [[ ",$OLM_OPERATORS," == *",odf,"* ]]; then
         && log "ODF resource profile: ${CUR:-balanced} -> $PROFILE" || fail "ODF resource profile patch failed"
       sleep 60   # let the operator start the change before checking the phase again
       wait_for 1800 "ODF StorageCluster Ready (profile $PROFILE)" odf_ready || fail "StorageCluster not Ready after the profile change: oc get storagecluster -n $ODF_NS -o yaml"
+    fi
+    # S3 (NooBaa, RGW): the profile lean still reserves 5 CPU and 12 GiB for a service that uses 0.1 CPU in a lab. Requests near what was measured,
+    # same limits: it can still use more. Endpoint and core keep their memory, they do use it (docs/18-compact-three-hosts.md)
+    if [ "${DAY2_S3_SMALL:-no}" = yes ]; then
+      S3_SIZES='{"noobaa-db":{"requests":{"cpu":"200m","memory":"1Gi"},"limits":{"cpu":"1","memory":"2Gi"}},
+        "noobaa-core":{"requests":{"cpu":"200m","memory":"1Gi"},"limits":{"cpu":"1","memory":"4Gi"}},
+        "noobaa-endpoint":{"requests":{"cpu":"200m","memory":"1Gi"},"limits":{"cpu":"2","memory":"3Gi"}},
+        "rgw":{"requests":{"cpu":"250m","memory":"1Gi"},"limits":{"cpu":"2","memory":"4Gi"}}}'
+      OUT=$(oc patch storagecluster ocs-storagecluster -n $ODF_NS --type merge -p "{\"spec\":{\"resources\":$S3_SIZES}}" 2>&1) \
+        && log "S3 requests: ${OUT##* }" || fail "S3 requests not changed: $OUT"
+      case $OUT in *"no change"*) ;; *) sleep 60; wait_for 900 "ODF StorageCluster Ready (S3 requests)" odf_ready || fail "StorageCluster not Ready after the S3 requests" ;; esac
     fi
     # Daemons restarting (profile change, first start) give a transient HEALTH_WARN
     wait_for 900 "Ceph HEALTH_OK" ceph_ok \

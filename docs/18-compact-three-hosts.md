@@ -125,8 +125,24 @@ Not tested on this cluster: the Playground of the dashboard, the notebook of the
 | Refused | lifecycle rules, CORS; names such as `dir/`, `x//y`, `x` with `x/y`, a part over 255 characters | nothing |
 | A node or the machine stops | no S3 at all | goes on without one node |
 
-None of the 118 objects stored that day has a refused name. The S3 of the cluster reserves 5 CPU and 12.4 GiB (nodes 1 and 2) and uses 0.12 CPU. To adopt the filer: replace the ObjectBucketClaims
+None of the 118 objects stored that day has a refused name. The S3 of the cluster reserved 5 CPU and 12.4 GiB
+and used 0.12 CPU: its requests were lowered instead (below). To adopt the filer: replace the ObjectBucketClaims
 (a bucket and its key per project, made by a script), copy 11 GB, start the service at boot, TLS, then switch NooBaa and RGW off. Not tried: OGX files on the filer, TLS, that switch.
+
+### Smaller requests for the S3 of the cluster
+
+`DAY2_S3_SMALL=yes` (`config/hci-cluster.env`, applied by `scripts/day2.sh`), from the peaks of the first six hours, load tests included; the limits stay, so a service can still use more.
+Applied on 2026-12-28 to the running cluster, one service at a time, with an object written and read every 2 s:
+
+| Service | CPU requested | Memory requested | Longest time without S3 |
+| --- | --- | --- | --- |
+| Databases (2) | 1 -> 0.2 each | 2 -> 1 GiB each | 17 s |
+| Core (2) | 0.5 -> 0.2 each | 1 GiB, kept: it uses 0.97 | 17 s |
+| Endpoint | 0.5 -> 0.2 | 1 GiB, kept: it peaks at 1.8 | 3 s |
+| RGW | 1 -> 0.25 | 4 -> 1 GiB | 41 s |
+
+Total: 5.0 -> 1.7 CPU, 12.3 -> 7.3 GiB. `day2.sh` changes the four at once: S3 may be away longer than here on a cluster in use. Back: `DAY2_S3_SMALL=no` does not undo it, remove the four entries
+of `spec.resources` in the StorageCluster.
 
 ### Step 8: results of 2026-12-28
 
