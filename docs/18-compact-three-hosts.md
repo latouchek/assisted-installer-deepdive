@@ -65,14 +65,24 @@ Not to be confused with `hci01`, the three-node spoke of ZTP on one host.
 | 1 | Write `config/hci-cluster.env`, the three `.tfvars`, `scripts/hci-vms.sh`, `scripts/hci-day2.sh`, `scripts/hci-next.sh`, the folder of Argo CD, the skill. The manifests are tried on the clusters of today (server dry run) | `check-skills.sh` 0 KO, dry run accepted, pull request merged | preparation, the lab runs |
 | 2 | Wipe spoke03, spoke04, sno-hub, in this order: VMs, disks, automatic start | no VM, no disk of theirs in the pools, memory free; `fdatasync` of .83 again: p99 under 10 ms | 10 min |
 | 3 | `ai-pod.sh up` (latest), cluster and ISO, names in dnsmasq of .80 and .83, three VMs with their GPU | 3 hosts `known`, no failed validation | 15 min |
-| 4 | Installation with ODF | 3 nodes Ready, operators Available, Ceph `HEALTH_OK` | 50 to 90 min |
-| 5 | Argo CD, then registry, NFD, GPU Operator, OpenShift AI; `lab-admin` | every Application Synced and Healthy, `admin` logs in | 40 min |
-| 6 | Models on their card, from the S3 of the cluster | both answer, `nvidia.com/gpu` 1 on nodes 0 and 1 | 30 min |
+| 4 | Installation with ODF | 3 nodes Ready, operators Available, Ceph `HEALTH_OK` | 50 min measured: 24 of installation, 15 of Ceph, 10 of checks |
+| 5 | Argo CD, then registry, NFD, GPU Operator, OpenShift AI; `lab-admin` | every Application Synced and Healthy, `admin` logs in | 12 min measured, with the GPU operators at the same time |
+| 6 | Models on their card, from the S3 of the cluster | both answer, `nvidia.com/gpu` 1 on nodes 0 and 1 | 14 min measured |
 | 7 | Workspaces and logins, RAG, model serving, troubleshooter | one real question to each application | 30 min |
 | 8 | Stop node 1, then node 0, one at a time | API and S3 answer, Ceph comes back to `HEALTH_OK` | 40 min |
 
 About 4 to 5 hours from step 2. The times come from the compact cluster of `docs/08-compact-odf-ai.md` (92 min on one host) and from the rebuild of
-2026-12-28; steps 5 to 8 are estimates.
+2026-12-28; the times "measured" are those of the build of the same day (OpenShift 5.0.6). Step 8: `scripts/hci-stop-test.sh <0|1|2>`.
+
+### Step 8: results of 2026-12-28
+
+| Node stopped | Measured | Not measured |
+| --- | --- | --- |
+| node 1 (.82), clean stop, about 4 min off | API, console, S3, `qwen3-4b`: 6 s of silence at most. Ready again about 50 s after its start, `HEALTH_OK` in 70 s, `qwen3-14b` in 530 s | writes to Ceph: the probe of the script wrote nothing (corrected since) |
+| node 0 (.80) | **not done**. Stopped once by an interrupted run, started again with its card at 10:56; the host .80 itself stopped answering about 2 to 4 min later, cause unknown | everything |
+
+With .80 lost, API, console, S3 and `qwen3-14b` answered and the 4 workspaces ran (read at 11:05, not measured from the start).
+Before node 0 is stopped again: read the journal of the boot that ended (`journalctl -b -1` on .80), the card on OCuLink first (`docs/16-gpu-passthrough.md`).
 
 ## What the yes covers
 
