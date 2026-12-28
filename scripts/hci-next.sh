@@ -23,7 +23,7 @@ if [ "$n" != 3 ]; then
   curl -s -m 8 -o /dev/null -w '%{http_code}' "$API/clusters" | grep -q 200 || next "the Assisted Installer does not answer" "$R/scripts/detached.sh /var/log/hci-ai.log ssh root@$AI_HOST 'cd $CREDS && scripts/ai-pod.sh up'; then $R/scripts/detached.sh --wait /var/log/hci-ai.log (it answers a few minutes after)"
   "$R/scripts/detached.sh" --status /var/log/hci-deploy.log >/dev/null 2>&1; [ $? = 3 ] && next "the installation is starting" "$R/scripts/detached.sh --wait /var/log/hci-deploy.log"
   echo "  First, each one alone: 1. $R/scripts/detached.sh /var/log/hci-ai.log ssh root@$AI_HOST 'cd $CREDS && scripts/ai-pod.sh up', then detached.sh --wait /var/log/hci-ai.log   (always the latest)"
-  echo "                         2. $R/scripts/preflight.sh hci-cluster   (0 KO, else stop)"
+  echo "                         2. $R/scripts/preflight.sh hci-cluster   (0 KO. A KO on /ready or /health after step 1: it downloads its ISOs, again every 2 min, 15 min at most)"
   next "the cluster is not there" "$R/scripts/detached.sh /var/log/hci-deploy.log $R/scripts/deploy-cluster.sh hci-cluster"
 fi
 done_ "3 VMs running, one per host"

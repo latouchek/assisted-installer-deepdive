@@ -159,7 +159,7 @@ change a host (`systemctl restart`, a copy to `/etc`) in a turn that nobody watc
 
 ### `hci-cluster` with Hermes, from its web page
 
-Before: no VM left (`scripts/hci-vms.sh status`), `scripts/hermes-lab.sh setup` at 0 KO, a **new** conversation (the skills are read at its start). Then paste:
+Before: no VM left (`scripts/hci-vms.sh status`), the clone on the version to test, `scripts/hermes-lab.sh setup` at 0 KO, a **new** conversation (the skills are read at its start). Then paste:
 
 ```text
 Build hci-cluster, the three-node OpenShift cluster of this lab, from nothing to COMPLETE. No ZTP, no ACM.
@@ -175,7 +175,7 @@ Agreed in advance: create the three VMs and the cluster, install everything the 
 Not agreed, ask me one question: delete a VM, a cluster, a namespace or a disk; reboot a host; change the router, the network, the registry.
 Do not stop a node: the test of docs/18, step 8, is not part of this task.
 
-Git: stay on the current branch. No switch, pull, commit, push or merge. If a script has a defect, do not edit it: tell me the file, the line and the error.
+Git: leave it as it is (a detached HEAD is normal). No switch, pull, commit, push or merge. If a script has a defect, do not edit it: tell me the file, the line and the error.
 A stage fails: read the end of its log, find the cause, run the same command again, twice at most. The third time, stop and tell me.
 Never print a password or the content of credentials/. Never print a whole log: tail, grep.
 
