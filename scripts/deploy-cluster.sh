@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploys an OpenShift cluster on the KVM lab with the Assisted Installer REST API (v2).
 #
-# Usage: scripts/deploy-cluster.sh <sno|sno-ai|compact|compact-ai>      (topology = config/<topology>.env)
+# Usage: scripts/deploy-cluster.sh <sno|sno-ai|compact|compact-ai|hci-cluster>      (topology = config/<topology>.env)
 #   OLM_OPERATORS=lvm,openshift-ai scripts/deploy-cluster.sh sno     # override any config/*.env variable
 #
 # Steps (each one = a section of docs/, with the same curl to run it by hand):
@@ -196,6 +196,9 @@ if command -v coreos-installer >/dev/null; then
 fi
 virsh -c "$LIBVIRT_URI" pool-refresh "$LIBVIRT_POOL" >/dev/null 2>&1
 
+if [ -n "${VM_SCRIPT:-}" ]; then      # VMs on several hosts (hci-cluster)
+  "$VM_SCRIPT" create || die "$VM_SCRIPT create failed"
+else
 # PCI passthrough (GPU): terraform/sno variable pci_passthrough, from PCI_PASSTHROUGH (config/local.env)
 if [ -n "${PCI_PASSTHROUGH:-}" ]; then
   grep -q 'variable "pci_passthrough"' "$TF_DIR"/*.tf || die "PCI_PASSTHROUGH is set but $TF_DIR has no pci_passthrough variable (SNO only)"
@@ -208,6 +211,7 @@ terraform -chdir="$TF_DIR" init -input=false -no-color >/dev/null || die "terraf
 terraform -chdir="$TF_DIR" apply -auto-approve -input=false -no-color -var "iso_path=$ISO_PATH" -var "pool=$LIBVIRT_POOL" \
   ${TF_VAR_FILE:+-var-file="$TF_VAR_FILE"} | tail -3
 [ "${PIPESTATUS[0]}" = 0 ] || die "terraform apply failed"
+fi
 
 #### 6. Host discovery, names and roles ####
 log "Waiting for $NB_NODES host(s) (timeout 30 min)..."
