@@ -113,6 +113,21 @@ card: no answers while that node is stopped. It indexes the guides of `main` on 
 Not tested on this cluster: the Playground of the dashboard, the notebook of the workbench, documents added by hand. After both, node 0 has 91% of its CPU requested: free it with
 `oc -n model-serving delete inferenceservice -l app.kubernetes.io/part-of=model-serving-demo`.
 
+### S3 on the filer instead of the cluster: tried on 2026-12-28, not adopted
+
+`metal-filer-music` (192.168.8.81, TrueNAS 27.0.1) has an S3 service in early access, port 9000. Tried with a temporary account, bucket and key, deleted since (`scripts/s3-compat-test.py`):
+
+| | Filer | S3 of the cluster (NooBaa on Ceph) |
+| --- | --- | --- |
+| 1 GB written, read | 377, 904 MB/s | 119, 232 MB/s |
+| 1200 small objects written, read | 2.3, 1.4 s | 6.7, 3.7 s |
+| Model loaded by KServe, artifacts of a pipeline | both work, 0.73 GB in 2.8 s | both work |
+| Refused | lifecycle rules, CORS; names such as `dir/`, `x//y`, `x` with `x/y`, a part over 255 characters | nothing |
+| A node or the machine stops | no S3 at all | goes on without one node |
+
+None of the 118 objects stored that day has a refused name. The S3 of the cluster reserves 5 CPU and 12.4 GiB (nodes 1 and 2) and uses 0.12 CPU. To adopt the filer: replace the ObjectBucketClaims
+(a bucket and its key per project, made by a script), copy 11 GB, start the service at boot, TLS, then switch NooBaa and RGW off. Not tried: OGX files on the filer, TLS, that switch.
+
 ### Step 8: results of 2026-12-28
 
 | Node stopped | Measured | Not measured |
