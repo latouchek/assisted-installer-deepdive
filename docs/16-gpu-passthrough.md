@@ -153,6 +153,8 @@ The hub host (93 GiB) had 39 GiB available afterwards.
 
 ## 3. The cluster
 
+`scripts/hub-gpu.sh` does all this section and waits for the GPU (~10 min: `scripts/detached.sh /var/log/hub-gpu.log $PWD/scripts/hub-gpu.sh`). By hand:
+
 ```bash
 export KUBECONFIG=kube/config-hub-cluster
 scripts/install-operator.sh nfd

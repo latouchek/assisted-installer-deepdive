@@ -65,7 +65,7 @@ the same VMs: one or the other.
 Deployment ~33-46 min (day 2 included; the update, ~1 h, is separate), `day2.sh` / MCG alone ~6 min: longer than an agent's command timeout. Launch detached, then
 poll the log with short commands; never `sleep` for minutes, never relaunch while it runs:
 ```bash
-scripts/detached.sh deploy.log scripts/deploy-sno-ai.sh   # not nohup by hand: its exit code is easily lost
+scripts/detached.sh /var/log/deploy.log scripts/deploy-sno-ai.sh   # not nohup by hand: its exit code is easily lost
 scripts/detached.sh --status deploy.log                   # every 1-2 min: 3 running, 0 OK, 1 failed
 ```
 
