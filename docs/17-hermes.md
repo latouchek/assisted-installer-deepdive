@@ -232,7 +232,7 @@ certificate is no longer in Git, and what Hermes got wrong is now in the scripts
 | A script stops on a missing Python module | Hermes puts its own Python first in the `PATH` | `docs/troubleshooting.md` |
 | The agent starts a long script a second time | It lost the memory of the first one | `scripts/detached.sh --status <log>` before any start; `build-next.sh` says what is running |
 | It invents a procedure, or forgets a rule | The history was compressed | New session: `build-next.sh` is enough to resume |
-| 50 minutes without a word | Nothing asked it to speak: the page shows only commands | The scripts print a STATUS line, the skill and the prompt tell it to pass it on. To look by yourself: `watch -n 30 scripts/hci-next.sh` |
+| 50 minutes without a word | The model writes its status in its reasoning, and the page hides it (seen on 2026-12-29: told to write it as a message, it did so once) | `/reasoning show` in the conversation, or Settings, **Show reasoning**. The exact state, without the model: `watch -n 15 scripts/hci-next.sh`, or `scripts/hci-progress.py` |
 | "This looks like a loop" while it waits (build of 2026-12-29) | `--wait` gave exit 3 while the step ran: Hermes counted failures, blocked the 6th, and went on by changing its command | Corrected: `--wait` says STILL RUNNING with exit 0 |
 | Answers cut, or errors about the length | `context_length` over the limit of the server | The value of `max_model_len` in `<server>/v1/models` |
 
