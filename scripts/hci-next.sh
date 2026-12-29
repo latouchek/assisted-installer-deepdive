@@ -56,7 +56,7 @@ echo "== 4. Argo CD, OpenShift AI, logins"
 o -n openshift-config get secret lab-admin-htpasswd htpass-secret >/dev/null && [ "$(o get oauth cluster -o jsonpath='{.spec.identityProviders[*].name}')" = "lab-admin lab-users" ] && done_ "logins" || next "no logins" "$D logins"
 echo "== 5. Cards, models, workspaces"
 "$R/scripts/hub-gpu.sh" --check >/dev/null 2>&1 && done_ "each card offered" || next "a card is not offered" "$D gpu"
-for m in qwen3-14b qwen3-4b; do [ "$(o -n gpu-models get inferenceservice $m -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ] && done_ "model $m" || next "no model $m" "$D models"; done
+for m in qwen3-14b qwen3-4b; do [ "$(o -n gpu-models get inferenceservice $m -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ] && done_ "model $m" || { [ -n "$(o -n gpu-models get llminferenceservice $m -o name)" ] && { [ "$(o -n gpu-models get deploy $m-kserve -o jsonpath='{.status.readyReplicas}')" = 1 ] && done_ "model $m, published by Models-as-a-Service" || next "the published model $m does not answer" "$R/ztp/hci/maas/publish.sh"; }; } || next "no model $m" "$D models"; done
 want=$(ls "$R"/ztp/waas/users/*.yaml | wc -l); have=$(o get pods -A --field-selector=status.phase=Running -o json | jq '[.items[] | select((.metadata.namespace | startswith("ws-")) and .metadata.name == "workbench-0")] | length')
 [ "${have:-0}" -ge "$want" ] && done_ "$have workspaces" || next "${have:-0} workspaces of $want" "$D workspaces"
 echo "== 6. Troubleshooter"

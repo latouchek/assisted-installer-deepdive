@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Models-as-a-Service of OpenShift AI 3.6: models published behind one address, with keys and a limit of tokens per key (docs/18-compact-three-hosts.md).
+# Models-as-a-Service of OpenShift AI 3.6: models published behind one address, with keys and a limit of tokens per user (docs/18-compact-three-hosts.md).
 # Optional. It does not touch the models of gpu-models. Can be run again.
 #
 # Usage: ztp/hci/maas/run.sh [cluster]            install, check, test with a simulated model (default hci-cluster)
@@ -77,6 +77,8 @@ run_test() {
   jq -e '.usage.total_tokens > 0' "$W/out" >/dev/null && echo "  OK  tokens counted: $(jq .usage.total_tokens "$W/out")" || { echo "  KO  no count of tokens"; bad=1; }
   t "without a key" "$(req - /v1/chat/completions "$body")" 401
   echo 'Authorization: Bearer sk-oai-wrong' > "$W/wrong"; t "with a wrong key" "$(req "$W/wrong" /v1/chat/completions "$body")" 403
+  # the limit is counted for the user, whatever the key: a test less than a minute ago has used it
+  fresh() { [ "$(req "$W/key-small" /v1/chat/completions "$body")" = 200 ]; }; until_ok "a new minute for the small limit" 80 fresh
   for k in small large; do
     ok=0; ko=0; for n in $(seq 16); do case $(req "$W/key-$k" /v1/chat/completions "$body") in 200) ok=$((ok + 1)) ;; 429) ko=$((ko + 1)) ;; esac; done; echo "      key $k: $ok answered, $ko refused (429) of 16"
     [ $k = small ] && { [ $ok -gt 0 ] && [ $ko -gt 0 ] && echo "  OK  the small limit stops it" || { echo "  KO  limit of 100 tokens per minute"; bad=1; }; }

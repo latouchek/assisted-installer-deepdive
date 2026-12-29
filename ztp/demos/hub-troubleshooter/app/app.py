@@ -679,7 +679,7 @@ def node_stop_check(node=""):
         out.append(f"No single node matches {node!r}; the nodes are: {', '.join(names)}")
     for n in pick if len(pick) == 1 else names:
         pods = items("/api/v1/pods", {"fieldSelector": f"spec.nodeName={n},status.phase=Running"})
-        models = sorted({(p["metadata"].get("labels") or {}).get("serving.kserve.io/inferenceservice") for p in pods} - {None})
+        models = sorted({model_of(p) for p in pods} - {None})
         books = sorted(p["metadata"]["namespace"] for p in pods if "notebook-name" in (p["metadata"].get("labels") or {}))
         out.append(f"Stops with {n}: models {', '.join(models) or 'none'} (their GPU is there: no other node can take them)" if models else f"Stops with {n}: no model")
         out[-1] += f"; workbenches of {', '.join(books)}" if books else "; no workbench"
@@ -700,18 +700,42 @@ def argocd_apps():
             f"not read yet: find_pods name=<component> namespace={GITOPS_NS}, then pod_logs)")
 
 
+def model_of(pod):
+    """The model that this pod serves: InferenceService, or LLMInferenceService (Models-as-a-Service)."""
+    lab = pod["metadata"].get("labels") or {}
+    return lab.get("serving.kserve.io/inferenceservice") or (lab.get("app.kubernetes.io/name") if lab.get("app.kubernetes.io/component") == "llminferenceservice-workload" else None)
+
+
+def optional_items(path):
+    """The kind may not exist on this cluster (Models-as-a-Service is optional)."""
+    try:
+        return items(path)
+    except Exception:
+        return []
+
+
 def model_serving():
     out = []
-    for s in items("/apis/serving.kserve.io/v1beta1/inferenceservices"):
+    limits = {}
+    for s in optional_items("/apis/maas.opendatahub.io/v1alpha1/maassubscriptions"):
+        for m in s["spec"].get("modelRefs") or []:
+            limits.setdefault((m.get("namespace"), m["name"]), []).append(
+                s["metadata"]["name"] + " " + ", ".join(f"{t['limit']} tokens per {t['window']}" for t in m.get("tokenRateLimits") or []))
+    served = [("InferenceService", s) for s in items("/apis/serving.kserve.io/v1beta1/inferenceservices")]
+    served += [("LLMInferenceService", s) for s in optional_items("/apis/serving.kserve.io/v1alpha1/llminferenceservices")]
+    for kind, s in served:
         ns, name = s["metadata"]["namespace"], s["metadata"]["name"]
         r, m = cond(s, "Ready")
-        out.append(f"InferenceService {ns}/{name}: Ready={r}, URL {(s.get('status') or {}).get('url', '-')}"
+        llm = kind == "LLMInferenceService"
+        out.append(f"{kind} {ns}/{name}: Ready={r}, URL {(s.get('status') or {}).get('url', '-')}"
+                   + (f", published by Models-as-a-Service (a key is needed), limits: {'; '.join(limits.get((ns, name), ['no subscription']))}" if llm else "")
                    + (f" | {short(m, 200)}" if r != "True" and m else ""))
-        for p in items(f"/api/v1/namespaces/{ns}/pods", {"labelSelector": f"serving.kserve.io/inferenceservice={name}"}):
+        for p in items(f"/api/v1/namespaces/{ns}/pods", {"labelSelector": f"app.kubernetes.io/name={name},app.kubernetes.io/component=llminferenceservice-workload" if llm
+                       else f"serving.kserve.io/inferenceservice={name}"}):
             cs = (p.get("status") or {}).get("containerStatuses") or []
             gpu = sum(int((c.get("resources") or {}).get("limits", {}).get("nvidia.com/gpu", 0)) for c in p["spec"].get("containers", []))
             out.append(f"  pod {p['metadata']['name']}: {p['status'].get('phase')}, {sum(1 for c in cs if c.get('ready'))}/{len(cs)} containers ready, "
-                       f"restarts {sum(c.get('restartCount', 0) for c in cs)}, GPU {gpu}, age {age(p['metadata'].get('creationTimestamp'))}"
+                       f"restarts {sum(c.get('restartCount', 0) for c in cs)}, {f'on {gpu} GPU' if gpu else 'on CPU, no GPU'}, age {age(p['metadata'].get('creationTimestamp'))}"
                        + (f", problem: {pod_problem(p)}" if pod_problem(p) else ""))
     for d in items("/apis/datasciencecluster.opendatahub.io/v2/datascienceclusters"):
         r, m = cond(d, "Ready")
@@ -859,7 +883,7 @@ def of_model(query, b):
     if not SINGLE:
         return query
     query = query.replace("{" + VLLM + "}", "{" + VLLM + f',job="{b["model"]}-metrics"' + "}")
-    return re.sub(r"(DCGM_\w+)", rf'\1{{exported_namespace="{MODEL_NAMESPACE}",exported_pod=~"{b["model"]}-predictor-.*"}}', query)
+    return re.sub(r"(DCGM_\w+)", rf'\1{{exported_namespace="{MODEL_NAMESPACE}",exported_pod=~"{b["model"]}-(predictor|kserve)-.*"}}', query)
 
 
 def gpu_data(minutes=15, b=None):
@@ -1508,10 +1532,12 @@ KINDS = {"node": "/api/v1/nodes", "namespace": "/api/v1/namespaces", "persistent
          "horizontalpodautoscaler": "/apis/autoscaling/v2/@/horizontalpodautoscalers", "poddisruptionbudget": "/apis/policy/v1/@/poddisruptionbudgets",
          "subscription": "/apis/operators.coreos.com/v1alpha1/@/subscriptions", "clusterserviceversion": "/apis/operators.coreos.com/v1alpha1/@/clusterserviceversions",
          "application": "/apis/argoproj.io/v1alpha1/@/applications", "inferenceservice": "/apis/serving.kserve.io/v1beta1/@/inferenceservices",
+         "llminferenceservice": "/apis/serving.kserve.io/v1alpha1/@/llminferenceservices",
+         **{k: f"/apis/maas.opendatahub.io/v1alpha1/@/{k}s" for k in ("maasmodelref", "maassubscription")}, "maasauthpolicy": "/apis/maas.opendatahub.io/v1alpha1/@/maasauthpolicies",
          "notebook": "/apis/kubeflow.org/v1/@/notebooks", "objectbucketclaim": "/apis/objectbucket.io/v1alpha1/@/objectbucketclaims"}
 SHORT_KINDS = {"pvc": "persistentvolumeclaim", "pv": "persistentvolume", "svc": "service", "hpa": "horizontalpodautoscaler", "pdb": "poddisruptionbudget", "ns": "namespace",
                "csv": "clusterserviceversion", "deploy": "deployment", "sc": "storageclass", "co": "clusteroperator", "isvc": "inferenceservice", "obc": "objectbucketclaim", "workbench": "notebook",
-               "quota": "resourcequota", "storageclasse": "storageclass", "networkpolicie": "networkpolicy"}
+               "quota": "resourcequota", "storageclasse": "storageclass", "networkpolicie": "networkpolicy", "maasauthpolicie": "maasauthpolicy", "llmisvc": "llminferenceservice"}
 HIDDEN_RE = re.compile(r"pass|secret|token|key|credential|auth", re.I)
 
 

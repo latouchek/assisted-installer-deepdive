@@ -28,6 +28,13 @@ rules:
   - apiGroups: [kubeflow.org]
     resources: [notebooks]
     verbs: [get, list]
+  # Models-as-a-Service (optional): what is published, for whom, with which limit
+  - apiGroups: [serving.kserve.io]
+    resources: [llminferenceservices]
+    verbs: [get, list]
+  - apiGroups: [maas.opendatahub.io]
+    resources: [maasmodelrefs, maassubscriptions, maasauthpolicies]
+    verbs: [get, list]
   - apiGroups: [objectbucket.io]
     resources: [objectbucketclaims]
     verbs: [get, list]

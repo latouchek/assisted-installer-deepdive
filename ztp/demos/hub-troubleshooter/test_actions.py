@@ -197,7 +197,7 @@ t=nodes("HEALTH_OK"); assert t.startswith("YES") and "x-node0: models m1" in t a
 assert nodes("HEALTH_WARN").startswith("NO") and nodes("HEALTH_OK",2).startswith("NO")
 app.kget=kget; app.insights(); app.find_fixes(); assert not any('open-cluster-management' in a for a in asked), 'ACM asked'
 b={"model":"m1"}; q=[app.of_model(x,b) for x in list(app.GPU_NOW.values())]
-assert all(('exported_pod=~"m1-predictor-.*"' in x) != ('job="m1-metrics"' in x) for x in q), q
+assert all(('exported_pod=~"m1-(predictor|kserve)-.*"' in x) != ('job="m1-metrics"' in x) for x in q), q
 assert app.run_tool('fleet',{}).startswith('Unknown') and [x for x,_ in app.HEALTH_CHECK].count('storage_status')==1
 """
 r=subprocess.run([sys.executable,'-c',T1,os.path.dirname(os.path.abspath(app.__file__))],env=dict(os.environ,SINGLE_CLUSTER='true',HUB_NAME='one'),capture_output=True,text=True)

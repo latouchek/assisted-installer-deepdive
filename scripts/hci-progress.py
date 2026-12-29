@@ -98,7 +98,7 @@ def main():
     out, warn = installer(), []
     if os.path.exists(KUBE):
         kinds = {"co": "clusteroperators", "csv": "clusterserviceversions.operators.coreos.com", "sub": "subscriptions.operators.coreos.com", "app": "applications.argoproj.io",
-                 "dsc": "datascienceclusters.datasciencecluster.opendatahub.io", "isvc": "inferenceservices.serving.kserve.io", "job": "jobs.batch", "pod": "pods", "wf": "workflows.argoproj.io",
+                 "dsc": "datascienceclusters.datasciencecluster.opendatahub.io", "isvc": "inferenceservices.serving.kserve.io", "llm": "llminferenceservices.serving.kserve.io", "job": "jobs.batch", "pod": "pods", "wf": "workflows.argoproj.io",
                  "sc": "storageclusters.ocs.openshift.io", "ceph": "cephclusters.ceph.rook.io", "noobaa": "noobaas.noobaa.io", "gpu": "clusterpolicies.nvidia.com", "build": "builds.build.openshift.io"}
         with cf.ThreadPoolExecutor(7) as ex:
             d = dict(zip(kinds, ex.map(get, kinds.values())))
@@ -147,7 +147,7 @@ def main():
         for g in d["gpu"]:
             if g.get("status", {}).get("state") != "ready":
                 out.append("GPU: the NVIDIA operator prepares the driver and the tools of the cards")
-        for i in d["isvc"]:
+        for i in d["isvc"] + d["llm"]:
             if cond(i, "Ready").get("status") != "True":
                 out.append(f"Model {i['metadata']['name']} ({i['metadata']['namespace']}): loading for {age(i['metadata']['creationTimestamp'])}")
         for j in d["job"]:

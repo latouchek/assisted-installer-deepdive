@@ -15,8 +15,11 @@ log() { echo "$(date +%T) $*"; }
 quiet() { grep -v unchanged || true; }
 copy() { oc -n "$1" get secret "$2" -o jsonpath='{.data.token}' | base64 -d | oc -n $NS create secret generic "$3" --from-file="$4"=/dev/stdin --dry-run=client -o yaml \
   | oc apply --server-side --force-conflicts --field-manager=hub-troubleshooter -f - >/dev/null; }
-node_of() { oc -n gpu-models get pods -l "serving.kserve.io/inferenceservice=$1" --field-selector=status.phase=Running -o jsonpath='{.items[0].spec.nodeName}'; }
-url_of() { oc -n gpu-models get inferenceservice "$1" -o jsonpath='{.status.url}'; }
+# A model published by Models-as-a-Service (LLMInferenceService) is asked directly, not by the gateway: no key that expires, and an answer even if the gateway is broken
+llm() { [ -n "$(oc -n gpu-models get llminferenceservice "$1" -o name 2>/dev/null)" ]; }
+node_of() { local l="serving.kserve.io/inferenceservice=$1"; llm "$1" && l="app.kubernetes.io/component=llminferenceservice-workload,app.kubernetes.io/name=$1"
+  oc -n gpu-models get pods -l "$l" --field-selector=status.phase=Running -o jsonpath='{.items[0].spec.nodeName}'; }
+url_of() { if llm "$1"; then echo "https://$1-kserve-workload-svc.gpu-models.svc:8000"; else oc -n gpu-models get inferenceservice "$1" -o jsonpath='{.status.url}'; fi; }
 newest() { oc -n $NS get pods -l app=hub-troubleshooter --field-selector=status.phase=Running --sort-by=.metadata.creationTimestamp -o name | tail -1; }
 
 T=$(python3 test_actions.py 2>&1) || { echo "offline tests of the app failed, nothing deployed: $(tail -1 <<<"$T")" >&2; exit 1; }
@@ -47,7 +50,7 @@ for s in troubleshooter-token $([ "$MODE" = --read-only ] || echo troubleshooter
 copy $ACC troubleshooter-token hub-api-reader token
 [ "$MODE" = --read-only ] || copy $ACC troubleshooter-actions-token hub-api-actions token
 copy gpu-models model-clients-token llm-token OPENAI_API_KEY
-oc -n $NS create configmap ingress-ca --from-literal=ca.crt="$(oc -n openshift-config-managed get configmap default-ingress-cert -o jsonpath='{.data.ca-bundle\.crt}')" --dry-run=client -o yaml | oc apply -f - | quiet
+oc -n $NS create configmap ingress-ca --from-literal=ca.crt="$(oc -n openshift-config-managed get configmap default-ingress-cert -o jsonpath='{.data.ca-bundle\.crt}'; echo; oc -n $NS get configmap openshift-service-ca.crt -o jsonpath='{.data.service-ca\.crt}')" --dry-run=client -o yaml | oc apply -f - | quiet
 oc -n $NS get secret hub-troubleshooter-cookie >/dev/null 2>&1 || openssl rand -base64 24 | tr -d '\n' | oc -n $NS create secret generic hub-troubleshooter-cookie --from-file=session_secret=/dev/stdin >/dev/null
 log "3. the app: qwen3-14b on $N1 first, qwen3-4b on $N2 as the backup"
 IMG=$(oc -n openshift get imagestream oauth-proxy -o jsonpath='{.status.tags[?(@.tag=="v4.4")].items[0].dockerImageReference}')

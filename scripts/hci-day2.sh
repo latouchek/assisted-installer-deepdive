@@ -55,8 +55,13 @@ case ${1:-} in
     until_ok "CA known by the project" 120 oc -n gpu-models get configmap odh-trusted-ca-bundle
     oc -n gpu-models get job copy-qwen3-14b-to-s3 -o jsonpath='{.status.succeeded}' 2>/dev/null | grep -q 1 || { oc -n gpu-models delete job copy-qwen3-14b-to-s3 --ignore-not-found; oc -n gpu-models apply -f ztp/demos/spoke-gpu-model/copy-to-s3.yaml; }
     until_ok "copy of qwen3-14b to the bucket (else: oc -n gpu-models logs job/copy-qwen3-14b-to-s3)" 2400 oc -n gpu-models wait job/copy-qwen3-14b-to-s3 --for=condition=Complete --timeout=5s
-    oc kustomize --load-restrictor LoadRestrictionsNone ztp/hci/models | oc apply -f -
-    for m in qwen3-14b qwen3-4b; do until_ok "model $m" 1500 oc -n gpu-models wait inferenceservice/$m --for=condition=Ready --timeout=5s; done ;;
+    # published by Models-as-a-Service (ztp/hci/maas/publish.sh): the same card, never both
+    pub=$(oc -n gpu-models get llminferenceservice -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || true)
+    oc kustomize --load-restrictor LoadRestrictionsNone ztp/hci/models | PUB=$pub python3 -c '
+import os, re, sys
+pub = os.environ["PUB"].split()
+print("\n---\n".join(d for d in re.split(r"^---$", sys.stdin.read(), flags=re.M) if not (re.search(r"^kind: InferenceService$", d, re.M) and any(re.search(rf"^  name: {m}$", d, re.M) for m in pub))))' | oc apply -f -
+    for m in qwen3-14b qwen3-4b; do case " $pub " in *" $m "*) log "$m: published by Models-as-a-Service, left as it is"; continue ;; esac; until_ok "model $m" 1500 oc -n gpu-models wait inferenceservice/$m --for=condition=Ready --timeout=5s; done ;;
   workspaces)
     dsc || die "OpenShift AI is not Ready: scripts/hci-day2.sh gitops first"
     [ "$(oc get configs.imageregistry cluster -o jsonpath='{.status.readyReplicas}')" -ge 1 ] || die "no internal registry: scripts/day2.sh hci-cluster"

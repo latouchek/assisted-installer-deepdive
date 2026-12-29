@@ -169,6 +169,8 @@ check_cluster() {   # <name> <kubeconfig>: what is the same on the hub and on a 
     | if any($c[]; .type=="Stopped" and .status=="True") then "  INFO  model \($n) stopped"
       elif any($c[]; .type=="Ready" and .status=="True") then "  OK    model \($n)"
       else "  KO    model \($n) not ready: \([$c[] | select(.type=="PredictorReady") | .message][0] // "?" | .[0:140])" end' <<<"$r"
+  r=$(k "$cfg" get llminferenceservice -A -o json 2>/dev/null) && jq -r '.items[] | "\(.metadata.namespace)/\(.metadata.name)" as $n
+    | if any(.status.conditions[]?; .type=="Ready" and .status=="True") then "  OK    model \($n) (Models-as-a-Service)" else "  KO    model \($n) not ready (Models-as-a-Service)" end' <<<"$r"
   r=$(k "$cfg" get datasciencecluster -o jsonpath='{range .items[*]}{.metadata.name}={.status.phase}{"\n"}{end}' 2>/dev/null)
   while IFS= read -r r; do
     [ -n "$r" ] || continue
