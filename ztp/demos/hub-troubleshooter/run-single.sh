@@ -22,18 +22,25 @@ newest() { oc -n $NS get pods -l app=hub-troubleshooter --field-selector=status.
 T=$(python3 test_actions.py 2>&1) || { echo "offline tests of the app failed, nothing deployed: $(tail -1 <<<"$T")" >&2; exit 1; }
 N1=$(node_of qwen3-14b) && N2=$(node_of qwen3-4b) && U1=$(url_of qwen3-14b) && U2=$(url_of qwen3-4b) && [ -n "$N1" ] && [ -n "$N2" ] || { echo "a model does not run in gpu-models: scripts/hci-day2.sh models" >&2; exit 1; }
 log "1. access: read only$([ "$MODE" = --read-only ] || echo ', actions with their admission policies')"
-oc apply -f hub/access.yaml -f single/access-storage.yaml | quiet
+oc apply -f hub/access.yaml -f single/access-storage.yaml -f single/access-more.yaml | quiet
 oc apply -f app/namespace.yaml | quiet
 if [ "$MODE" = --read-only ]; then
-  oc delete --ignore-not-found -f hub/actions.yaml >/dev/null; oc -n $NS delete secret hub-api-actions --ignore-not-found >/dev/null
+  oc delete --ignore-not-found -f hub/actions.yaml -f single/apps-access.yaml >/dev/null; oc -n $NS delete secret hub-api-actions --ignore-not-found >/dev/null
 else
-  oc apply -f hub/actions.yaml | quiet
+  oc apply -f hub/actions.yaml -f single/apps-project.yaml | quiet
   # The policy must refuse a pod of the control plane (dry run, as this account), else no token of the actions reaches the app
   pod=$(oc -n openshift-kube-apiserver get pods -l app=openshift-kube-apiserver -o name | head -1); refused=
   for _ in $(seq 15); do
     grep -q ValidatingAdmissionPolicy <<<"$(oc -n openshift-kube-apiserver delete "$pod" --dry-run=server --as=system:serviceaccount:$ACC:troubleshooter-actions 2>&1 || true)" && { refused=1; break; }; sleep 2
   done
   [ -n "$refused" ] || { oc delete --ignore-not-found -f hub/actions.yaml >/dev/null; echo "the admission policy is not in force: access of the actions removed" >&2; exit 1; }
+  # The same for the applications: a Secret that would give the token of an account must be refused, a plain one accepted
+  oc apply -f single/apps-access.yaml | quiet
+  try() { printf '{"apiVersion":"v1","kind":"Secret","type":"%s","metadata":{"name":"policy-test","namespace":"troubleshooter-apps","labels":{"app.kubernetes.io/managed-by":"hub-troubleshooter"},"annotations":{"kubernetes.io/service-account.name":"default"}}}' "$1" \
+    | oc create --dry-run=server --as=system:serviceaccount:$ACC:troubleshooter-actions -f - 2>&1 || true; }
+  refused=
+  for _ in $(seq 15); do grep -q 'never the token' <<<"$(try kubernetes.io/service-account-token)" && { refused=1; break; }; sleep 2; done
+  [ -n "$refused" ] && grep -q created <<<"$(try Opaque)" || { oc delete --ignore-not-found -f single/apps-access.yaml >/dev/null; echo "the admission policy of the applications is not right: their access removed" >&2; exit 1; }
 fi
 log "2. secrets of $NS"
 for s in troubleshooter-token $([ "$MODE" = --read-only ] || echo troubleshooter-actions-token); do for _ in $(seq 15); do [ -n "$(oc -n $ACC get secret $s -o jsonpath='{.data.token}')" ] && break; sleep 2; done; done

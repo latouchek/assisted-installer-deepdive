@@ -19,6 +19,7 @@ Environment:
   HUB_NAME (hub-cluster), PORT (8088), BIND (127.0.0.1: only the oauth-proxy of the pod reaches the app)
   CLUSTER_PROXY                       the Route of the cluster-proxy of ACM on the hub: <url>/<cluster>/api/... reaches the API
                                       of a managed cluster with the token of its ManagedServiceAccount hub-troubleshooter
+  APPS_NAMESPACE                      single cluster: the project where the app deploys applications (single/apps-*.yaml); none: it deploys nothing
   SINGLE_CLUSTER                      "true": no hub and no ACM, the app runs on the cluster it reads (single/, hci-cluster): no fleet, one tool
                                       more for the storage, both models and their GPUs in HUB_NAME. EXTRA_CA_FILE: a second CA for its services
   LLM_BACKUP_WHERE                    where the last model runs (default: the hub)
@@ -471,7 +472,14 @@ def pod_details(namespace, pod):
         out.append(f"  resources {c['name']}: requests {r.get('requests', {})} limits {r.get('limits', {})}")
     evs = items(f"/api/v1/namespaces/{namespace}/events", {"fieldSelector": f"involvedObject.name={pod}"})
     evs.sort(key=lambda e: e.get("lastTimestamp") or e.get("eventTime") or "", reverse=True)
-    for e in evs[:10]:
+    works = pod_ready(p) or st.get("phase") == "Succeeded"
+    if works:                                          # the model took the pull errors of a start for the state of now
+        out.insert(1, "  NOW: it works, no error")
+        old = [e for e in evs if e.get("type") == "Warning"]
+        if old:
+            out.append(f"  {len(old)} warning(s) from its start or its past, SOLVED, not a problem: " + ", ".join(sorted({str(e.get('reason')) for e in old})))
+        evs = [e for e in evs if e.get("type") != "Warning"]
+    for e in evs[:4 if works else 10]:
         out.append(f"  event {e.get('type')} {e.get('reason')} (x{e.get('count') or 1}): {short(e.get('message', ''), 200)}")
     return "\n".join(out)
 
@@ -732,15 +740,19 @@ def vllm_value(text, name):
     return sum(float(v) for v in vals) if vals else None
 
 
+def vllm_metrics(b, timeout=5):
+    url = VLLM_METRICS_URL if b is BACKENDS[-1] else b["url"].rsplit("/v1", 1)[0] + "/metrics"
+    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + b["key"]()})
+    with urllib.request.urlopen(req, context=b["ctx"], timeout=timeout) as r:
+        return r.read().decode(errors="replace")
+
+
 def live_sampler(b):
     prev, state = None, LIVE_STATE[b["url"]]
-    url = VLLM_METRICS_URL if b is BACKENDS[-1] else b["url"].rsplit("/v1", 1)[0] + "/metrics"
     while True:
         t0 = time.time()
         try:
-            req = urllib.request.Request(url, headers={"Authorization": "Bearer " + b["key"]()})
-            with urllib.request.urlopen(req, context=b["ctx"], timeout=LIVE_PERIOD + 1) as r:
-                text = r.read().decode(errors="replace")
+            text = vllm_metrics(b, LIVE_PERIOD + 1)
             gen = vllm_value(text, "vllm:generation_tokens_total")
             kv = vllm_value(text, "vllm:kv_cache_usage_perc")
             row = {"t": t0, "kv": None if kv is None else kv * 100,
@@ -1156,6 +1168,8 @@ def refresh_app(name, say, timeout=60):
 def execute(d, say):
     """Run an approved proposal; True when the result was verified on the cluster."""
     CTX.cluster = "" if d["cluster"] == HUB_NAME else d["cluster"]
+    if d["action"] in ("deploy_app", "scale_app", "delete_app"):
+        return execute_app(d, say)
     if d["action"] == "clean_leftover_pods":
         still, ok = {p["metadata"]["uid"] for p in leftovers(d["namespace"])}, True
         for t in d["targets"]:
@@ -1359,14 +1373,490 @@ if SINGLE:
     del FUNCS["acm_status"], FUNCS["fleet"]
 
 
+# ---------------------------------------------------------------- tokens used by the chat
+USAGE = {}                 # (user, conversation) -> {model: [requests, tokens read, tokens written]}, since the app started
+USAGE_SINCE = time.time()
+USAGE_LOCK = threading.Lock()
+
+
+def count_tokens(model, usage):
+    key = (getattr(CTX, "user", ""), getattr(CTX, "conv", ""))
+    with USAGE_LOCK:
+        while len(USAGE) >= 500 and key not in USAGE:
+            del USAGE[next(iter(USAGE))]
+        n = USAGE.setdefault(key, {}).setdefault(model, [0, 0, 0])
+        for i, v in enumerate((1, usage.get("prompt_tokens") or 0, usage.get("completion_tokens") or 0)):
+            n[i] += v
+
+
+def used_tokens(match):
+    """[requests, read, written] of the conversations that match, and the same per model."""
+    total, models = [0, 0, 0], {}
+    with USAGE_LOCK:
+        for key, per in USAGE.items():
+            if match(key):
+                for m, n in per.items():
+                    models[m] = [a + b for a, b in zip(models.get(m, [0, 0, 0]), n)]
+                    total = [a + b for a, b in zip(total, n)]
+    return total, models
+
+
+def token_usage():
+    """Tokens of this conversation, of this user, of the app, then the counters of the models themselves."""
+    user, conv = getattr(CTX, "user", ""), getattr(CTX, "conv", "")
+
+    def line(what, match):
+        t, per = used_tokens(match)
+        return (f"{what}: {t[1] + t[2]:,} tokens = {t[1]:,} read + {t[2]:,} written, in {t[0]} call(s) of the model"
+                + (" (" + "; ".join(f"{m}: {n[1] + n[2]:,}" for m, n in per.items()) + ")" if len(per) > 1 else ""))
+    since = datetime.datetime.fromtimestamp(USAGE_SINCE, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    out = [line("This conversation, before the answer being written", lambda k: k == (user, conv)) if conv else "This conversation: not identified by the page (reload it)",
+           line(f"You ({user or 'no login'}), since the app started ({since})", lambda k: k[0] == user), line("Every user of this app, same period", lambda k: True)]
+    for b in BACKENDS:
+        try:
+            text = vllm_metrics(b)
+            out.append(f"Model {b['model']}, every application, since it was loaded: {vllm_value(text, 'vllm:prompt_tokens_total') or 0:,.0f} read, "
+                       f"{vllm_value(text, 'vllm:generation_tokens_total') or 0:,.0f} written")
+        except Exception as e:
+            out.append(f"Model {b['model']}: counters not readable ({short(e, 100)})")
+    out.append("Read = the question, the history, the instructions and the results of the tools, sent again at each call: this is why it is much more than what is written. "
+               "The models run on the cards of this cluster: tokens cost nothing. The limit is 16,384 tokens for one call.")
+    return "\n".join(out)
+
+
+# ---------------------------------------------------------------- more to read (single cluster)
+RUNNING = '* on (namespace, pod) group_left() (kube_pod_status_phase{phase=~"Running|Pending"} == 1)'
+USED = {"cpu": 'rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m])', "memory": 'container_memory_working_set_bytes{container!="",pod!=""}'}
+
+
+def by(query, *labels):
+    return {tuple(r["metric"].get(x, "-") for x in labels): float(r["value"][1]) for r in prom(query)}
+
+
+def resource_usage(namespace=""):
+    """CPU and memory of the nodes (used, reserved, total), then the pods that use the most."""
+    if namespace and not NAME_RE.fullmatch(namespace):
+        raise Refused("invalid namespace")
+    out = []
+    unit = {"cpu": (1, "CPU"), "memory": (2 ** 30, "GiB")}
+    if not namespace:
+        d = {}
+        for r in unit:
+            d[r] = (by(f"sum by (node) ({USED[r]})", "node"), by(f'sum by (node) (kube_pod_container_resource_requests{{resource="{r}"}} {RUNNING})', "node"),
+                    by(f'max by (node) (kube_node_status_allocatable{{resource="{r}"}})', "node"))
+        for node in sorted(d["cpu"][2]):
+            out.append(f"node {node[0]}: " + "; ".join(
+                f"{u} {d[r][0].get(node, 0) / k:.1f} used, {d[r][1].get(node, 0) / k:.1f} reserved ({100 * d[r][1].get(node, 0) / d[r][2][node]:.0f} %) of {d[r][2][node] / k:.1f}"
+                for r, (k, u) in unit.items()))
+        out.append("A new pod needs free RESERVATION (requests), not free usage.")
+        net = {w: by(f"sum by (instance) (instance:node_network_{w}_bytes_physical:rate1m)", "instance") for w in ("receive", "transmit")}
+        out += [f"network {n[0]}: receives {v / 1e6:.1f} MB/s, sends {net['transmit'].get(n, 0) / 1e6:.1f} MB/s" for n, v in sorted(net["receive"].items())]
+    sel = f',namespace="{namespace}"' if namespace else ""
+    for r, (k, u) in unit.items():
+        q = USED[r].replace('pod!=""', 'pod!=""' + sel)
+        top = by(f"topk(8, sum by (namespace, pod) ({q}))", "namespace", "pod")
+        out.append(f"Most {u} used{' in ' + namespace if namespace else ''}: " + (", ".join(f"{n}/{p} {v / k:.2f}" for (n, p), v in sorted(top.items(), key=lambda x: -x[1])) or "nothing"))
+    return "\n".join(out)
+
+
+def alerts():
+    seen = {}
+    for r in prom('ALERTS{alertstate="firing"}'):
+        m = r["metric"]
+        if m.get("alertname") not in ("Watchdog", None):
+            seen.setdefault((m.get("severity", "none"), m["alertname"]), []).append("/".join(m[x] for x in ("namespace", "statefulset", "pod", "node", "persistentvolumeclaim") if m.get(x))
+                            + (" (normal: its second pod is a standby that is never ready)" if m.get("statefulset") == "noobaa-core" else ""))
+    order = {"critical": 0, "warning": 1}
+    n = sum(1 for s, _ in seen if s == "critical")
+    head = f"{n} CRITICAL alert(s): serious, look at them first\n" if n else "No critical alert: nothing urgent; the warnings below are to look at when there is time\n"
+    return head * bool(seen) + "\n".join(f"{s} {a} x{len(w)}: {', '.join(sorted({x for x in w if x})[:4]) or 'whole cluster'}" for (s, a), w in sorted(seen.items(), key=lambda x: (order.get(x[0][0], 2), x[0][1]))) or "No alert is firing"
+
+
+def metrics_query(query, minutes=0):
+    """Any PromQL query on the metrics of the cluster; with minutes, the min, the average and the max over that time."""
+    minutes = min(max(int(minutes or 0), 0), 1440)
+    raw = re.search(r"\b\w+_total\b", str(query))
+    if raw and not re.search(r"\b(i?rate|i?delta|increase|absent)\s*\(", str(query)):
+        return (f"Not run: {raw[0]} counts since the start, it is not a value of now. Ask again with rate({raw[0]}[5m]), per second, or increase({raw[0]}[1h]). "
+                "CPU, memory and network of the nodes: tool resource_usage.")
+    try:
+        res = prom(str(query)[:600], minutes or None)
+    except urllib.error.HTTPError as e:
+        return f"The query was refused ({e.code}): {short(e.read().decode(errors='replace'), 300)}"
+    out = []
+    for r in res[:25]:
+        name = ", ".join(f"{k}={v}" for k, v in sorted(r["metric"].items()) if k not in ("prometheus", "endpoint", "service", "job", "uid", "container_id", "image_id")
+                         and not (k == "instance" and {"node", "pod"} & set(r["metric"]))) or "value"
+        if minutes:
+            v = [float(x[1]) for x in r["values"]]
+            out.append(f"{short(name, 160)}: now {v[-1]:.4g}, min {min(v):.4g}, average {sum(v) / len(v):.4g}, max {max(v):.4g} over {minutes} min")
+        else:
+            out.append(f"{short(name, 160)}: {float(r['value'][1]):.6g}")
+    return "\n".join(out + ([f"... {len(res) - 25} more series: use topk() or sum by ()"] if len(res) > 25 else [])) or "No series: check the name of the metric and its labels"
+
+
+# kind -> path. No Secret, no ConfigMap: they hold passwords, and the account of the tools has no right on them
+KINDS = {"node": "/api/v1/nodes", "namespace": "/api/v1/namespaces", "persistentvolume": "/api/v1/persistentvolumes", "storageclass": "/apis/storage.k8s.io/v1/storageclasses",
+         "clusterversion": "/apis/config.openshift.io/v1/clusterversions", "clusteroperator": "/apis/config.openshift.io/v1/clusteroperators",
+         **{k: f"/api/v1/@/{k}s" for k in ("pod", "service", "persistentvolumeclaim", "resourcequota")},
+         **{k: f"/apis/apps/v1/@/{k}s" for k in ("deployment", "statefulset", "daemonset", "replicaset")}, "job": "/apis/batch/v1/@/jobs", "cronjob": "/apis/batch/v1/@/cronjobs",
+         "route": "/apis/route.openshift.io/v1/@/routes", "networkpolicy": "/apis/networking.k8s.io/v1/@/networkpolicies",
+         "horizontalpodautoscaler": "/apis/autoscaling/v2/@/horizontalpodautoscalers", "poddisruptionbudget": "/apis/policy/v1/@/poddisruptionbudgets",
+         "subscription": "/apis/operators.coreos.com/v1alpha1/@/subscriptions", "clusterserviceversion": "/apis/operators.coreos.com/v1alpha1/@/clusterserviceversions",
+         "application": "/apis/argoproj.io/v1alpha1/@/applications", "inferenceservice": "/apis/serving.kserve.io/v1beta1/@/inferenceservices",
+         "notebook": "/apis/kubeflow.org/v1/@/notebooks", "objectbucketclaim": "/apis/objectbucket.io/v1alpha1/@/objectbucketclaims"}
+SHORT_KINDS = {"pvc": "persistentvolumeclaim", "pv": "persistentvolume", "svc": "service", "hpa": "horizontalpodautoscaler", "pdb": "poddisruptionbudget", "ns": "namespace",
+               "csv": "clusterserviceversion", "deploy": "deployment", "sc": "storageclass", "co": "clusteroperator", "isvc": "inferenceservice", "obc": "objectbucketclaim", "workbench": "notebook",
+               "quota": "resourcequota", "storageclasse": "storageclass", "networkpolicie": "networkpolicy"}
+HIDDEN_RE = re.compile(r"pass|secret|token|key|credential|auth", re.I)
+
+
+def masked(o):
+    """The object without its noise, and without the values of the variables whose name looks like a password."""
+    if isinstance(o, list):
+        return [masked(x) for x in o]
+    if not isinstance(o, dict):
+        return o
+    if "name" in o and "value" in o and HIDDEN_RE.search(str(o["name"])):
+        o = dict(o, value="(hidden)")
+    return {k: masked(v) for k, v in o.items() if k not in ("managedFields", "ownerReferences", "resourceVersion", "generation", "uid", "kubectl.kubernetes.io/last-applied-configuration")}
+
+
+def resource(kind, name="", namespace=""):
+    k = re.sub(r"s$", "", str(kind).lower().split(".")[0]) if not str(kind).lower().endswith("ss") else str(kind).lower()
+    k = SHORT_KINDS.get(k, k)
+    if k in ("secret", "configmap"):
+        return "Secrets and ConfigMaps are not readable from here: they can hold passwords. Give the operator the oc command."
+    if k not in KINDS:
+        return f"Unknown kind {kind}. Kinds: {', '.join(sorted(KINDS))}"
+    if any(x and not NAME_RE.fullmatch(x) for x in (name, namespace)):
+        return "Give the exact name and namespace"
+    path = KINDS[k].replace("/@/", f"/namespaces/{namespace}/" if namespace else "/")
+    if name and ("/@/" not in KINDS[k] or namespace):
+        return json.dumps(masked(kget(f"{path}/{name}")), separators=(",", ":"))
+    found = [o for o in items(path) if not name or name in o["metadata"]["name"]]
+    out = []
+    for o in found[:40]:
+        st, sp = o.get("status") or {}, o.get("spec") or {}
+        say = st.get("phase") or (f"Ready={cond(o, 'Ready')[0]}" if cond(o, "Ready")[0] in ("True", "False") else "")
+        extra = {"route": "https://" + str(sp.get("host")), "service": f"{sp.get('type')} ports {[x.get('port') for x in sp.get('ports') or []]}",
+                 "persistentvolumeclaim": f"{(st.get('capacity') or {}).get('storage', '-')} {sp.get('storageClassName')}"}.get(k, "")
+        m = o["metadata"]
+        out.append(f"{m.get('namespace', '')}/{m['name']}".lstrip("/") + f" {say} {extra} age {age(m.get('creationTimestamp'))}")
+    return f"{len(found)} {k}(s)\n" + "\n".join(out) + ("\n... only the first 40: give a namespace or a name" if len(found) > 40 else "")
+
+
+# ---------------------------------------------------------------- applications (single cluster)
+# In ONE project, made by run-single.sh with its quota, its network policy and the rights of the account of the actions: single/apps.yaml.
+# Same path as the other actions: the model proposes, prepare_app() checks, the operator approves the card, execute_app() writes and verifies.
+APPS_NS = os.environ.get("APPS_NAMESPACE", "")
+MANAGED = {"app.kubernetes.io/managed-by": "hub-troubleshooter"}
+SIZES = {"small": ("100m", "256Mi", "500m", "512Mi"), "medium": ("250m", "512Mi", "1", "1Gi"), "large": ("500m", "1Gi", "2", "2Gi")}
+CATALOG = {     # images that run without root, as OpenShift wants it: image, port, folder of the data, variables
+    "nginx": ("docker.io/nginxinc/nginx-unprivileged:stable", 8080, "", {}),
+    "httpd": ("registry.access.redhat.com/ubi9/httpd-24:latest", 8080, "", {}),
+    "hello": ("quay.io/openshift/origin-hello-openshift:latest", 8080, "", {}),
+    "podinfo": ("ghcr.io/stefanprodan/podinfo:latest", 9898, "", {}),
+    "redis": ("docker.io/library/redis:7-alpine", 6379, "/data", {}),
+    "postgresql": ("registry.redhat.io/rhel9/postgresql-16:latest", 5432, "/var/lib/pgsql/data", {"POSTGRESQL_USER": "app", "POSTGRESQL_DATABASE": "app", "POSTGRESQL_PASSWORD": "generate"}),
+    "grafana": ("docker.io/grafana/grafana:latest", 3000, "/var/lib/grafana", {"GF_SECURITY_ADMIN_PASSWORD": "generate"})}
+NOT_HTTP = {5432, 6379, 3306, 27017, 5672, 9092}
+APP_RE = re.compile(r"[a-z]([-a-z0-9]{0,38}[a-z0-9])?")
+IMAGE_RE = re.compile(r"[a-z0-9.-]+\.[a-z0-9-]+(:\d+)?(/[a-z0-9._-]+)+(:[\w][\w.-]{0,127})?(@sha256:[0-9a-f]{64})?")
+APP_PATHS = (("Route", "/apis/route.openshift.io/v1/namespaces/{ns}/routes"), ("Service", "/api/v1/namespaces/{ns}/services"), ("Deployment", "/apis/apps/v1/namespaces/{ns}/deployments"),
+             ("Secret", "/api/v1/namespaces/{ns}/secrets"), ("PersistentVolumeClaim", "/api/v1/namespaces/{ns}/persistentvolumeclaims"))
+
+
+def amount(q):
+    """A quantity of Kubernetes as a number: 250m, 512Mi, 2."""
+    m = re.fullmatch(r"([0-9.]+)(m|k|Ki|Mi|Gi|Ti)?", str(q))
+    return float(m[1]) * {"m": .001, "k": 1e3, "Ki": 2 ** 10, "Mi": 2 ** 20, "Gi": 2 ** 30, "Ti": 2 ** 40, None: 1}[m[2]]
+
+
+def app_path(kind, name=""):
+    return dict(APP_PATHS)[kind].format(ns=APPS_NS) + (f"/{name}" if name else "")
+
+
+def get_managed(name):
+    if not APP_RE.fullmatch(name or ""):
+        raise Refused("give the name of the application: small letters, digits and '-', 40 at most, a letter first")
+    try:
+        d = kget(app_path("Deployment", name))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise
+    if (d["metadata"].get("labels") or {}).get("app.kubernetes.io/managed-by") != MANAGED["app.kubernetes.io/managed-by"]:
+        raise Refused(f"{APPS_NS}/{name} was not deployed by this application: it is not touched")
+    return d
+
+
+def check_quota(cpu, memory, storage, pods):
+    for q in items(f"/api/v1/namespaces/{APPS_NS}/resourcequotas"):
+        hard, used = (q.get("status") or {}).get("hard") or {}, (q.get("status") or {}).get("used") or {}
+        for key, want in (("requests.cpu", cpu), ("requests.memory", memory), ("requests.storage", storage), ("pods", pods)):
+            if want > 0 and key in hard and amount(used.get(key, 0)) + want > amount(hard[key]):
+                raise Refused(f"the quota of {APPS_NS} is too small: {key} {used.get(key, 0)} used of {hard[key]}; delete or scale down an application first (tool apps)")
+
+
+def app_objects(a):
+    """The objects of an application, without the generated passwords (their Secret is written apart)."""
+    labels = {"app": a["name"], **MANAGED}
+    meta = {"name": a["name"], "namespace": APPS_NS, "labels": labels}
+    req_cpu, req_mem, lim_cpu, lim_mem = SIZES[a["size"]]
+    env = [{"name": k, "valueFrom": {"secretKeyRef": {"name": a["name"], "key": k}}} if v == "generate" else {"name": k, "value": v} for k, v in a["env"].items()]
+    box = {"name": "app", "image": a["image"], "env": env, "ports": [{"containerPort": a["port"]}],
+           "resources": {"requests": {"cpu": req_cpu, "memory": req_mem}, "limits": {"cpu": lim_cpu, "memory": lim_mem}},
+           "readinessProbe": {"tcpSocket": {"port": a["port"]}, "periodSeconds": 5},
+           "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}}
+    spec = {"automountServiceAccountToken": False, "enableServiceLinks": False, "securityContext": {"runAsNonRoot": True, "seccompProfile": {"type": "RuntimeDefault"}}, "containers": [box]}
+    out = []
+    if a["storage"]:
+        box["volumeMounts"] = [{"name": "data", "mountPath": a["mount"]}]
+        spec["volumes"] = [{"name": "data", "persistentVolumeClaim": {"claimName": a["name"]}}]
+        out.append({"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": meta, "spec": {"accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": f"{a['storage']}Gi"}}}})
+    out.append({"apiVersion": "apps/v1", "kind": "Deployment", "metadata": dict(meta, annotations={"hub-troubleshooter/requested-by": a["user"]}),
+                "spec": {"replicas": a["replicas"], "strategy": {"type": "Recreate" if a["storage"] else "RollingUpdate"}, "selector": {"matchLabels": {"app": a["name"]}},
+                         "template": {"metadata": {"labels": labels}, "spec": spec}}})
+    out.append({"apiVersion": "v1", "kind": "Service", "metadata": meta, "spec": {"selector": {"app": a["name"]}, "ports": [{"name": "main", "port": a["port"], "targetPort": a["port"]}]}})
+    if a["public"]:
+        out.append({"apiVersion": "route.openshift.io/v1", "kind": "Route", "metadata": meta,
+                    "spec": {"to": {"kind": "Service", "name": a["name"]}, "port": {"targetPort": "main"}, "tls": {"termination": "edge", "insecureEdgeTerminationPolicy": "Redirect"}}})
+    return out
+
+
+def parse_env(env):
+    pairs = env.items() if isinstance(env, dict) else [str(x).split("=", 1) for x in (env if isinstance(env, list) else re.split(r"[,\n]\s*", str(env or ""))) if "=" in str(x)]
+    out = {str(k).strip(): str(v).strip()[:500] for k, v in pairs}
+    if any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,80}", k) for k in out) or len(out) > 20:
+        raise Refused("env: NAME=value, 20 at most")
+    plain = [k for k, v in out.items() if v != "generate" and re.search(r"pass|secret|token|credential|api_?key", k, re.I)]
+    if plain:
+        raise Refused(f"no password in the conversation: write {plain[0]}=generate, the app makes one and keeps it in a Secret")
+    return out
+
+
+def prepare_app(operation, name="", image="", port=0, replicas=None, size="", storage_gib=0, mount="", env="", public=None, namespace="", reason=""):
+    if not APPS_NS:
+        raise Refused("this installation has no project for applications (run-single.sh)")
+    if operation not in ("deploy", "scale", "delete"):
+        raise Refused("operation: deploy, scale or delete")
+    CTX.cluster = ""
+    if namespace and namespace != APPS_NS:
+        raise Refused(f"applications go in the project {APPS_NS} only, not in {namespace}: tell the operator, and propose it there if they agree")
+    asked = str(image or name).lower().strip()
+    known = CATALOG.get(asked) or ("." not in asked.split("/")[0] and CATALOG.get(asked.split("/")[-1].split(":")[0])) or None      # grafana/grafana, nginx:latest
+    name = str(name or "").lower().strip()
+    old = get_managed(name)
+    d = {"action": operation + "_app", "cluster": HUB_NAME, "namespace": APPS_NS, "name": name, "reason": short(reason, 300)}
+    if operation != "deploy":
+        if not old:
+            raise Refused(f"no application {name} in {APPS_NS}: the tool apps gives the names")
+        d["targets"] = [{"uid": old["metadata"]["uid"]}]
+    if operation == "scale":
+        n, now = int(replicas if replicas is not None else -1), old["spec"].get("replicas", 1)
+        disk = any(v.get("persistentVolumeClaim") for v in old["spec"]["template"]["spec"].get("volumes") or [])
+        if not 0 <= n <= 5 or n == now:
+            raise Refused(f"replicas: 0 to 5, another number than now ({now})")
+        if disk and n > 1:
+            raise Refused(f"{name} has a disk that one pod only can use: 0 or 1 replica")
+        r = old["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]
+        check_quota((n - now) * amount(r["cpu"]), (n - now) * amount(r["memory"]), 0, n - now)
+        d.update(title=f"Scale {name} from {now} to {n} replica(s)", replicas=n, effect="It stops: its address no longer answers." if n == 0 else "No interruption." if now else "It starts again.",
+                 commands=[f"oc -n {APPS_NS} scale deployment/{name} --replicas={n}"])
+        return d
+    if operation == "delete":
+        vols = [v["persistentVolumeClaim"]["claimName"] for v in old["spec"]["template"]["spec"].get("volumes") or [] if v.get("persistentVolumeClaim")]
+        d.update(title=f"Delete the application {name}", effect="It stops and its address disappears." + (" ITS DATA IS DELETED TOO, for good: the volume " + ", ".join(vols) + "." if vols else " It has no volume: no data is lost."),
+                 commands=[f"oc -n {APPS_NS} delete route,service,deployment,secret,pvc {name}"])
+        return d
+    if old:
+        raise Refused(f"{name} exists already in {APPS_NS}: scale it, delete it first, or take another name")
+    if known:
+        image, port, mount, base = known        # its own port and folder: the model gave 80 for nginx, which listens on 8080 without root
+    else:
+        base, image = {}, str(image or "").strip()
+        if not IMAGE_RE.fullmatch(image):
+            raise Refused("give the full image with its registry (quay.io/<org>/<image>:<tag>), or one of: " + ", ".join(CATALOG))
+        if not 1024 <= int(port or 0) <= 65535:
+            raise Refused("give the port the image listens on, 1024 to 65535 (a pod without root cannot take a lower one); ask the operator if unknown")
+    size, storage, port = size or "small", int(storage_gib or 0), int(port)
+    n = int(replicas if replicas is not None else 1)
+    env = {**base, **parse_env(env)}
+    if size not in SIZES or not 1 <= n <= 5 or not 0 <= storage <= 20:
+        raise Refused("size: small, medium or large; replicas: 1 to 5; storage_gib: 0 to 20")
+    if storage and (n > 1 or not re.fullmatch(r"/[\w./-]{1,200}", mount or "") or ".." in mount):
+        raise Refused("with storage: one replica, and mount = the folder of the data in the container")
+    public = port not in NOT_HTTP if public is None else public is True or str(public).lower() == "true"
+    if public and port in NOT_HTTP:
+        raise Refused(f"port {port} is not HTTP: no public address, the other applications of {APPS_NS} reach it at {name}:{port}")
+    cpu, mem = SIZES[size][:2]
+    check_quota(n * amount(cpu), n * amount(mem), storage * 2 ** 30, n)
+    a = {"name": name, "image": image, "port": port, "replicas": n, "size": size, "storage": storage, "mount": mount, "env": env, "public": public, "user": CTX.user}
+    made = [k for k, v in env.items() if v == "generate"]
+    d.update(title=f"Deploy {name} in the project {APPS_NS}", app=a,
+             effect=f"New application, nothing existing changes. It reserves {n} x {cpu} CPU and {mem}" + (f", and a disk of {storage} GiB" if storage else ", without disk: its data is lost when it restarts")
+             + (". It gets an address that the whole network of the lab can open, WITHOUT login unless the application has its own." if public else ". No public address."),
+             commands=[f"project    {APPS_NS}", f"image      {image}", f"replicas   {n}, size {size} ({cpu} CPU, {mem} each)", f"port       {port}" + (", https route" if public else ", inside the project only")]
+             + ([f"disk       {storage} GiB on {mount}"] if storage else []) + [f"variable   {k}={'(generated, kept in the Secret ' + name + ')' if v == 'generate' else v}" for k, v in env.items()])
+    return d
+
+
+def app_pods(name):
+    return [p for p in items(f"/api/v1/namespaces/{APPS_NS}/pods", {"labelSelector": f"app={name}"}) if not p["metadata"].get("deletionTimestamp")]
+
+
+def wait_app(name, want, say, timeout=240):
+    end, seen = time.time() + timeout, ""
+    while time.time() < end:
+        time.sleep(3)
+        pods = app_pods(name)
+        if sum(1 for p in pods if pod_ready(p)) >= want and len(pods) == want:
+            say(f"{want} pod(s) ready" + (f" on {', '.join(sorted({p['spec'].get('nodeName', '?') for p in pods}))}" if want else ", the application is stopped"))
+            return True
+        now = "; ".join(sorted({short(pod_problem(p) or "starting", 160) for p in pods})) or "waiting for its pod"
+        if now != seen:
+            seen = now
+            say(now)
+    ev = [e for e in items(f"/api/v1/namespaces/{APPS_NS}/events") if e.get("type") == "Warning" and e["involvedObject"]["name"].startswith(name)][-2:]
+    say(f"NOT ready after {timeout} s: {seen}" + "".join(f"; {short(e.get('message'), 200)}" for e in ev))
+    for p in app_pods(name)[:1]:
+        try:
+            log = kget(f"/api/v1/namespaces/{APPS_NS}/pods/{p['metadata']['name']}/log", {"tailLines": "5"}, raw=True).strip()
+            say("last lines of its log: " + short(log, 400) if log else "its log is empty")
+        except Exception:
+            pass
+    return False
+
+
+def execute_app(d, say):
+    CTX.cluster = ""
+    name, op = d["name"], d["action"][:-4]
+    old = get_managed(name)
+    if op == "deploy":
+        a = d["app"]
+        if old:
+            raise Refused(f"{name} was created since the proposal")
+        made = [k for k, v in a["env"].items() if v == "generate"]
+        objects = app_objects(a)
+        if made:
+            objects.insert(0, {"apiVersion": "v1", "kind": "Secret", "metadata": objects[0]["metadata"] | {"annotations": {}}, "stringData": {k: secrets.token_urlsafe(18) for k in made}})
+        done = []
+        try:
+            for o in objects:
+                kwrite("POST", app_path(o["kind"]), o)
+                done.append(o["kind"])
+                say(f"created {o['kind']} {name}")
+        except urllib.error.HTTPError as e:
+            say(f"{o['kind']} refused by the cluster: {e.code} {short(e.read().decode(errors='replace'), 300)}")
+            for kind in reversed(done):                # half an application helps nobody
+                kwrite("DELETE", app_path(kind, name))
+                say(f"removed {kind} {name}")
+            return False
+        if made:
+            say(f"generated {', '.join(made)}; to read it: oc -n {APPS_NS} extract secret/{name} --to=-")
+        if not wait_app(name, a["replicas"], say):
+            say("left in place to look at it; ask me to delete it")
+            return False
+        if a["public"]:
+            host = kget(app_path("Route", name))["spec"]["host"]
+            for _ in range(10):
+                try:
+                    with urllib.request.urlopen(f"https://{host}/", context=LLM_CTX, timeout=5) as r:
+                        code = r.status
+                except urllib.error.HTTPError as e:
+                    code = e.code
+                except OSError:
+                    code = 0
+                if 0 < code < 500:
+                    say(f"https://{host} answers ({code})")
+                    return True
+                time.sleep(3)
+            say(f"https://{host} does not answer yet (last code {code})")
+            return False
+        say(f"reachable at {name}:{a['port']} from the project {APPS_NS} only")
+        return True
+    if not old or old["metadata"]["uid"] != d["targets"][0]["uid"]:
+        raise Refused(f"{name} was replaced or deleted since the proposal")
+    if op == "scale":
+        kwrite("PATCH", app_path("Deployment", name), {"spec": {"replicas": d["replicas"]}}, "application/merge-patch+json")
+        say(f"asked for {d['replicas']} replica(s)")
+        return wait_app(name, d["replicas"], say)
+    ok = True
+    for kind, _ in APP_PATHS:
+        try:
+            kwrite("DELETE", app_path(kind, name))
+            say(f"deleted {kind} {name}")
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                ok = False
+                say(f"NOT deleted {kind} {name}: {e.code} {short(e.read().decode(errors='replace'), 200)}")
+    end = time.time() + 60
+    while time.time() < end and app_pods(name):
+        time.sleep(2)
+    return ok and get_managed(name) is None
+
+
+def apps():
+    """The applications deployed from here, their state and their address, and what the quota leaves."""
+    routes = {r["metadata"]["name"]: r["spec"].get("host") for r in items(app_path("Route"))}
+    out = []
+    for d in items(app_path("Deployment")):
+        m, name = d["metadata"], d["metadata"]["name"]
+        if (m.get("labels") or {}).get("app.kubernetes.io/managed-by") != "hub-troubleshooter":
+            continue
+        bad = "; ".join(sorted({pod_problem(p) for p in app_pods(name) if pod_problem(p)}))
+        out.append(f"{name}: {(d.get('status') or {}).get('readyReplicas', 0) or 0}/{d['spec'].get('replicas', 1)} ready, image {d['spec']['template']['spec']['containers'][0]['image']}, "
+                   + (f"https://{routes[name]}" if name in routes else "no public address") + f", by {(m.get('annotations') or {}).get('hub-troubleshooter/requested-by', '?')}, age {age(m.get('creationTimestamp'))}"
+                   + (f", PROBLEM {short(bad, 200)}" if bad else ""))
+    for q in items(f"/api/v1/namespaces/{APPS_NS}/resourcequotas"):
+        st = q.get("status") or {}
+        out.append("Quota of the project: " + ", ".join(f"{k} {(st.get('used') or {}).get(k, 0)} of {v}" for k, v in (st.get("hard") or {}).items()))
+    return "\n".join(out if any(" ready, image" in x for x in out) else ["No application deployed from here yet."] + out)
+
+
+def propose_app(operation="", **a):
+    if len(CTX.offers) >= 6:
+        return "Refused: six proposals already wait for the operator in this answer."
+    try:
+        d = offer(prepare_app(operation, **a))
+    except (Refused, ValueError, TypeError) as e:
+        return f"Refused: {e}. Nothing was proposed."
+    return f"Shown to the operator with an Approve button, NOT done yet: {d['title']}. Effect: {d['effect']}"
+
+
+APP_ARGS = ("name", "image", "port", "replicas", "size", "storage_gib", "mount", "env", "public", "namespace", "reason")
+STR, INT = {"type": "string"}, {"type": "integer"}
+if SINGLE:
+    TOOLS += [
+        fn("token_usage", "Tokens used by this conversation, by this user and by each model. Call it for any question about tokens or consumption of the chat."),
+        fn("resource_usage", "CPU and memory: used, reserved and total per node, network traffic of each node, and the pods that use the most. For a slow cluster or before a deployment.", {"namespace": NS}),
+        fn("alerts", "Alerts that Prometheus fires now, most serious first."),
+        fn("metrics_query", "Any PromQL query on the metrics of the cluster (network, disks, API, etcd...). Aggregate with topk() or sum by ().",
+           {"query": STR, "minutes": {"type": "integer", "description": "0 = now; else min, average, max over that time"}}, ["query"]),
+        fn("resource", "List a kind of resource, or read one in full: node, pv, pvc, storageclass, service, route, networkpolicy, job, cronjob, deployment, hpa, quota, notebook, subscription... Not Secrets nor ConfigMaps.",
+           {"kind": STR, "name": STR, "namespace": NS}, ["kind"])]
+    FUNCS.update(token_usage=token_usage, resource_usage=resource_usage, alerts=alerts, metrics_query=metrics_query, resource=resource)
+    if APPS_NS:
+        TOOLS.append(fn("apps", f"The applications deployed from this chat (project {APPS_NS}): state, address, what the quota leaves."))
+        FUNCS.update(apps=apps, propose_app=propose_app)
+        ACTION_TOOLS.append(fn("propose_app", "Propose to deploy, scale or delete an application; the operator approves it or not. Not done when this returns. "
+                               f"Ready to use as image: {', '.join(CATALOG)}. Any other: full image with its registry, and its port.",
+                               {"operation": {"type": "string", "enum": ["deploy", "scale", "delete"]}, "name": {"type": "string", "description": "small letters, digits, -"}, "image": STR, "port": INT,
+                                "replicas": INT, "size": {"type": "string", "enum": list(SIZES)}, "storage_gib": {"type": "integer", "description": "disk, only when the data must be kept"},
+                                "mount": {"type": "string", "description": "folder of the disk"}, "env": {"type": "string", "description": "NAME=value, comma separated; for a password NAME=generate"},
+                                "public": {"type": "boolean", "description": "https address, default true for HTTP"},
+                                "namespace": {"type": "string", "description": "only if the operator names a project"}, "reason": STR}, ["operation", "name"]))
+
+
 def run_tool(name, args):
     f = FUNCS.get(name)
-    if not f or (name in ("known_fixes", "propose_action") and not actions_enabled()):
+    if not f or (name in ("known_fixes", "propose_action", "propose_app") and not actions_enabled()):
         return f"Unknown tool {name}"
     args = dict(args or {})
     CTX.cluster = str(args.pop("cluster", "") or "") if name in CLUSTER_TOOLS else ""
     try:
-        allowed = f.__code__.co_varnames[:f.__code__.co_argcount]
+        allowed = f.__code__.co_varnames[:f.__code__.co_argcount] + (APP_ARGS if f is propose_app else ())
         res = f(**{k: v for k, v in args.items() if k in allowed and v not in (None, "")})
     except urllib.error.HTTPError as e:
         res = f"Error {e.code} from the API of {HUB_NAME if SINGLE else "the hub"}: {short(e.read().decode(errors='replace'), 300)}"
@@ -1423,6 +1913,17 @@ RULE_ACTIONS = """- You never change anything yourself. When the facts show a pr
 - For anything else, suggest oc commands for the administrator, read-only ones first, then the fix, and say when a fix is risky."""
 
 
+if SINGLE:
+    SYSTEM += """
+- You have more data than the health of the cluster: token_usage (tokens of this chat), resource_usage, alerts, metrics_query (any PromQL), resource (any kind).
+  Never answer that you cannot know something before you tried the tool that fits. No tool fits: say which data is missing."""
+    if APPS_NS:
+        RULE_ACTIONS = RULE_ACTIONS.replace("- For anything else, suggest", f"""- You can deploy, scale and delete applications in the project {APPS_NS}, and only there: call propose_app at once when asked, with what the
+  operator gave and the defaults for the rest. Ask only for an image or a port that you do not know; never invent an image. No password in the chat: NAME=generate.
+  An application that is not ready: apps, then pod_logs in {APPS_NS}. Operators, other projects, Secrets: not from here.
+- For anything else, suggest""")
+
+
 def system_prompt():
     return SYSTEM.replace("@ACTIONS@", RULE_ACTIONS if actions_enabled() else RULE_READ_ONLY)
 
@@ -1449,7 +1950,7 @@ HEALTH_CHECK = [("cluster_overview", {}), ("cluster_operators", {}), ("problem_p
                 ("machine_config_pools", {}), ("operators", {}), ("acm_status", {}), ("argocd_apps", {}), ("model_serving", {}),
                 ("fleet", {}), ("insights", {}), ("gpu_metrics", {})]
 if SINGLE:
-    HEALTH_CHECK = [("storage_status", {}) if n == "acm_status" else (n, a) for n, a in HEALTH_CHECK if n != "fleet"]
+    HEALTH_CHECK = [("storage_status", {}) if n == "acm_status" else (n, a) for n, a in HEALTH_CHECK if n != "fleet"] + [("alerts", {})]
 
 
 def llm_stream(messages, tools=None, force=""):
@@ -1507,7 +2008,10 @@ def llm_call(b, messages, tools, force):
             data = line[5:].strip()
             if data == b"[DONE]":
                 break
-            yield json.loads(data)
+            chunk = json.loads(data)
+            if chunk.get("usage"):
+                count_tokens(b["model"], chunk["usage"])
+            yield chunk
 
 
 def trim(messages):
@@ -1531,12 +2035,17 @@ PROMISE_RE = re.compile(r"\b(?:I(?:'ll| will| need to|'m going to| am going to)|
 RESTART_RE = re.compile(r"^\W*(?:please |(?:can|could|would) you (?:please )?|peux-tu |pouvez-vous )?(?:restart|red[eé]marr)", re.I)
 
 
+# A request about an application, not about a pod of the platform
+APP_REQUEST_RE = re.compile(r"\b(?:deploy|install|scale|undeploy|uninstall|d[eé]plo(?:ie|yer)|installe[rz]?|delete the app|remove the app|supprime[rz]? l'app)", re.I)
+
+
 def answer(messages, emit, use_tools=True):
     """The loop of tool calls: stream the text, run the tools the model asks for, until it answers."""
     stats = {"tokens": 0, "tools": 0, "start": time.time(), "first": None}
     reminded = found = pushed = False
     force = ""
     restart = bool(RESTART_RE.search(messages[-1].get("content") or ""))
+    tool = "propose_app" if APPS_NS and SINGLE and APP_REQUEST_RE.search(messages[-1].get("content") or "") else "propose_action"
     for _ in range(MAX_ROUNDS if use_tools else 1):
         content, calls = "", {}
         force, forced = "", force
@@ -1569,10 +2078,10 @@ def answer(messages, emit, use_tools=True):
                 emit({"type": "token", "text": "\n\n**No action was proposed and nothing has changed.**"})
                 return stats
             # Asked in words only, the small model writes the same sentence again. The call checks the target, the operator approves
-            reminded, force = True, "propose_action"
+            reminded, force = True, tool
             messages += [{"role": "assistant", "content": content},
-                         {"role": "user", "content": "You did not call propose_action: the operator sees no button. A healthy pod is no reason to refuse a restart that they asked for. "
-                          "Call propose_action now for what the operator asked."}]
+                         {"role": "user", "content": f"You did not call {tool}: the operator sees no button. A healthy pod is no reason to refuse a restart that they asked for. "
+                          f"Call {tool} now for what the operator asked."}]
             emit({"type": "token", "text": "\n\n"})
             continue
         tool_calls = [{"id": c["id"] or f"call_{i}", "type": "function",
@@ -1619,7 +2128,7 @@ WHOLE = f"the cluster {HUB_NAME}" if SINGLE else "the hub and every available ma
 
 
 def run(req, emit, user=""):
-    CTX.user, CTX.emit, CTX.offers, CTX.models = user, emit, [], []
+    CTX.user, CTX.emit, CTX.offers, CTX.models, CTX.conv = user, emit, [], [], re.sub(r"[^A-Za-z0-9-]", "", str(req.get("conv") or ""))[:40]
     history = [{"role": m["role"], "content": str(m["content"])[:3000]} for m in req.get("history") or []
                if m.get("role") in ("user", "assistant") and m.get("content")][-10:]
     if req.get("mode") == "fixes" and actions_enabled():      # the button: every cluster, by code, the model is not needed
@@ -1769,9 +2278,10 @@ function bubble(cls, who, html) {
 let actions = false;
 function note() {
   const e = document.getElementById('actnote');
-  if (e) e.textContent = actions ? 'I can propose a fix: nothing changes until you approve it.' : 'I am read only.';
+  if (e) e.textContent = actions ? 'I can propose a fix or deploy an application: nothing changes until you approve it.' : 'I am read only.';
 }
-function reset() { history = []; msgs.innerHTML = ''; bubble('ai', 'Assistant', WELCOME); note(); }
+let conv = '';
+function reset() { conv = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join(''); history = []; msgs.innerHTML = ''; bubble('ai', 'Assistant', WELCOME); note(); }
 function setBusy(v) { busy = v; document.querySelectorAll('#chat button').forEach(b => b.disabled = v); }
 function node(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 // An action waiting for the operator: what, why, the effect, the exact commands. Text only: names and reasons come from the cluster and the model
@@ -1793,7 +2303,12 @@ function card(p) {
         buf += dec.decode(value, {stream: true}); let i;
         while ((i = buf.indexOf('\n\n')) >= 0) {
           const e = JSON.parse(buf.slice(5, i)); buf = buf.slice(i + 2);
-          if (e.type === 'progress') out.append(node('div', '', '\u00b7 ' + e.text));
+          if (e.type === 'progress') {
+            const d = node('div'), u = e.text.match(/https:\/\/[a-z0-9.-]+/);          // the address of a deployed application, to click
+            if (u) { const a = node('a', '', u[0]), i2 = u.index; a.href = u[0]; a.target = '_blank'; a.rel = 'noopener'; d.append('\u00b7 ' + e.text.slice(0, i2), a, e.text.slice(i2 + u[0].length)); }
+            else d.textContent = '\u00b7 ' + e.text;
+            out.append(d);
+          }
           else if (e.type === 'outcome') { ok = e.ok; sum = e.summary; }
           scroll();
         }
@@ -1815,7 +2330,7 @@ async function go(mode, question) {
   ans.className = 'answer typing'; st.className = 'stats'; b.append(steps, ans, acts, st);
   let text = '';
   try {
-    const r = await fetch('api/run', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Troubleshooter': '1'}, body: JSON.stringify({mode, question, history})});
+    const r = await fetch('api/run', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Troubleshooter': '1'}, body: JSON.stringify({mode, question, history, conv})});
     const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
     for (;;) {
       const {done, value} = await rd.read(); if (done) break;
@@ -2017,7 +2532,8 @@ if SINGLE:                                             # every text must be foun
                    ("Which cluster of the fleet has a problem?", "Is the storage healthy?"),
                    ("Diagnose spoke03: operators, nodes and pods", "May I stop a node now?"),
                    ("Is ACM healthy and are the managed clusters available?", "Are the Argo CD applications in sync?"),
-                   ("know a problem on a cluster?", "know a problem here?"), ("What happened on the hub", "What happened"),
+                   ("know a problem on a cluster?</span>", "know a problem here?</span><span>Which pods use the most memory?</span><span>Which alerts are firing?</span>"
+                    "<span>How many tokens did this conversation use?</span>" + ("<span>Deploy nginx, name it hello-web</span><span>Which applications did I deploy?</span>" if APPS_NS else "")), ("What happened on the hub", "What happened"),
                    ("of the hub or of a spoke...", "of the cluster..."), ("the OpenShift hub <b>HUBNAME</b> and its managed clusters for you", "the OpenShift cluster <b>HUBNAME</b> for you"),
                    ("through their APIs (the spokes through ACM)", "through its API"), ("I read their state", "I read its state"),
                    ("Run a health check of the hub and of its managed clusters", "Run a health check"), ("'hub API '", "'API '")):
@@ -2109,8 +2625,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             s = run(req, emit, user)
             dt = time.time() - s["start"]
-            emit({"type": "done", "stats": f"{s['tools']} tool call(s), {s['tokens']} tokens, first token after "
-                  f"{(s['first'] or 0):.2f} s, {dt:.1f} s in total" + (f", {' then '.join(CTX.models)}" if CTX.models else "")})
+            emit({"type": "done", "stats": f"{s['tools']} tool call(s), {s['tokens']} tokens written, first token after "
+                  f"{(s['first'] or 0):.2f} s, {dt:.1f} s in total" + (f", {' then '.join(CTX.models)}" if CTX.models else "")
+                  + (f" \u00b7 conversation: {sum(used_tokens(lambda k: k == (user, CTX.conv))[0][1:]):,} tokens" if CTX.conv else "")})
         except Exception as e:
             traceback.print_exc()
             emit({"type": "error", "text": f"{type(e).__name__}: {short(e, 300)}"})

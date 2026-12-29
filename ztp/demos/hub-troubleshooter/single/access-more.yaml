@@ -1,0 +1,46 @@
+# The tools resource, apps and resource_usage: more kinds to read, none that holds a password (no Secret, no ConfigMap).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: hub-troubleshooter-read-more
+rules:
+  - apiGroups: [""]
+    resources: [persistentvolumes, resourcequotas]
+    verbs: [get, list]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [get, list]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list]
+  - apiGroups: [route.openshift.io]
+    resources: [routes]
+    verbs: [get, list]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list]
+  - apiGroups: [kubeflow.org]
+    resources: [notebooks]
+    verbs: [get, list]
+  - apiGroups: [objectbucket.io]
+    resources: [objectbucketclaims]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: hub-troubleshooter-read-more
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: hub-troubleshooter-read-more
+subjects:
+  - kind: ServiceAccount
+    name: troubleshooter
+    namespace: hub-troubleshooter-access

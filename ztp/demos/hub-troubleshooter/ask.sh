@@ -37,7 +37,7 @@ def ask(req, title):
     events = []
     print(f"\n### {title}")
     try:
-        s = app.run(req, events.append, "ask.sh")
+        s = app.run(dict(req, conv=f"ask{len(args)}"), events.append, "ask.sh")
     except Exception as e:
         print(f"  ERROR: {type(e).__name__}: {app.short(e, 300)}")
         return True

@@ -85,6 +85,7 @@ A model comes back about 5 to 10 min after its node: vLLM loads it again. That i
 | Argo CD, logins, cards, models, workspaces | `scripts/hci-day2.sh gitops`, `logins`, `gpu`, `models`, `workspaces` |
 | change what Argo CD applies | `ztp/hci/`, on a branch |
 | install or update the troubleshooter | `scripts/hci-day2.sh troubleshooter`; ask it: `ztp/demos/hub-troubleshooter/ask.sh hci-cluster "question"` (`KUBE_DIR=/opt/assisted-installer-deepdive/kube`) |
+| deploy, scale or delete an application from the chat | in the page, a person approves each card; project `troubleshooter-apps`, limits: `docs/18-compact-three-hosts.md`. Test after a change: `ztp/demos/hub-troubleshooter/test-apps.sh` (2 min) |
 | install or test the RAG chat | `scripts/hci-day2.sh rag`; the questions only: `ztp/hci/rag/run.sh hci-cluster --test` |
 | say precisely what is being installed, or what blocks | `scripts/hci-progress.py` (read only, 3 s) |
 | wait for a long step | `scripts/detached.sh --wait <log>`, again while it says STILL RUNNING |

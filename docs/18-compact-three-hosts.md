@@ -80,6 +80,34 @@ About 4 to 5 hours from step 2. The times come from the compact cluster of `docs
 the cluster that it reads, asks `qwen3-14b` first and `qwen3-4b` when the first one does not answer. Differences with the hub: no ACM and no fleet; `storage_status` (Ceph, S3,
 volumes) and `node_stop_check` (may a node be stopped, what stops with it: decided by code); the figures of each card kept apart. Page:
 `https://hub-troubleshooter-hub-troubleshooter.apps.hci-cluster.lab.test`, for administrators. From a shell: `KUBE_DIR=/opt/assisted-installer-deepdive/kube ztp/demos/hub-troubleshooter/ask.sh hci-cluster "question"`.
+
+It answers from more than the health of the cluster: `token_usage` (tokens of the conversation, of the user, of each model), `resource_usage` (CPU and memory used and reserved, by node and
+by pod), `alerts`, `metrics_query` (any PromQL), `resource` (any kind of a list, read only). Never a Secret nor a ConfigMap: its account has no right on them.
+
+It also **deploys applications**, in the project `troubleshooter-apps` and nowhere else: "Deploy nginx, name it hello-web", "scale hello-web to 3", "delete hello-web".
+
+```mermaid
+flowchart LR
+  Q[Request in the chat] --> M[The model calls propose_app] --> K{The code checks:<br/>name, image, port, quota}
+  K -->|refused| M
+  K -->|right| P[Card: image, size, address, effect] --> H{A person approves?}
+  H -->|no| N[Nothing changes]
+  H -->|yes| W[Written with the account of the actions] --> V{Admission policy of the API}
+  V -->|refused| R[What was created is removed]
+  V -->|accepted| T[Pods ready, address opened: done and verified]
+```
+
+| Limit | Value | Where |
+| --- | --- | --- |
+| Images | seven ready to use (nginx, httpd, hello, podinfo, redis, postgresql, grafana), or any full image with its port, 1024 or higher | `CATALOG` in `app/app.py` |
+| Size of the project | 2 CPU, 4 GiB, 40 GiB of disk, 15 pods, no GPU | `single/apps-project.yaml` |
+| Rights of the pods | no root, no account, no access to the cluster or to the local network; Internet open | same file |
+| Rights of the application | create, scale and delete what carries its label; it cannot read a Secret | `single/apps-access.yaml` |
+| Passwords | never in the chat: `NAME=generate`, kept in the Secret of the application | `oc -n troubleshooter-apps extract secret/<name> --to=-` |
+
+An address is open to the whole local network, without login unless the application has its own. Deleting an application with a disk deletes its data: the card says so. After a change:
+`test_actions.py` (offline), then `test-apps.sh` (its own applications `selftest-*`, then six refusals). Without any action: `run-single.sh hci-cluster --read-only`.
+
 Its limit: it runs on the cluster it diagnoses. API down or both models down: use `oc` and the skill. History of the models beyond one hour needs the monitoring of user
 projects, which is not enabled here.
 
