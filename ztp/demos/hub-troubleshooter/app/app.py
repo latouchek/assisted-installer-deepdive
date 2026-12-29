@@ -1448,6 +1448,10 @@ def resource_usage(namespace=""):
             out.append(f"node {node[0]}: " + "; ".join(
                 f"{u} {d[r][0].get(node, 0) / k:.1f} used, {d[r][1].get(node, 0) / k:.1f} reserved ({100 * d[r][1].get(node, 0) / d[r][2][node]:.0f} %) of {d[r][2][node] / k:.1f}"
                 for r, (k, u) in unit.items()))
+        for r, (k, u) in unit.items():                 # asked for the peak of the last hour, the model gave the value of now
+            for x in sorted(prom(f"sum by (node) ({USED[r]})", 60), key=lambda x: x["metric"].get("node", "")):
+                t, v = max(((float(t), float(v)) for t, v in x["values"]), key=lambda y: y[1])
+                out.append(f"last hour, node {x['metric'].get('node', '-')}: HIGHEST {u} used {v / k:.1f} ({(time.time() - t) / 60:.0f} min ago), average {sum(float(y[1]) for y in x['values']) / len(x['values']) / k:.1f}")
         out.append("A new pod needs free RESERVATION (requests), not free usage.")
         net = {w: by(f"sum by (instance) (instance:node_network_{w}_bytes_physical:rate1m)", "instance") for w in ("receive", "transmit")}
         out += [f"network {n[0]}: receives {v / 1e6:.1f} MB/s, sends {net['transmit'].get(n, 0) / 1e6:.1f} MB/s" for n, v in sorted(net["receive"].items())]
@@ -1830,7 +1834,7 @@ STR, INT = {"type": "string"}, {"type": "integer"}
 if SINGLE:
     TOOLS += [
         fn("token_usage", "Tokens used by this conversation, by this user and by each model. Call it for any question about tokens or consumption of the chat."),
-        fn("resource_usage", "CPU and memory: used, reserved and total per node, network traffic of each node, and the pods that use the most. For a slow cluster or before a deployment.", {"namespace": NS}),
+        fn("resource_usage", "CPU and memory: used now, highest and average of the last hour, reserved and total per node, network traffic of each node, and the pods that use the most. For a slow cluster or before a deployment.", {"namespace": NS}),
         fn("alerts", "Alerts that Prometheus fires now, most serious first."),
         fn("metrics_query", "Any PromQL query on the metrics of the cluster (network, disks, API, etcd...). Aggregate with topk() or sum by ().",
            {"query": STR, "minutes": {"type": "integer", "description": "0 = now; else min, average, max over that time"}}, ["query"]),

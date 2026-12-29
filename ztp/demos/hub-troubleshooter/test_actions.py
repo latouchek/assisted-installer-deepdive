@@ -269,7 +269,7 @@ assert app.metrics_query('x')=='namespace=t, node=n1, pod=p: 2'
 app.kget=lambda path,params=None,**k: {"items":[{"type":"Warning","reason":"ErrImagePull","message":"no pull"}]} if path.endswith('/events') else {"metadata":{"name":"p","namespace":"t"},"spec":{},"status":{"phase":"Running","conditions":[{"type":"Ready","status":app.RDY}]}}
 app.RDY='True'; x=app.run_tool('pod_details',{'namespace':'t','pod':'p'}); assert 'NOW: it works' in x and 'SOLVED' in x and 'no pull' not in x, x
 app.RDY='False'; x=app.run_tool('pod_details',{'namespace':'t','pod':'p'}); assert 'NOW' not in x and 'no pull' in x, x
-assert app.run_tool('alerts',{}).startswith('1 CRITICAL') and 'critical A x1: p' in app.run_tool('alerts',{}) and '100 %' in app.run_tool('resource_usage',{}) and 'average 2' in app.run_tool('metrics_query',{'query':'x','minutes':5})
+assert app.run_tool('alerts',{}).startswith('1 CRITICAL') and 'critical A x1: p' in app.run_tool('alerts',{}) and '100 %' in app.run_tool('resource_usage',{}) and 'last hour, node n1: HIGHEST CPU used 3.0' in app.run_tool('resource_usage',{}) and 'average 2' in app.run_tool('metrics_query',{'query':'x','minutes':5})
 assert all(app.APP_REQUEST_RE.search(x) for x in ('Deploy nginx','can you install redis','déploie grafana')) and not app.APP_REQUEST_RE.search('restart the pod web')
 """
 open(T+'/tok','w').write('x')
