@@ -26,8 +26,10 @@ if [ "$1" = --wait ]; then
     case $rc:$LOG in 3:/var/log/hci-*) echo "Right now (tell the user):"; timeout 14 "$p" 2>/dev/null || echo "  - (the cluster gave no details this time)" ;; esac
   fi
   case $rc in
-    0) echo "FINISHED: $out. Next: the script that gives the next step (scripts/hci-next.sh, ztp/scripts/build-next.sh)" ;;
-    3) echo "STILL RUNNING at $(date +%T), this is normal: run the same command again."; exit 0 ;;
+    0) echo "FINISHED: $out"
+       echo "DO NOW, in this order: 1. write a message to the user: this step is finished, in how long. 2. In the same answer, run the script that gives the next step (scripts/hci-next.sh, ztp/scripts/build-next.sh)." ;;
+    3) echo "STILL RUNNING, this is normal."
+       echo "DO NOW, in this order: 1. write a message to the user, 2 to 4 sentences in plain words, from the STATUS and Right now lines above: the user does not see this output. 2. In the same answer, run the same command again."; exit 0 ;;
     *) echo "FAILED: $out. Read the end of $LOG" ;;
   esac
   exit $rc

@@ -17,7 +17,8 @@ next() {
   case $2 in *deploy-cluster.sh*|*hci-deploy.log*) n=installation ;; *hci-ai.log*) n=prepare ;; *"--wait /var/log/hci-day2.log"*) n=$(sed -nE '1s/^START .* //p' /var/log/hci-day2.log) ;; *) n=${2##* } ;; esac
   for i in "${!STAGES[@]}"; do [ "${STAGES[$i]}" != "$n" ] || echo "STATUS (tell the user): $(date +%H:%M), stage $((i + 1)) of ${#STAGES[@]}, $n (${WHAT[$n]}): $1"; done
   [ -z "${3:-}" ] || echo "STOP: $3"; case $1 in *runs*|*starting*|*"in progress"*) echo "Right now (tell the user):"; timeout 14 "$R/scripts/hci-progress.py" 2>/dev/null ;; esac
-  echo "NEXT: $2"; exit 1
+  echo "NEXT: $2"
+  echo "DO NOW, in this order: 1. write a message to the user, in plain words: the STATUS above and what NEXT will do (the user does not see this output). 2. In the same answer, run NEXT."; exit 1
 }
 quiet() { "$@" >/dev/null 2>&1; }
 o() { oc --request-timeout=15s "$@" 2>/dev/null; }
