@@ -20,6 +20,8 @@ whole() {   # prints what is missing, nothing when the cluster is whole
   n=$(o -n openshift-storage get cephcluster -o jsonpath='{.items[0].status.ceph.health}'); [ "$n" = HEALTH_OK ] || echo "Ceph ${n:-?}"
   n=$(o get co -o json | jq -r '[.items[] | select(any(.status.conditions[]; (.type == "Available" and .status != "True") or (.type == "Degraded" and .status == "True"))) | .metadata.name] | join(" ")') && [ -z "$n" ] || echo "operators: ${n:-?}"
   n=$(o -n gpu-models get isvc,llminferenceservice -o json | jq -r '[.items[] | select(all(.status.conditions[]?; .type != "Ready" or .status != "True")) | .metadata.name] | join(" ")'); [ -z "$n" ] || echo "models: $n"
+  # KServe goes on saying Ready for a model whose only pod is Pending (seen 20 min after its card had left, 2026-12-29): the Deployments say what runs
+  n=$(o -n gpu-models get deploy -o json | jq -r '[.items[] | select((.status.readyReplicas // 0) < .spec.replicas) | .metadata.name] | join(" ")') && [ -z "$n" ] || echo "models without a running pod: ${n:-?}"
   n=$(o get pods -A -o json | jq '[.items[] | select((.metadata.namespace | startswith("ws-")) and .metadata.name == "workbench-0" and (.metadata.deletionTimestamp == null) and all(.status.containerStatuses[]?; .ready) and .status.phase == "Running")] | length'); [ "${n:-0}" -ge "$(ls "$REPO_DIR"/ztp/waas/users/*.yaml | wc -l)" ] || echo "workspaces running: ${n:-0}"
 }
 [ "${1:-}" = check ] && { m=$(whole); [ -z "$m" ] && echo "whole: one node may be stopped" || { echo "$m"; exit 1; }; exit 0; }

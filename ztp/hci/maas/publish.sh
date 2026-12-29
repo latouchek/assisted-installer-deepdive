@@ -7,12 +7,13 @@
 #        [MODEL=qwen3-14b] ztp/hci/maas/publish.sh [cluster] --test   the test only: two keys, limits, refusals, the direct way closed, speed
 #        [MODEL=qwen3-14b] ztp/hci/maas/publish.sh [cluster] --keys   two keys of 30 days in a Secret of maas-clients. Never printed
 #        [MODEL=qwen3-14b] ztp/hci/maas/publish.sh [cluster] --undo   back to the former format. The keys of this model are lost for ever, for every user
+#        [MODEL=qwen3-14b] ztp/hci/maas/publish.sh [cluster] --fits   read only: is there a card for this model? 0 = yes, 1 = no
 # MODEL: qwen3-4b (default) or qwen3-14b, one file each here
 # Variables: CREDS_DIR
 set -euo pipefail
 D=$(dirname "$(readlink -f "$0")"); cd "$D/../../.."
 C=${1:-hci-cluster}; MODE=${2:-}; M=${MODEL:-qwen3-4b}; NS=gpu-models
-case $MODE in ""|--test|--keys|--undo) ;; *) sed -n '6,10p' "$0"; exit 2 ;; esac
+case $MODE in ""|--test|--keys|--undo|--fits) ;; *) sed -n '6,11p' "$0"; exit 2 ;; esac
 [ -f "$D/$M.yaml" ] && [[ $M =~ ^qwen3-(4b|14b)$ ]] || { echo "unknown model: $M" >&2; exit 2; }
 # tokens of one request of the test, Secret of the keys
 case $M in qwen3-4b) TOK=250; KEYS=maas-keys ;; *) TOK=500; KEYS=maas-keys-$M ;; esac
@@ -30,6 +31,14 @@ ADMIN=$(awk '{print $1; exit}' "$CREDS/credentials/lab-admin" 2>/dev/null || tru
 
 manifest() { sed "s/@ADMIN@/$ADMIN/; s/@BUCKET@/$BUCKET/" "$D/$M.yaml"; }
 BUCKET=$(oc -n $NS get secret s3-shared -o jsonpath='{.data.AWS_S3_BUCKET}' | base64 -d)
+# a node that offers the card the file asks for: its maker (nvidia.com/gpu...) and its memory. Without it the pod waits, then the way back deletes the keys
+fits() {
+  local r k op v; r=$(grep -oE '[a-z]+\.com/gpu: ' "$D/$M.yaml" | head -1 | tr -d ': ')
+  read -r k op v <<<"$(sed -nE 's/.*\{key: ([a-z.]+\/gpu[a-z.-]*), operator: (Lt|Gt), values: \["([0-9]+)"\]\}.*/\1 \2 \3/p' "$D/$M.yaml" | head -1)"
+  oc get nodes -o json | jq -e --arg r "$r" --arg k "${k:-}" --arg op "${op:-}" --arg v "${v:-0}" 'any(.items[]; ((.status.allocatable[$r] // "0") | tonumber) > 0
+    and ($k == "" or ((.metadata.labels[$k] // "") as $m | $m != "" and (if $op == "Lt" then ($m | tonumber) < ($v | tonumber) else ($m | tonumber) > ($v | tonumber) end))))' >/dev/null
+}
+
 s3_secret() {   # the keys of s3-shared, with the annotations that KServe reads
   oc -n $NS get secret s3-shared -o json | jq '(.data.AWS_S3_ENDPOINT | @base64d) as $e | {apiVersion: "v1", kind: "Secret", type: "Opaque", metadata: {name: "models-s3", namespace: .metadata.namespace, annotations: {
     "serving.kserve.io/s3-endpoint": ($e | sub("^https?://"; "")), "serving.kserve.io/s3-usehttps": (if ($e | startswith("https")) then "1" else "0" end), "serving.kserve.io/s3-verifyssl": "1",
@@ -99,6 +108,7 @@ test_it() {
   revoke "$(cat "$W/id-small")"; revoke "$(cat "$W/id-large")"; [ $bad = 0 ] || die "the test failed"; log "OK: $M tested, test keys revoked"
 }
 
+[ "$MODE" != --fits ] || { fits && { log "OK: a node has the card of $M"; exit; } || { log "KO: no node has the card that $M asks for (another card in its host? docs/19-card-swap.md)"; exit 1; }; }
 case $MODE in
   --test) test_it; exit ;;
   --undo) undo || die "the former model does not start: oc -n $NS describe pod"; log "OK: $M is back in its former format. Its keys are deleted: after a new publication, everyone makes a new one (--keys for the two of the tests)"; follow; exit ;;
@@ -109,6 +119,7 @@ case $MODE in
 esac
 
 CREDS_DIR=$CREDS "$D/run.sh" "$C" --check || die "Models-as-a-Service is not healthy: scripts/hci-day2.sh maas"
+fits || die "no node has the card that $M asks for: nothing changed, its keys are kept. Another card in the host? docs/19-card-swap.md"
 oc label namespace $NS maas.opendatahub.io/gateway-access=true --overwrite >/dev/null; s3_secret
 if [ -z "$(oc -n $NS get llminferenceservice $M -o name 2>/dev/null)" ]; then
   manifest | oc apply --dry-run=server -f - >/dev/null || die "the manifest is refused: nothing changed"

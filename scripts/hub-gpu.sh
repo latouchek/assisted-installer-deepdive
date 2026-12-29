@@ -2,7 +2,7 @@
 # GPU operators of a cluster whose VMs have a card (docs/16-gpu-passthrough.md, section 3). It finds out by itself which cards the nodes
 # have (Node Feature Discovery), installs the operator of each maker that is there, and waits until each node with a card offers it.
 #   NVIDIA (10de): GPU Operator, driver that RHCOS 10 accepts     -> nvidia.com/gpu
-#   AMD    (1002): AMD GPU Operator, amdgpu driver of RHCOS       -> amd.com/gpu   (written 2026-12-28, not run with a card yet)
+#   AMD    (1002): AMD GPU Operator, amdgpu driver of RHCOS       -> amd.com/gpu   (run on 2026-12-29: RX 6900 XT)
 # Can be run again. About 10 min: start it with scripts/detached.sh.
 #
 # Usage: scripts/hub-gpu.sh            exit 0 = every card is offered, 1 = failed or not in time

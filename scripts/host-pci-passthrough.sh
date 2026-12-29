@@ -52,6 +52,8 @@ ids() {  # vendor:device of every device, unique, in the order of PCI_PASSTHROUG
   done | awk '!seen[$0]++' | paste -sd,
 }
 IDS=$(ids)
+# An idle AMD card put to sleep (D3) does not always wake up: "SMU: No response" without end, RX 6900 XT, 2026-12-29. vfio-pci leaves it awake
+NOD3=""; [[ ",$IDS" != *,1002:* ]] || NOD3=" disable_idle_d3=1"
 ARGS="pcie_aspm=off vfio-pci.ids=$IDS rd.driver.pre=vfio-pci"
 DRACUT=0; command -v dracut >/dev/null && DRACUT=1     # Fedora, RHEL, and Ubuntu since 26.04 (its update-initramfs calls dracut)
 DEBIAN=0; command -v grubby >/dev/null || { command -v update-initramfs >/dev/null && DEBIAN=1; }
@@ -128,7 +130,7 @@ setup() {
 # fails and the link falls back to 2.5 GT/s.
 for p in \$(printf '%s\\n' \"\${ports[@]}\" | sort -u); do setpci -s \"\$p\" CAP_EXP+30.w=000$LNK:000f; done"
   write /etc/modprobe.d/vfio-gpu.conf "# PCI passthrough ($IDS): reserved for a VM, vfio-pci before the host drivers (scripts/host-pci-passthrough.sh)
-options vfio-pci ids=$IDS
+options vfio-pci ids=$IDS$NOD3
 $(for m in nvidia nvidia_drm snd_hda_intel $(for d in "${DEVS[@]}"; do lspci -k -s "$d" | sed -nE 's/^\s*Kernel modules: //p' | tr -d ','; done); do echo "$m"; done | grep -vx vfio-pci | sort -u | sed 's/.*/softdep & pre: vfio-pci/')"
   [ $DRACUT = 0 ] || write /etc/dracut.conf.d/vfio-gpu.conf "# vfio-pci in the initramfs, so it binds the passthrough devices before nvidia.ko (scripts/host-pci-passthrough.sh)
 force_drivers+=\" vfio vfio_iommu_type1 vfio_pci \""
@@ -255,7 +257,13 @@ WantedBy=multi-user.target"
 
   # Kernel arguments: every boot entry, and the defaults of the next kernels
   local ts; ts=$(date +%Y%m%d-%H%M%S)
-  [ $DEBIAN = 1 ] || run grubby --update-kernel=ALL --args="$ARGS"
+  # another card before: its numbers go, everywhere, else the next kernel reserves the card that left and gives the new one to the host
+  local f
+  for f in /etc/default/grub /etc/kernel/cmdline; do
+    [ -f "$f" ] && grep -q 'vfio-pci\.ids=' "$f" && ! grep -qE "vfio-pci\.ids=$IDS([\" ]|\$)" "$f" || continue
+    run cp -a "$f" "$f.bak-$ts"; run sed -i -E "s/vfio-pci\.ids=[^\" ]*/vfio-pci.ids=$IDS/" "$f"
+  done
+  [ $DEBIAN = 1 ] || { run grubby --update-kernel=ALL --remove-args="vfio-pci.ids"; run grubby --update-kernel=ALL --args="$ARGS"; }
   if ! grep -q 'pcie_aspm=off' /etc/default/grub; then
     run cp -a /etc/default/grub "/etc/default/grub.bak-$ts"
     run sed -i "s/^GRUB_CMDLINE_LINUX=\"\(.*\)\"/GRUB_CMDLINE_LINUX=\"\1 $ARGS\"/" /etc/default/grub

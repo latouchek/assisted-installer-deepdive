@@ -18,6 +18,7 @@ next() {
   for i in "${!STAGES[@]}"; do [ "${STAGES[$i]}" != "$n" ] || echo "STATUS (tell the user): $(date +%H:%M), stage $((i + 1)) of ${#STAGES[@]}, $n (${WHAT[$n]}): $1"; done
   [ -z "${3:-}" ] || echo "STOP: $3"; case $1 in *runs*|*starting*|*"in progress"*) echo "Right now (tell the user):"; timeout 14 "$R/scripts/hci-progress.py" 2>/dev/null ;; esac
   echo "NEXT: $2"
+  [ -z "${3:-}" ] || { echo "DO NOW: write the STATUS and the question of STOP to the user. Run NEXT only if the user has already said yes to it."; exit 1; }
   echo "DO NOW, in this order: 1. write a message to the user, in plain words: the STATUS above and what NEXT will do (the user does not see this output). 2. In the same answer, run NEXT."; exit 1
 }
 quiet() { "$@" >/dev/null 2>&1; }
@@ -51,12 +52,13 @@ echo "== 3. Start with the host"
 if [ "$(virsh dominfo "${NODE_NAMES[2]}" 2>/dev/null | awk '/^Autostart:/{print $2}')" = enable ] && ssh -n -o BatchMode=yes "root@$HUB_HOST" "grep -q '^VM=${NODE_NAMES[0]}$' /usr/local/sbin/gpu-vm-start.sh" && ssh -n -o BatchMode=yes "root@$GPU_HOST" "grep -q '^VM=${NODE_NAMES[1]}$' /usr/local/sbin/gpu-vm-start.sh"; then done_ "each VM starts with its host"; else next "a VM does not start with its host" "$R/scripts/hci-vms.sh start-at-boot"; fi
 "$R/scripts/detached.sh" --status /var/log/hci-day2.log >/dev/null 2>&1; [ $? = 3 ] && next "a stage of day 2 runs" "$R/scripts/detached.sh --wait /var/log/hci-day2.log"
 D="$R/scripts/detached.sh /var/log/hci-day2.log $R/scripts/hci-day2.sh"
+for i in 0 1; do c=$("$R/scripts/hci-vms.sh" card $i 2>&1) || next "the card of the host of ${NODE_NAMES[$i]} is not in its VM: $(grep -E 'KO|ERROR' <<<"$c" | head -1)" "$R/scripts/hci-vms.sh card $i --apply; then docs/19-card-swap.md" "after --apply the node must be stopped and its host rebooted: ask for both in one question"; done; done_ "each card in its VM"
 echo "== 4. Argo CD, OpenShift AI, logins"
 [ "$(o get datasciencecluster default-dsc -o jsonpath='{.status.phase}')" = Ready ] && done_ "OpenShift AI" || next "OpenShift AI is not Ready" "$D gitops"
 o -n openshift-config get secret lab-admin-htpasswd htpass-secret >/dev/null && [ "$(o get oauth cluster -o jsonpath='{.spec.identityProviders[*].name}')" = "lab-admin lab-users" ] && done_ "logins" || next "no logins" "$D logins"
 echo "== 5. Cards, models, workspaces"
 "$R/scripts/hub-gpu.sh" --check >/dev/null 2>&1 && done_ "each card offered" || next "a card is not offered" "$D gpu"
-for m in qwen3-14b qwen3-4b; do [ "$(o -n gpu-models get inferenceservice $m -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ] && done_ "model $m" || { [ -n "$(o -n gpu-models get llminferenceservice $m -o name)" ] && { [ "$(o -n gpu-models get deploy $m-kserve -o jsonpath='{.status.readyReplicas}')" = 1 ] && done_ "model $m, published by Models-as-a-Service" || next "the published model $m does not answer" "$R/ztp/hci/maas/publish.sh"; }; } || next "no model $m" "$D models"; done
+for m in qwen3-14b qwen3-4b; do [ "$(o -n gpu-models get inferenceservice $m -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ] && done_ "model $m" || { [ -n "$(o -n gpu-models get llminferenceservice $m -o name)" ] && { [ "$(o -n gpu-models get deploy $m-kserve -o jsonpath='{.status.readyReplicas}')" = 1 ] && done_ "model $m, published by Models-as-a-Service" || { MODEL=$m quiet "$R/ztp/hci/maas/publish.sh" hci-cluster --fits || next "the published model $m has no card any more: another card is in its host" "nothing until the user has chosen; docs/19-card-swap.md, part Models" "which model for the new card? Never publish.sh nor --undo here: --undo deletes every key of $m"; next "the published model $m does not answer" "MODEL=$m $R/ztp/hci/maas/publish.sh hci-cluster"; }; }; } || next "no model $m" "$D models"; done
 want=$(ls "$R"/ztp/waas/users/*.yaml | wc -l); have=$(o get pods -A --field-selector=status.phase=Running -o json | jq '[.items[] | select((.metadata.namespace | startswith("ws-")) and .metadata.name == "workbench-0")] | length')
 [ "${have:-0}" -ge "$want" ] && done_ "$have workspaces" || next "${have:-0} workspaces of $want" "$D workspaces"
 echo "== 6. Troubleshooter"

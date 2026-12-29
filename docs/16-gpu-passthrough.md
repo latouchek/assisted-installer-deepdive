@@ -29,12 +29,14 @@ flowchart TD
   O -->|KO, 2nd time| S[Stop: pods and events of the operator]
 ```
 
-**AMD** (written 2026-12-28, tested without a card: placement and PCI on simulated cards, fields against the definition of the operator):
+On hci-cluster this graph is replaced by the one of [19](19-card-swap.md).
+
+**AMD** (run on 2026-12-29 with a Radeon RX 6900 XT, OpenShift 5.0.6):
 - The address changes even in the same slot: an AMD card holds a PCIe switch, its GPU is at `0000:03:00.0` for example. ASPM and the speed cap go
-  to the port of the host, above that switch.
+  to the port of the host, above that switch. The devices after it move too: network ports known by their name are lost (`hci-swap.sh before`).
+- The driver of the host must not touch the card: it put it to sleep and could not wake it (`SMU: No response`). `setup` reserves it and forbids the sleep (`disable_idle_d3=1`).
 - `manifests/gpu/amd-deviceconfig.yaml` uses the `amdgpu` driver of RHCOS. AMD documents OpenShift up to 4.22, not 5.0, and no support for the Radeon RX.
-- The models of the lab run on vLLM CUDA. OpenShift AI has a template for AMD, `vllm-rocm-runtime-template`: the version of the lab for it is still to write, for
-  the memory of the card.
+- The models of the lab run on vLLM CUDA. The ROCm image of Red Hat is built for `gfx90a`, `gfx942`, `gfx950`: it does not compute on this card. llama.cpp does (`scripts/amd-card-test.sh`).
 
 ## 1. The host
 

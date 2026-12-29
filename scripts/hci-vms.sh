@@ -4,6 +4,8 @@
 # Usage: scripts/hci-vms.sh check     read only: memory, disk, card and network of each host, former VMs still there. Exit code = KO
 #        scripts/hci-vms.sh create    copies the discovery ISO to each host, creates and starts the VMs
 #        scripts/hci-vms.sh start-at-boot   the VMs start with their host (with a card: gpu-vm-start, else libvirt)
+#        scripts/hci-vms.sh card <0|1|2>           read only: the card of that host, and what is missing for its node to get it (a card was changed)
+#        scripts/hci-vms.sh card <0|1|2> --apply   reserves it for the VM. Then: stop of the node, reboot of the host (ask), and the same command to check
 #        scripts/hci-vms.sh status    state of the VMs
 #        scripts/hci-vms.sh destroy   the VMs of hci-cluster and their disks, nothing else (asked first: scripts/destroy-cluster.sh hci-cluster)
 set -o pipefail
@@ -66,11 +68,32 @@ case $CMD in
         printf 'PCI_PASSTHROUGH=\"%s\"\nPCI_PASSTHROUGH_VM=\"%s\"\n' '$p' '$n' >> \$e; bash -n \$f; systemctl enable -q gpu-vm-start.service; virsh autostart --disable $n >/dev/null
         GPU_VM_START_DRY=1 \$f" && ok "$n: gpu-vm-start on $h, card $p" || ko "$n: gpu-vm-start not changed on $h"
     done; exit $KO ;;
+  card)
+    i=${2:-}; [[ $i =~ ^[012]$ ]] || die "which node: 0, 1 or 2"; h=${hosts[$i]} n=${NODE_NAMES[$i]}; E=/opt/assisted-installer-deepdive/config/local.env
+    facts=$(if local_host "$h"; then python3 "$REPO_DIR/scripts/host-facts.py"; else ssh -o BatchMode=yes -o ConnectTimeout=8 "root@$h" 'timeout 90 python3 -' < "$REPO_DIR/scripts/host-facts.py"; fi) || die "$h cannot be read"
+    # a card that can be plugged: not a part of the processor. Every function of it goes to the VM
+    card=$(jq -c '[.gpus[] | select((.root_bus | not) and (.vendor == "10de" or .vendor == "1002"))]' <<<"$facts")
+    [ "$(jq length <<<"$card")" != 0 ] || { [ -z "$(on "$h" "sed -nE 's/^DEVS=\"(.*)\"/\1/p' /usr/local/sbin/gpu-vm-start.sh 2>/dev/null")" ] && { ok "no card in $h, none expected"; exit 0; }; ko "no card seen in $h, one is expected: power of the dock, cable, then a full stop of the host"; exit 1; }
+    [ "$(jq length <<<"$card")" = 1 ] || die "$(jq length <<<"$card") cards that can go to a VM on $h, 1 expected: $(jq -r '[.[].name] | join(", ")' <<<"$card")"
+    card=$(jq -c '.[0]' <<<"$card"); devs=$(jq -r '.functions | join(" ")' <<<"$card"); echo "$n on $h: $(jq -r '"\(.name) [\(.vendor):\(.device)]"' <<<"$card"), $devs"
+    [ "$(jq .alone <<<"$card")" = true ] || die "its IOMMU group holds other devices: $(jq -r '.group | join(" ")' <<<"$card"). It cannot go to a VM alone"
+    now=$(cards "$h"); vm=$(jq -r --arg n "$n" '.libvirt.vms[$n].pci // [] | sort | join(" ")' <<<"$facts"); want=$(on "$h" "sed -nE 's/^DEVS=\"(.*)\"/\1/p' /usr/local/sbin/gpu-vm-start.sh")
+    [ "$want" = "$devs" ] && ok "boot settings are for this card" || ko "boot settings are for '${want:-no card}': --apply"
+    [ "$now" = "$devs" ] && ok "reserved for a VM (vfio-pci)" || ko "driver '$(jq -r .driver <<<"$card")': the host still has it. After --apply: stop of the node, then a reboot of the host"
+    [ "$vm" = "$devs" ] && ok "$n has it" || ko "$n has '${vm:-no card}': comes with the start of the VM once the card is reserved"
+    [ $KO = 0 ] && { echo "NEXT the operator: scripts/hci-day2.sh gpu"; exit 0; }
+    [ "${3:-}" = --apply ] || exit 1
+    [ "$want" != "$devs" ] || { log "settings already written: stop $n, reboot $h"; exit 1; }
+    # the scripts of this repository, not those of the clone of the host, which can be older
+    on "$h" "set -e; cp -p $E $E.bak-\$(date +%F-%H%M%S); sed -i -E '/^PCI_PASSTHROUGH(_VM)?=/d' $E; printf 'PCI_PASSTHROUGH=\"%s\"\nPCI_PASSTHROUGH_VM=\"%s\"\n' '$devs' '$n' >> $E; rm -rf /run/lab-card; mkdir -p /run/lab-card/scripts /run/lab-card/config; cp $E /run/lab-card/config/" || die "local.env of $h"
+    tar -C "$REPO_DIR" -c scripts/lib scripts/host-pci-passthrough.sh | ssh -o BatchMode=yes "root@$h" 'tar -C /run/lab-card -x --no-same-owner' || die "copy of the scripts"
+    on "$h" "/run/lab-card/scripts/host-pci-passthrough.sh setup" || die "not reserved: do not reboot $h"
+    log "written. NEXT (ask): stop $n cleanly, reboot $h, then: scripts/hci-vms.sh card $i"; exit 1 ;;
   status) for i in "${!hosts[@]}"; do echo "${NODE_NAMES[$i]} on ${hosts[$i]}: $(virsh -c "$(uri "${hosts[$i]}")" domstate "${NODE_NAMES[$i]}" 2>/dev/null | head -1 | grep . || echo 'no VM')"; done ;;
   destroy)
     tf_init
     for i in "${!hosts[@]}"; do h=${hosts[$i]}; log "destroy ${NODE_NAMES[$i]} on $h"; tf "$i" destroy | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || ko "terraform destroy failed for ${NODE_NAMES[$i]}"
       local_host "$h" || on "$h" "rm -f '$(pool_path "$h")/$(basename "$ISO_PATH")'"; done; exit $KO ;;
   plan) tf_init; for i in "${!hosts[@]}"; do echo "== ${NODE_NAMES[$i]} on ${hosts[$i]}"; tf "$i" plan | grep -E '^Plan|Error|hostdev|will be created|memory +=|vcpu +=| autostart|libvirt_uri|file +=' ; done ;;
-  *) sed -n '4,9p' "$0"; exit 2 ;;
+  *) sed -n '4,11p' "$0"; exit 2 ;;
 esac

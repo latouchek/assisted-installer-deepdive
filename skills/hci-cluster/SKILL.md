@@ -23,6 +23,7 @@ flowchart TD
   N -->|COMPLETE| Q{What is asked?}
   Q -->|state| H[Report what it printed]
   Q -->|a change| W[Branch, pull request: Argo CD follows main]
+  Q -->|a card is changed| CS[Loop: change a card]
   Q -->|a node or a host must stop| Z[Ask, then the loop: stop one node]
   Q -->|destroy| A[Ask, then scripts/destroy-cluster.sh hci-cluster]
   N -->|NEXT, no STOP| B[Loop: build or repair]
@@ -71,6 +72,20 @@ flowchart LR
 
 A model comes back about 5 to 10 min after its node: vLLM loads it again. That is not a failure.
 
+## Loop: change a card
+
+```mermaid
+flowchart LR
+  A[hci-swap.sh before N] -->|KO: ports by name| B[Ask, then --apply] --> A
+  A -->|0 KO| C[Ask ONCE: stop, power off, one reboot, operator] --> D[hci-swap.sh stop N, power off] --> P[The person changes the card]
+  P --> F[hci-vms.sh card N] -->|KO| G[--apply, stop of the VM, reboot] --> F
+  F -->|0 KO, 2 rounds at most| H[hci-swap.sh back N] --> I[hci-day2.sh gpu] --> J{AMD?}
+  J -->|yes| K[amd-card-test.sh] --> L[Ask: which model]
+  J -->|no| M[publish.sh --fits, then --test]
+```
+
+Never `lab-hosts.py prepare` here: it knows the clusters of ZTP only. Details, times, failures: `docs/19-card-swap.md`.
+
 ## You are about to / use
 
 | You are about to | Use |
@@ -82,6 +97,8 @@ A model comes back about 5 to 10 min after its node: vLLM loads it again. That i
 | install | `scripts/detached.sh /var/log/hci-deploy.log $PWD/scripts/deploy-cluster.sh hci-cluster` (about 50 min) |
 | create, start or list a VM | `scripts/hci-vms.sh create`, `status`, `start-at-boot` |
 | stop one node, or test it | ask, then `scripts/detached.sh /var/log/hci-stop-test.log $PWD/scripts/hci-stop-test.sh <0\|1\|2>` (15 to 30 min) |
+| change the card of a host | `scripts/hci-swap.sh before <N>`, ask, `stop <N>`; after it `scripts/hci-vms.sh card <N>`, `hci-swap.sh back <N>` (`docs/19-card-swap.md`) |
+| know what an AMD card can run | `scripts/amd-card-test.sh` (10 min; the card must be free) |
 | storage or registry not ready | `scripts/day2.sh hci-cluster` |
 | Argo CD, logins, cards, models, workspaces | `scripts/hci-day2.sh gitops`, `logins`, `gpu`, `models`, `workspaces` |
 | change what Argo CD applies | `ztp/hci/`, on a branch |
@@ -100,7 +117,8 @@ A model comes back about 5 to 10 min after its node: vLLM loads it again. That i
 ## What to know
 
 - A card is never written anywhere: `hci-vms.sh` gives the VM what its host reserved for it (`vfio-pci`), `hub-gpu.sh` finds the maker. Another card in a host:
-  graph of `docs/16-gpu-passthrough.md`. AMD: the models of `ztp/hci/models` are for NVIDIA.
+  the loop above. AMD: `amd.com/gpu` offered does not mean that vLLM runs. The image of Red Hat knows `gfx90a`, `gfx942`, `gfx950` only, not the Radeon RX.
+- KServe and Models-as-a-Service say `Ready` for a model whose pod is `Pending`: look at the pods. No card for it (`publish.sh --fits`): never `publish.sh`, never `--undo`.
 - Never stop two nodes at once: two of three keep etcd and Ceph alive. Before a reboot of a host: `oc get nodes` 3 Ready, Ceph `HEALTH_OK`.
 - A host that answers neither ping nor ssh: ask the user first, it may be work in progress (.80 on 2026-12-28: change to LACP). Cancel any queued stop of a node.
 - .82 "stuck at boot on vfio": its card is its only display, the picture stops and the host works. Try ssh first; graph in `docs/16-gpu-passthrough.md`.

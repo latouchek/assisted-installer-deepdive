@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 400" font-family="Segoe UI,Arial,sans-serif"><rect width="980" height="400" fill="#efece7"/>
+<text x="20" y="32" font-size="18" font-weight="700" fill="#15140f">Before: RTX 3070</text>
+<rect x="20" y="50" width="170" height="52" fill="#fff" stroke="#15140f" stroke-width="1.5"/><text x="105.0" y="72" text-anchor="middle" font-weight="700" font-size="15" fill="#15140f">Slot of the dock</text><text x="105.0" y="91" text-anchor="middle" font-size="13" fill="#15140f">bus 00</text>
+<path d="M190 76H242" stroke="#15140f" stroke-width="1.5"/><path d="M241 71L250 76L241 81z"/>
+<rect x="250" y="50" width="190" height="52" fill="#15140f" stroke="#15140f" stroke-width="1.5"/><text x="345.0" y="72" text-anchor="middle" font-weight="700" font-size="15" fill="#fff">NVIDIA card</text><text x="345.0" y="91" text-anchor="middle" font-size="13" fill="#fff">01:00.0 and 01:00.1</text>
+<rect x="620" y="50" width="160" height="52" fill="#fff" stroke="#15140f" stroke-width="1.5"/><text x="700.0" y="72" text-anchor="middle" font-weight="700" font-size="15" fill="#15140f">Network port 1</text><text x="700.0" y="91" text-anchor="middle" font-size="13" fill="#15140f">bus 2f = enp47s0</text>
+<rect x="800" y="50" width="160" height="52" fill="#fff" stroke="#15140f" stroke-width="1.5"/><text x="880.0" y="72" text-anchor="middle" font-weight="700" font-size="15" fill="#15140f">Network port 2</text><text x="880.0" y="91" text-anchor="middle" font-size="13" fill="#15140f">bus 30 = enp48s0</text>
+<text x="20" y="160" font-size="18" font-weight="700" fill="#15140f">After: RX 6900 XT</text>
+<rect x="20" y="178" width="170" height="52" fill="#fff" stroke="#15140f" stroke-width="1.5"/><text x="105.0" y="200" text-anchor="middle" font-weight="700" font-size="15" fill="#15140f">Slot of the dock</text><text x="105.0" y="219" text-anchor="middle" font-size="13" fill="#15140f">bus 00</text>
+<path d="M190 204H212" stroke="#15140f" stroke-width="1.5"/><path d="M211 199L220 204L211 209z"/>
+<rect x="220" y="178" width="110" height="52" fill="#d2c8ba" stroke="#15140f" stroke-width="1.5"/><text x="275.0" y="200" text-anchor="middle" font-weight="700" font-size="15" fill="#15140f">Bridge</text><text x="275.0" y="219" text-anchor="middle" font-size="13" fill="#15140f">01:00.0</text>
+<path d="M330 204H342" stroke="#15140f" stroke-width="1.5"/><path d="M341 199L350 204L341 209z"/>
+<rect x="350" y="178" width="110" height="52" fill="#d2c8ba" stroke="#15140f" stroke-width="1.5"/><text x="405.0" y="200" text-anchor="middle" font-weight="700" font-size="15" fill="#15140f">Bridge</text><text x="405.0" y="219" text-anchor="middle" font-size="13" fill="#15140f">02:00.0</text>
+<path d="M460 204H472" stroke="#15140f" stroke-width="1.5"/><path d="M471 199L480 204L471 209z"/>
+<rect x="480" y="178" width="130" height="52" fill="#15140f" stroke="#15140f" stroke-width="1.5"/><text x="545.0" y="200" text-anchor="middle" font-weight="700" font-size="15" fill="#fff">AMD card</text><text x="545.0" y="219" text-anchor="middle" font-size="13" fill="#fff">03:00.0, 03:00.1</text>
+<rect x="620" y="178" width="160" height="52" fill="#fff" stroke="#b3301c" stroke-width="1.5"/><text x="700.0" y="200" text-anchor="middle" font-weight="700" font-size="15" fill="#b3301c">Network port 1</text><text x="700.0" y="219" text-anchor="middle" font-size="13" fill="#b3301c">bus 31 = enp49s0</text>
+<rect x="800" y="178" width="160" height="52" fill="#fff" stroke="#b3301c" stroke-width="1.5"/><text x="880.0" y="200" text-anchor="middle" font-weight="700" font-size="15" fill="#b3301c">Network port 2</text><text x="880.0" y="219" text-anchor="middle" font-size="13" fill="#b3301c">bus 32 = enp50s0</text>
+<text x="20" y="272" font-size="15" font-weight="400" fill="#15140f">The AMD card holds two bridges of its own. Every device after it moves by two numbers, and a network port is named after its number.</text>
+<text x="20" y="308" font-size="15" font-weight="700" fill="#b3301c">Settings that say "enp47s0"</text>
+<text x="270" y="308" font-size="15" font-weight="400" fill="#15140f">find no port: the host comes back without network, and its node too.</text>
+<text x="20" y="336" font-size="15" font-weight="700" fill="#15140f">Settings that say "84:47:09:…"</text>
+<text x="270" y="336" font-size="15" font-weight="400" fill="#15140f">find the same port under any name: this is what "before --apply" writes.</text>
+<text x="20" y="376" font-size="15" font-weight="400" fill="#15140f">The address 01:00.0 now belongs to a bridge: the VM must be told the new address of the card, 03:00.0. "card --apply" does it.</text>
+</svg>
