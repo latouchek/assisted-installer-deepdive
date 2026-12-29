@@ -27,6 +27,10 @@ enforced() { oc get authpolicies.kuadrant.io,tokenratelimitpolicies.kuadrant.io 
 address() { [ "$(oc -n openshift-ingress get svc $SVC -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null)" = "$IP" ]; }
 health() { [ "$(curl -s -m 10 --cacert "$W/ca" -o /dev/null -w '%{http_code}' "$URL/maas-api/health")" = 200 ]; }
 authorino_tls() { [ -n "$(oc -n kuadrant-system get secret authorino-server-cert -o name 2>/dev/null)" ] && [ "$(oc -n kuadrant-system get authorino authorino -o jsonpath='{.spec.listener.tls.enabled}')" = true ] && [ -n "$(oc -n openshift-ingress get envoyfilter maas-default-gateway-authn-ssl -o name 2>/dev/null)" ]; }
+# requests at the same time: OpenShift AI lets 8 through, the others get HTTP 500 (318 of 400 lost with 16 at once, 2026-12-29). Its own setting raises it.
+# 64 requests x 1 MiB each stay under the 512 MiB of its pods (it counts 5 times the size). "experimental" in its name: check it after an update of OpenShift AI
+PARALLEL=64; BODY=1048576
+parallel() { oc -n openshift-ingress get envoyfilter payload-processing -o json | jq -e --argjson n $PARALLEL '[.spec.configPatches[] | select(.applyTo == "CLUSTER") | .patch.value.circuit_breakers.thresholds[0].max_requests] | length > 0 and all(. == $n)'; }
 
 aigateway() { oc patch dsc default-dsc --type merge -p "{\"spec\":{\"components\":{\"aigateway\":{\"managementState\":\"$1\",\"modelsAsAService\":{\"managementState\":\"$2\"}}}}}" >/dev/null; }
 
@@ -41,6 +45,7 @@ check() {
   c "MaaS ready in OpenShift AI" cond ModelsAsAServiceReady dsc/default-dsc
   c "tenant ready" cond Ready maastenantconfigs.maas.opendatahub.io/default-tenant -n models-as-a-service
   c "keys and limits enforced (a KO here: requests without a key may be answered)" enforced
+  c "$PARALLEL requests at the same time (a KO here: HTTP 500 above 8)" parallel
   c "the API answers through the gateway" health
   return $bad
 }
@@ -151,7 +156,10 @@ until_ok "gateway programmed" 300 cond Programmed gateway/maas-default-gateway -
 # after the gateway: an operator that starts before it does not enforce anything
 log "3. Connectivity Link: keys and limits"
 scripts/install-operator.sh rhcl-operator -n openshift-operators > "$W/rhcl" 2>&1 || { tail -5 "$W/rhcl"; die "Connectivity Link"; }
-oc -n openshift-operators patch subscriptions.operators.coreos.com rhcl-operator --type merge -p '{"spec":{"config":{"resources":{"requests":{"cpu":"100m","memory":"512Mi"},"limits":{"memory":"2Gi"}}}}}' >/dev/null
+# Time limits of the gateway: 200 ms for the key, then HTTP 500 (seen once in 300 requests, 2026-12-29); 100 ms for the tokens, then the request passes without being counted
+oc -n openshift-operators patch subscriptions.operators.coreos.com rhcl-operator --type merge -p '{"spec":{"config":{"resources":{"requests":{"cpu":"100m","memory":"512Mi"},"limits":{"memory":"2Gi"}},"env":[
+  {"name":"AUTH_SERVICE_TIMEOUT","value":"2s"},{"name":"RATELIMIT_SERVICE_TIMEOUT","value":"1s"},{"name":"RATELIMIT_CHECK_SERVICE_TIMEOUT","value":"1s"},{"name":"RATELIMIT_REPORT_SERVICE_TIMEOUT","value":"1s"},
+  {"name":"RATELIMIT_COMMIT_SERVICE_TIMEOUT","value":"1s"},{"name":"RATELIMIT_RESERVE_SERVICE_TIMEOUT","value":"1s"}]}}}' >/dev/null
 oc create namespace kuadrant-system --dry-run=client -o yaml | oc apply -f - >/dev/null
 until_ok "Kuadrant asked" 180 oc apply -f "$D/kuadrant.yaml"
 until_ok "Authorino created" 300 oc -n kuadrant-system get deploy/authorino svc/authorino-authorino-authorization
@@ -184,6 +192,12 @@ oc -n redhat-ods-applications patch odhdashboardconfig odh-dashboard-config --ty
 # the tenant first: MaaS says ready for a moment before its controller has started. The tenant can take a minute to appear
 until_ok "tenant ready" 900 cond Ready maastenantconfigs.maas.opendatahub.io/default-tenant -n models-as-a-service
 until_ok "MaaS ready" 300 cond ModelsAsAServiceReady dsc/default-dsc
+oc -n models-as-a-service annotate maastenantconfigs.maas.opendatahub.io default-tenant maas.opendatahub.io/experimental-extproc-max-requests=$PARALLEL maas.opendatahub.io/experimental-extproc-max-body-bytes=$BODY --overwrite >/dev/null
+# an annotation does not wake the controller: it reads it when it starts
+if ! parallel >/dev/null 2>&1; then
+  oc -n redhat-ods-applications rollout restart deploy/ai-gateway-controller >/dev/null; until_ok "$PARALLEL requests at the same time" 180 parallel
+  for d in payload-pre-processing payload-processing; do until_ok "$d" 180 oc -n openshift-ingress rollout status deploy/$d --timeout=5s; done
+fi
 end=$((SECONDS + 120)); until authorino_tls || [ $SECONDS -ge $end ]; do sleep 5; done
 authorino_tls || { oc -n openshift-ingress annotate gateway maas-default-gateway maas.opendatahub.io/tls-resync="$(date +%s)" --overwrite >/dev/null; until_ok "encrypted link to Authorino" 180 authorino_tls; }
 end=$((SECONDS + 180)); until enforced >/dev/null 2>&1 || [ $SECONDS -ge $end ]; do sleep 5; done

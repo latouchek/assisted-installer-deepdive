@@ -4,29 +4,33 @@
 #
 # Usage: ztp/hci/rag/run.sh [cluster]            install, index the guides, ask one question to each engine (default hci-cluster)
 #        ztp/hci/rag/run.sh [cluster] --test     the questions only
+#        ztp/hci/rag/run.sh [cluster] --relay    the model has a new address: the relay follows, then the questions
 # Variables: MODEL (force a model of gpu-models), CREDS_DIR. The token goes through pipes: never in a file, an argument or the output.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/../../.."
 C=${1:-hci-cluster}; MODE=${2:-}; NS=rag-demo
-[ -z "$MODE" ] || [ "$MODE" = --test ] || { sed -n '5,7p' "$0"; exit 2; }
+[ -z "$MODE" ] || [ "$MODE" = --test ] || [ "$MODE" = --relay ] || { sed -n '5,8p' "$0"; exit 2; }
 export CREDS_DIR=${CREDS_DIR:-/opt/assisted-installer-deepdive}; export KUBECONFIG=$CREDS_DIR/kube/config-$C
 log() { printf '%s %s\n' "$(date +%T)" "$*"; }; die() { log "KO: $*" >&2; exit 1; }
 until_ok() { local what=$1 end=$((SECONDS + $2)); shift 2; until "$@" >/dev/null 2>&1; do [ $SECONDS -lt $end ] || die "$what: not in time (oc -n $NS get pods,events)"; sleep 10; done; log "OK: $what"; }
 o() { oc -n $NS "$@"; }
 
-if [ -z "$MODE" ]; then
-  # InferenceService of chat, Ready, largest memory asked first
-  [ -n "${MODEL:-}" ] || MODEL=$(oc -n gpu-models get inferenceservice -o json | jq -r '[.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))]
-    | sort_by(.spec.predictor.model.resources.limits.memory // "0" | sub("Gi$"; "") | tonumber? // 0) | last | .metadata.name // empty')
+if [ "$MODE" != --test ]; then
+  # model of chat, Ready, largest memory asked first; published by Models-as-a-Service (LLMInferenceService) or not
+  [ -n "${MODEL:-}" ] || MODEL=$(oc -n gpu-models get inferenceservice,llminferenceservice -o json | jq -r '[.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))]
+    | sort_by(.spec.predictor.model.resources.limits.memory // .spec.template.containers[0].resources.limits.memory // "0" | sub("Gi$"; "") | tonumber? // 0) | last | .metadata.name // empty')
   [ -n "$MODEL" ] || die "no model Ready in gpu-models: scripts/hci-day2.sh models"
-  HOST=$(oc -n gpu-models get inferenceservice "$MODEL" -o jsonpath='{.status.url}'); HOST=${HOST#https://}
-  [ -n "$HOST" ] || die "the model $MODEL has no Route"
+  if [ -n "$(oc -n gpu-models get llminferenceservice "$MODEL" -o name 2>/dev/null)" ]; then
+    HOST=$MODEL-kserve-workload-svc.gpu-models.svc:8000; CA_MAP=openshift-service-ca.crt; CA_KEY=service-ca.crt      # directly: no key that expires (its AdminNetworkPolicy lets rag-demo in)
+  else HOST=$(oc -n gpu-models get inferenceservice "$MODEL" -o jsonpath='{.status.url}'); HOST=${HOST#https://}; CA_MAP=kube-root-ca.crt; CA_KEY=ca.crt; fi
+  [ -n "$HOST" ] || die "the model $MODEL has no address"
   log "1. project $NS, answers by $MODEL ($HOST)"
-  R=$(oc kustomize --load-restrictor LoadRestrictionsNone ztp/hci/rag | sed "s|@MODEL@|$MODEL|g; s|@MODEL_HOST@|$HOST|g")
+  R=$(oc kustomize --load-restrictor LoadRestrictionsNone ztp/hci/rag | sed "s|@MODEL@|$MODEL|g; s|@MODEL_HOST@|$HOST|g; s|@MODEL_TLS@|${HOST%:*}|g; s|@CA_MAP@|$CA_MAP|; s|@CA_KEY@|$CA_KEY|")
   oc apply --server-side --force-conflicts --field-manager=rag-demo -f - <<<"$R" | grep -v unchanged || true
   # label ogx.io/watch: the OGX server may read it
   oc -n gpu-models get secret model-clients-token -o jsonpath='{.data.token}' | base64 -d | o create secret generic remote-llm-key --from-file=OPENAI_API_KEY=/dev/stdin --dry-run=client -o yaml \
     | oc label --local -f - ogx.io/watch=true -o yaml | oc apply --server-side --force-conflicts --field-manager=rag-demo -f - >/dev/null
+  if [ "$MODE" = --relay ]; then until_ok "relay to $MODEL" 300 o rollout status deploy/llm-relay --timeout=5s; else
   log "2. bucket, database, embedding model, images, pipeline server, OGX"
   until_ok "S3 connection" 600 o wait job/s3-connection --for=condition=Complete --timeout=5s
   until_ok "embedding model copied" 1200 o wait job/embedding-model-upload --for=condition=Complete --timeout=5s
@@ -39,6 +43,7 @@ if [ -z "$MODE" ]; then
   until_ok "chat page" 900 o rollout status deploy/rag-chat --timeout=5s
   log "3. the guides of the lab, read from GitHub and indexed, once per engine"
   for p in rag-ingest rag-ingest-ogx; do ztp/scripts/rag-ingest.sh "$C" $p; done
+  fi
 fi
 log "test: one question to each engine, through the chat page"
 o exec -i deploy/rag-chat -- python3 - <<'PY'

@@ -174,10 +174,31 @@ flowchart LR
 | Removal in two steps: MaaS, then the gateway | both at once stops the controller before its cleaning, and its tenant stays for ever |
 | No Leader Worker Set | only for a model spread over several nodes |
 
-#### qwen3-4b, published
+#### The network, entrance by entrance
 
-`ztp/hci/maas/publish.sh` publishes the model of the card of node 0. A model must be an `LLMInferenceService`, so its `InferenceService` is replaced (one card, one model): 2 min without it. vLLM behind
-Models-as-a-Service is a Technology Preview. `qwen3-14b` is not touched.
+![Network flows](images/maas-network.svg)
+
+| Address | Who answers | Used for |
+| --- | --- | --- |
+| 192.168.8.60:6443 | the API servers (keepalived) | `oc`, administration |
+| 192.168.8.61:443 | the OpenShift router (keepalived), names `*.apps` | every web page, S3, and `maas.apps…`: the router passes it to the gateway without decrypting it |
+| 192.168.8.65:443 | the gateway of Models-as-a-Service (MetalLB, layer 2) | a second way in, which does not need the router |
+
+The troubleshooter and the chat on the guides ask the models directly, inside the cluster. Traffic between two nodes crosses the home network in a Geneve tunnel; IPsec is off, so only what the
+applications encrypt themselves (HTTPS to the models) is encrypted.
+
+#### The models, published
+
+`ztp/hci/maas/publish.sh` publishes one model: `qwen3-4b` by default, `MODEL=qwen3-14b` for the one of the RTX 5080. A model must be an `LLMInferenceService`, so its `InferenceService` is replaced (one card, one
+model): 2 min without `qwen3-4b`, about 7 min without `qwen3-14b`. vLLM behind Models-as-a-Service is a Technology Preview.
+
+| | `qwen3-14b` | `qwen3-4b` |
+| --- | --- | --- |
+| Card | RTX 5080, node 1 | RTX 3070, node 0 |
+| Files | the bucket of the cluster (`s3://`), read with the ServiceAccount `models-s3` | Hugging Face, at each start |
+| Limits, per user | small 2,000 tokens a minute (its reasoning counts), large 50,000 | small 1,000, large 50,000 |
+| Secret of the test keys (`--keys`), in `maas-clients` | `maas-keys-qwen3-14b` | `maas-keys` |
+| Asked directly by | the troubleshooter first, the chat on the guides | the troubleshooter as a backup |
 
 ![Where the models run](images/maas-nodes.svg)
 
@@ -186,7 +207,7 @@ Models-as-a-Service is a Technology Preview. `qwen3-14b` is not touched.
 ```mermaid
 flowchart LR
   A[run.sh --check: 0 KO] --> B[The former model stops] --> C{New format loaded<br/>and published, 15 min at most?}
-  C -->|yes| D[The troubleshooter takes the new address] --> E{Test: answer, tool call, 401, 403,<br/>limits, way around closed?}
+  C -->|yes| D[The troubleshooter and the chat take the new address] --> E{Test: answer, tool call, 401, 403,<br/>limits, way around closed?}
   C -->|no| F[The former model comes back by itself] --> S[Stop: read the log of the pod]
   E -->|yes| G([Finished])
   E -->|no| H[Read the KO line, correct, publish.sh again: twice at most] --> E
@@ -195,24 +216,27 @@ flowchart LR
 
 | To | Command |
 | --- | --- |
-| publish, or apply a change of `qwen3-4b.yaml` (limits, users) | `ztp/hci/maas/publish.sh hci-cluster` |
-| test | `ztp/hci/maas/publish.sh hci-cluster --test` (1 min) |
-| make two keys of 30 days, small and large | `ztp/hci/maas/publish.sh hci-cluster --keys`: Secret `maas-clients/maas-keys` |
+| publish, or apply a change of the file of the model (limits, users) | `ztp/hci/maas/publish.sh hci-cluster` |
+| test, 100 requests with 32 at once included | `ztp/hci/maas/publish.sh hci-cluster --test` (1 min) |
+| make two keys of 30 days, small and large | `ztp/hci/maas/publish.sh hci-cluster --keys` |
 | go back to the former format | `ztp/hci/maas/publish.sh hci-cluster --undo` (3 min). It deletes the subscriptions: every key of this model is lost for ever, and each user makes a new one after the next publication. |
 
 ![Measured limits](images/maas-limits.svg)
 
 | Fact, checked on 2026-12-29 | Consequence |
 | --- | --- |
-| KServe makes a NetworkPolicy open to every pod for each `LLMInferenceService`, and the model asks for no key | a pod got an answer without a key. An `AdminNetworkPolicy` closes this way: only the gateway, the monitoring and the troubleshooter pass. **Each new published model needs its own** |
+| KServe makes a NetworkPolicy open to every pod for each `LLMInferenceService`, and the model asks for no key | a pod got an answer without a key. An `AdminNetworkPolicy` closes this way: only the gateway, the monitoring, the troubleshooter and the chat pass. **Each new published model needs its own** |
 | The limit is counted for the user and the subscription, not for the key | a second key does not give more tokens |
 | `LLMInferenceService` and the MaaS condition say `Ready` for a moment before the pod exists | the scripts wait for the pod, then for a real answer |
-| The troubleshooter asks `qwen3-4b` directly | no key that expires, and an answer when the gateway is broken |
+| The troubleshooter and the chat on the guides ask the models directly | no key that expires, and an answer when the gateway is broken |
+| The vLLM of the new format takes more memory at start: "OOM on device" appears in its log while it measures | not a failure: wait for `CUDA graphs`, then for the pod to be ready |
 | `scripts/hci-day2.sh models` leaves a published model as it is | the former one would ask for the same card |
-| Speed for one user: 124 tokens/s, as before | the gateway costs nothing visible |
+| OpenShift AI lets 8 requests at a time through its gateway; the next ones get HTTP 500 (`overflow` in the log of the gateway) | with 16 at once, 318 of 400 failed. `run.sh` sets 64 on `MaasTenantConfig/default-tenant` (annotations `experimental-extproc-…`, 1 MiB per request at most) and restarts `ai-gateway-controller`, which does not see an annotation by itself: 800 of 800 answered, up to 64 at once. The name says experimental: `--check` shows it if an update removes it |
+| Connectivity Link gives 200 ms to the check of a key, then HTTP 500; 100 ms to the count of tokens, then the request passes uncounted | seen once in about 300 requests. `run.sh` sets 2 s and 1 s in the subscription of its operator (`AUTH_SERVICE_TIMEOUT`, `RATELIMIT_…_TIMEOUT`) |
+| Speed for one user: 124 tokens/s (`qwen3-4b`), 90 (`qwen3-14b`), as before | the gateway costs nothing visible |
 
 A revoked key still works for about a minute. A user makes their own keys, in the dashboard or by the API; nobody can make one for them. By the API, write the end of a key `"expiresIn":"30d"`: the
-`expiresInDays` of the guide of Red Hat is ignored without an error, and the key lasts 90 days. Model name in a request: `publishers/gpu-models/models/qwen3-4b`; the short one returns 404.
+`expiresInDays` of the guide of Red Hat is ignored without an error, and the key lasts 90 days. Model name in a request: `publishers/gpu-models/models/<model>`; the short one returns 404.
 
 ### S3 on the filer instead of the cluster: tried on 2026-12-28, not adopted
 

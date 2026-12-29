@@ -92,7 +92,8 @@ A model comes back about 5 to 10 min after its node: vLLM loads it again. That i
 | wait for a long step | `scripts/detached.sh --wait <log>`, again while it says STILL RUNNING |
 | serve a model of Hugging Face | `scripts/hci-day2.sh serving` tests three deployments, then removes them: node 0 is full. To keep them: `FREE=no`, or another model: `ztp/demos/model-serving/run.sh hci-cluster model_id=<org/model>` |
 | publish models with keys and token limits (Models-as-a-Service) | only if asked: `scripts/hci-day2.sh maas`; then `ztp/hci/maas/run.sh hci-cluster --check`, `--test`; `--remove`: ask. Loop: `docs/18-compact-three-hosts.md` |
-| publish `qwen3-4b` behind Models-as-a-Service, change a limit, test | only if asked: `ztp/hci/maas/publish.sh hci-cluster` (2 min without this model: ask), `--test`, `--keys`; back: `--undo` (ask) |
+| publish a model behind Models-as-a-Service, change a limit, test | only if asked: `[MODEL=qwen3-14b] ztp/hci/maas/publish.sh hci-cluster` (2 min without `qwen3-4b`, 7 without `qwen3-14b`: ask), `--test`, `--keys`; back: `--undo` (ask: every key of the model is lost) |
+| the chat on the guides does not find its model any more | `ztp/hci/rag/run.sh hci-cluster --relay` |
 | measure if the disk of a node slows etcd | `scripts/hci-etcd-disk-test.sh <0\|1\|2>`, 3 min; it disturbs the controllers like a real pull: not during other work |
 | delete leftover pods | `ztp/scripts/clean-leftover-pods.sh hci-cluster` |
 
@@ -110,6 +111,7 @@ A model comes back about 5 to 10 min after its node: vLLM loads it again. That i
 - Many controllers restart at once, `500` from a webhook: large writes (image pull and download together) slow etcd on node 0 for a minute or two, its SSD is saturated (`docs/18-compact-three-hosts.md`, Risks). Never two stages at once; look again after 3 min.
 - `hci-next.sh` reads an annotation of the project, written when the questions of RAG or model serving were answered: never write it by hand.
 - Models-as-a-Service: `--check` says KO on "enforced": requests without a key may be answered. Run `scripts/hci-day2.sh maas` again at once; still KO: tell the user, propose `--remove`.
+- Models-as-a-Service: HTTP 500 when several people ask at once: the limit of 8 requests of OpenShift AI is back (an update can do it). `--check` shows it, `scripts/hci-day2.sh maas` sets 64 again.
 - A model published by Models-as-a-Service is an `LLMInferenceService`: `oc get inferenceservice` does not show it. It has no key of its own: its `AdminNetworkPolicy` closes the way around the gateway, never delete it alone.
 - Argo CD never deletes an operator here (`prune: false`); a workspace is deleted when its file leaves `ztp/waas/users/`.
 - The troubleshooter answers wrong: correct the fact its tool gives (`app/app.py`, then `test_actions.py`), not its prompt. A project that calls a model uses its Route:

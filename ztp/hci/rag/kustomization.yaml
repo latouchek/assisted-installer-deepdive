@@ -1,7 +1,7 @@
 # rag-demo on a cluster that serves its own LLM: hci-cluster, without hub (docs/18-compact-three-hosts.md). Rendered and applied by run.sh, which
-# replaces @MODEL@ and @MODEL_HOST@ by the model found in gpu-models. Differences with the base:
+# replaces @MODEL@, @MODEL_HOST@ and the CA by the model found in gpu-models. Differences with the base:
 #   LLM        the Service remote-llm leads to the relay, and the relay to the Route of the model (https, CA checked): the NetworkPolicy of OpenShift AI
-#              lets nothing but the router reach a model of another project. The other objects keep their address, http://remote-llm.rag-demo.svc:8090/v1
+#              lets nothing but the router reach a model of another project. A model of Models-as-a-Service: its Service, no Route. The other objects keep their address, http://remote-llm.rag-demo.svc:8090/v1
 #   volumes    StorageClass of Ceph instead of LVM
 #   left out   the legal knowledge base (law-ogx, bge-m3): an hour of ingestion and 2 CPU / 4 GiB more
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -40,7 +40,7 @@ patches:
             location / {
               proxy_pass https://@MODEL_HOST@;
               proxy_ssl_server_name on;
-              proxy_ssl_name @MODEL_HOST@;
+              proxy_ssl_name @MODEL_TLS@;
               proxy_ssl_verify on;
               proxy_ssl_verify_depth 3;
               proxy_ssl_trusted_certificate /ca/ca.crt;
@@ -54,7 +54,7 @@ patches:
   - target: {kind: Deployment, name: llm-relay}
     patch: |-
       - {op: add, path: /spec/template/metadata/annotations, value: {rag-demo/model-host: "@MODEL_HOST@"}}
-      - {op: add, path: /spec/template/spec/volumes/-, value: {name: ca, configMap: {name: kube-root-ca.crt}}}
+      - {op: add, path: /spec/template/spec/volumes/-, value: {name: ca, configMap: {name: "@CA_MAP@", items: [{key: "@CA_KEY@", path: ca.crt}]}}}
       - {op: add, path: /spec/template/spec/containers/0/volumeMounts/-, value: {name: ca, mountPath: /ca, readOnly: true}}
   - target: {kind: OGXServer, name: rag-ogx}
     patch: |-
