@@ -54,8 +54,8 @@ flowchart LR
   X -->|COMPLETE| P[Delete leftover pods, report]
 ```
 
-`--wait` lasts 170 s at most: STILL RUNNING is not a failure, run the same command again.
-**Never stay silent**: each time a script prints `STATUS (tell the user)`, write that line in your message, in plain words, with what you do next, before the next command. The user sees only what you write. A build takes about 2 hours: do not end your turn while a stage runs, unless you cannot wait.
+`--wait` lasts 160 s at most: STILL RUNNING is not a failure, run the same command again.
+**Never stay silent**: each time a script prints `STATUS (tell the user)`, write that line in your message, then the lines `Right now` in plain words: which operator, component, model or pod, since when, and each `TO WATCH`. Never only "still waiting". Then what you do next, before the next command. The user sees only what you write. A build takes about 2 hours: do not end your turn while a stage runs, unless you cannot wait.
 
 ## Loop: stop one node
 
@@ -86,6 +86,7 @@ A model comes back about 5 to 10 min after its node: vLLM loads it again. That i
 | change what Argo CD applies | `ztp/hci/`, on a branch |
 | install or update the troubleshooter | `scripts/hci-day2.sh troubleshooter`; ask it: `ztp/demos/hub-troubleshooter/ask.sh hci-cluster "question"` (`KUBE_DIR=/opt/assisted-installer-deepdive/kube`) |
 | install or test the RAG chat | `scripts/hci-day2.sh rag`; the questions only: `ztp/hci/rag/run.sh hci-cluster --test` |
+| say precisely what is being installed, or what blocks | `scripts/hci-progress.py` (read only, 3 s) |
 | wait for a long step | `scripts/detached.sh --wait <log>`, again while it says STILL RUNNING |
 | serve a model of Hugging Face | `scripts/hci-day2.sh serving` tests three deployments, then removes them: node 0 is full. To keep them: `FREE=no`, or another model: `ztp/demos/model-serving/run.sh hci-cluster model_id=<org/model>` |
 | measure if the disk of a node slows etcd | `scripts/hci-etcd-disk-test.sh <0\|1\|2>`, 3 min; it disturbs the controllers like a real pull: not during other work |

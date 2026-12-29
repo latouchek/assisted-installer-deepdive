@@ -180,7 +180,7 @@ A stage fails: read the end of its log, find the cause, run the same command aga
 Never print a password or the content of credentials/. Never print a whole log: tail, grep.
 
 Never stay silent. Before EACH command write one short sentence to me: what you do and why. Each time a script prints "STATUS (tell the user)", write that
-status to me before the next command, also when nothing changed. I see only what you write.
+status to me before the next command, with the lines "Right now": which operator, component, model or pod, since when. Never only "still waiting". I see only what you write.
 At each stage that ends, write one line: the stage, its duration, what you checked, what comes next.
 At COMPLETE: run ztp/scripts/clean-leftover-pods.sh hci-cluster, then a table of the stages with their durations, what failed and how you fixed it, what you did
 not check, and the addresses of the console, of the troubleshooter and of the RAG chat.

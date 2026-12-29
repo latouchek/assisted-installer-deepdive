@@ -8,11 +8,16 @@ CREDS=${CREDS_ROOT:-/opt/assisted-installer-deepdive}; export KUBECONFIG=$CREDS/
 R=$REPO_DIR
 done_() { echo "  done  $*"; }
 STAGES=(prepare installation start-at-boot gitops logins gpu models workspaces troubleshooter rag serving)
+declare -A WHAT=([prepare]="updates and starts the Assisted Installer" [installation]="creates the 3 VMs, installs OpenShift, then the storage (Ceph, NooBaa) and the image registry" [start-at-boot]="each VM will start with its host"
+  [gitops]="installs the Argo CD operator, which then installs OpenShift AI" [logins]="creates the administrator and the users, then OpenShift restarts its login service" [gpu]="installs the operators of the cards: Node Feature Discovery, then the GPU driver"
+  [models]="copies the models to the S3 bucket, then loads them on the cards" [workspaces]="creates a project and a workbench for each user" [troubleshooter]="builds and starts the assistant that diagnoses the cluster"
+  [rag]="installs the chat on the guides of the lab and indexes them" [serving]="downloads a model of Hugging Face, serves it in three ways, tests it, removes it")
 next() {
   local i n=""; echo "  TODO  $1"
   case $2 in *deploy-cluster.sh*|*hci-deploy.log*) n=installation ;; *hci-ai.log*) n=prepare ;; *"--wait /var/log/hci-day2.log"*) n=$(sed -nE '1s/^START .* //p' /var/log/hci-day2.log) ;; *) n=${2##* } ;; esac
-  for i in "${!STAGES[@]}"; do [ "${STAGES[$i]}" != "$n" ] || echo "STATUS (tell the user): $(date +%H:%M), stage $((i + 1)) of ${#STAGES[@]}, $n: $1"; done
-  [ -z "${3:-}" ] || echo "STOP: $3"; echo "NEXT: $2"; exit 1
+  for i in "${!STAGES[@]}"; do [ "${STAGES[$i]}" != "$n" ] || echo "STATUS (tell the user): $(date +%H:%M), stage $((i + 1)) of ${#STAGES[@]}, $n (${WHAT[$n]}): $1"; done
+  [ -z "${3:-}" ] || echo "STOP: $3"; case $1 in *runs*|*starting*|*"in progress"*) echo "Right now (tell the user):"; timeout 14 "$R/scripts/hci-progress.py" 2>/dev/null ;; esac
+  echo "NEXT: $2"; exit 1
 }
 quiet() { "$@" >/dev/null 2>&1; }
 o() { oc --request-timeout=15s "$@" 2>/dev/null; }

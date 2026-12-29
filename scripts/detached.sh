@@ -3,9 +3,9 @@
 #
 #   scripts/detached.sh <log> <command> [argument ...]     starts it (refused while the one of the same log runs)
 #   scripts/detached.sh --status <log>                     running, or finished; exit 0 = finished with 0, 1 = failed, 3 = running
-#   scripts/detached.sh --wait <log> [seconds, 170]        waits for the end, 170 s at most. "STILL RUNNING" and exit 0 = run it again; "FINISHED" and
+#   scripts/detached.sh --wait <log> [seconds, 160]        waits for the end, 160 s at most. "STILL RUNNING" and exit 0 = run it again; "FINISHED" and
 #                                                          exit 0; "FAILED" and exit 1. Never 3 here: Hermes counts each code other than 0 as a failure, says
-#                                                          "this looks like a loop" and blocks the 6th wait. 170 because it cuts a command at 180 s
+#                                                          "this looks like a loop" and blocks the 6th wait. 160 because it cuts a command at 180 s
 #
 # On another host: ssh root@<host> 'cd /opt/assisted-installer-deepdive && scripts/detached.sh /var/log/hub.log scripts/deploy-sno-hub.sh'
 # Why not nohup by hand: inside double quotes "...; echo EXIT=$?" is filled in before the command runs, always 0.
@@ -13,7 +13,7 @@ set -euo pipefail
 usage() { sed -n '4,8p' "$0"; exit 2; }
 [ $# -ge 2 ] || usage
 if [ "$1" = --wait ]; then
-  LOG=$2; MAX=${3:-170}; [[ $MAX =~ ^[0-9]+$ ]] || usage
+  LOG=$2; MAX=${3:-160}; [[ $MAX =~ ^[0-9]+$ ]] || usage
   [ -f "$LOG" ] && flock -w "$MAX" "$LOG.lock" true 2>/dev/null || true
   rc=0; out=$("$0" --status "$LOG") || rc=$?
   # One line for the person who follows: the agent writes it as it is (rule of the skills)
@@ -22,6 +22,8 @@ if [ "$1" = --wait ]; then
     to=$(sed -nE '$s/^EXIT=[0-9]+ (.*)/\1/p' "$LOG"); m=$(( ($(date -d "${to:-now}" +%s) - $(date -d "$since" +%s)) / 60 ))
     case $rc in 0) s="finished in $m min" ;; 3) s="running for $m min, now: $(grep -v '^[[:space:]]*$' "$LOG" | tail -n 1 | cut -c1-160)" ;; *) s="FAILED after $m min" ;; esac
     echo "STATUS (tell the user): $(date +%H:%M), $what: $s"
+    p=$(dirname "$(readlink -f "$0")")/hci-progress.py
+    case $rc:$LOG in 3:/var/log/hci-*) echo "Right now (tell the user):"; timeout 14 "$p" 2>/dev/null || echo "  - (the cluster gave no details this time)" ;; esac
   fi
   case $rc in
     0) echo "FINISHED: $out. Next: the script that gives the next step (scripts/hci-next.sh, ztp/scripts/build-next.sh)" ;;
