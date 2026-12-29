@@ -160,7 +160,7 @@ log "INFRAENV_ID=$INFRAENV_ID"
 #    not look, and no pod of the bootstrap control plane can start (docs/11-okd-sno.md).
 IGN='{"ignition":{"version":"3.1.0"}}'
 if [ -n "$DISCOVERY_PASSWORD" ]; then
-  HASH=$(openssl passwd -6 "$DISCOVERY_PASSWORD")
+  HASH=$(openssl passwd -6 -stdin <<<"$DISCOVERY_PASSWORD") || die "openssl did not hash DISCOVERY_PASSWORD"   # by stdin: an argument shows in ps
   IGN=$(jq -c --arg h "$HASH" '. + {passwd: {users: [{name: "core", passwordHash: $h}]}}' <<<"$IGN")
 fi
 # Disconnected: the discovery agent pulls its images from the mirror registry, and trusts it
@@ -190,8 +190,9 @@ ISO_URL=$(curl -s "$API/infra-envs/$INFRAENV_ID/downloads/image-url" | jq -r .ur
 # The Assisted Installer gives the address of its own host (127.0.0.1): reach it where it runs (hci-cluster: on the hub host)
 ISO_URL=$(sed -E "s|^https?://(127\.0\.0\.1\|localhost):8888|$IMAGE_SERVICE_URL|" <<<"$ISO_URL")
 log "Downloading the discovery ISO -> $ISO_PATH"
-rm -f "$ISO_PATH"
-curl -sf "$ISO_URL" -o "$ISO_PATH" || die "ISO download failed ($ISO_URL)"
+# Its final name only once complete: hci-vms.sh create would start VMs from a cut download
+rm -f "$ISO_PATH" "$ISO_PATH.part"
+curl -sf "$ISO_URL" -o "$ISO_PATH.part" && mv -f "$ISO_PATH.part" "$ISO_PATH" || { rm -f "$ISO_PATH.part"; die "ISO download failed ($ISO_URL)"; }
 # Kernel output on the serial console (virsh console <vm>). Must run AFTER the download.
 if command -v coreos-installer >/dev/null; then
   coreos-installer iso kargs modify --append console=tty0 --append console=ttyS0,115200n8 "$ISO_PATH"
