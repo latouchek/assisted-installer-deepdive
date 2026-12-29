@@ -106,6 +106,20 @@ address; for a bridge made before:
 `nmcli con mod br0-port-<nic> 802-3-ethernet.mac-address <mac> connection.interface-name ""`
 (`docs/troubleshooting.md`).
 
+### The host seems stuck at boot, on a line of vfio
+
+```mermaid
+flowchart TD
+  F[The picture stops during the boot] --> S{ssh root@host answers?}
+  S -->|yes| O[Not stuck: the card is the only display and vfio-pci took it] --> W{A picture is needed?}
+  W -->|no| N[Work by ssh. Do not press the power button: the host stops, with its VMs]
+  W -->|yes| E[Restart, choose Ubuntu WITH A SCREEN in the menu, 10 s.<br/>That boot, the VM of the lab starts without its GPU]
+  S -->|no, 3 min after the start| R[A real failure: that same entry, then journalctl -b -1 -p err]
+```
+
+Seen on 2026-12-29 on `metal-ubuntu-music` (Ryzen 3900X, no graphics in the processor): frozen after about 7 s, complete in 50 s, stopped twice by its power button for nothing.
+`setup` adds that entry when the card is the only display (Ubuntu); on a host that is already set up: `scripts/host-pci-passthrough.sh screen-entry`. The default entry does not change.
+
 ### Without the GPU: dock powered off, cable unplugged
 
 Nothing of the host depends on the GPU, and the VM starts without it:
