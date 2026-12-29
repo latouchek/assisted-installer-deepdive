@@ -10,6 +10,7 @@
 #        scripts/hci-day2.sh troubleshooter   the assistant that diagnoses this cluster, without ACM (both models first)
 #        scripts/hci-day2.sh rag          chat on the guides of the lab, answers by a model of gpu-models (ztp/hci/rag)
 #        scripts/hci-day2.sh serving      a model of Hugging Face served from three sources by a pipeline, tested, then removed: node 0 is full (FREE=no keeps it)
+#        scripts/hci-day2.sh maas         optional: Models-as-a-Service, keys and token limits (ztp/hci/maas/run.sh; --check, --test, --remove there)
 # Variables: CREDS_DIR (/opt/assisted-installer-deepdive), REVISION (main)
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
@@ -69,5 +70,9 @@ case ${1:-} in
     dsc || die "OpenShift AI is not Ready: scripts/hci-day2.sh gitops first"
     [ "$(oc get configs.imageregistry cluster -o jsonpath='{.status.readyReplicas}')" -ge 1 ] || die "no internal registry: scripts/day2.sh hci-cluster"
     if [ "$1" = rag ]; then CREDS_DIR=$CREDS ztp/hci/rag/run.sh $C; else FREE=${FREE:-yes} CREDS_DIR=$CREDS ztp/demos/model-serving/run.sh $C; fi ;;
-  *) sed -n '5,14p' "$0"; exit 2 ;;
+  maas)
+    dsc || die "OpenShift AI is not Ready: scripts/hci-day2.sh gitops first"
+    rev < ztp/hci/apps/rhoai.yaml | oc apply -f -          # the field of MaaS is not the one of Git
+    CREDS_DIR=$CREDS ztp/hci/maas/run.sh $C ;;
+  *) sed -n '5,15p' "$0"; exit 2 ;;
 esac

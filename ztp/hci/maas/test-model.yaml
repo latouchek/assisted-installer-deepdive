@@ -1,0 +1,71 @@
+# Simulated model: no GPU, answers random words, counts tokens like a real one. Two subscriptions, small and large. Only the account of the test
+# may use it. Made and removed by run.sh --test.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: maas-test
+  labels:
+    maas.opendatahub.io/gateway-access: "true"
+    opendatahub.io/dashboard: "true"
+    opendatahub.io/generated-namespace: "true"
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: maas-tester, namespace: maas-test}
+---
+apiVersion: serving.kserve.io/v1alpha1
+kind: LLMInferenceService
+metadata: {name: simulated, namespace: maas-test}
+spec:
+  model: {uri: "hf://sshleifer/tiny-gpt2", name: lab/simulated}
+  replicas: 1
+  router:
+    route: {}
+    gateway: {refs: [{name: maas-default-gateway, namespace: openshift-ingress}]}
+  template:
+    containers:
+      - name: main
+        image: ghcr.io/llm-d/llm-d-inference-sim:v0.7.1
+        command: [/app/llm-d-inference-sim]
+        args: [--port, "8000", --model, lab/simulated, --mode, random, --ssl-certfile, /var/run/kserve/tls/tls.crt, --ssl-keyfile, /var/run/kserve/tls/tls.key]
+        env:
+          - {name: POD_NAME, valueFrom: {fieldRef: {apiVersion: v1, fieldPath: metadata.name}}}
+          - {name: POD_NAMESPACE, valueFrom: {fieldRef: {apiVersion: v1, fieldPath: metadata.namespace}}}
+        ports: [{name: https, containerPort: 8000, protocol: TCP}]
+        livenessProbe: {httpGet: {path: /health, port: https, scheme: HTTPS}}
+        readinessProbe: {httpGet: {path: /ready, port: https, scheme: HTTPS}}
+        resources:
+          requests: {cpu: 100m, memory: 256Mi}
+          limits: {cpu: 500m, memory: 512Mi}
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSModelRef
+metadata:
+  name: simulated
+  namespace: maas-test
+  annotations: {openshift.io/display-name: Simulated model of the test}
+spec:
+  modelRef: {kind: LLMInferenceService, name: simulated}
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSAuthPolicy
+metadata: {name: maas-test, namespace: models-as-a-service}
+spec:
+  modelRefs: [{name: simulated, namespace: maas-test}]
+  subjects: {groups: [{name: "system:serviceaccounts:maas-test"}], users: []}
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSSubscription
+metadata: {name: maas-test-small, namespace: models-as-a-service}
+spec:
+  owner: {groups: [{name: "system:serviceaccounts:maas-test"}], users: []}
+  modelRefs: [{name: simulated, namespace: maas-test, tokenRateLimits: [{limit: 100, window: 1m}]}]
+  priority: 10
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSSubscription
+metadata: {name: maas-test-large, namespace: models-as-a-service}
+spec:
+  owner: {groups: [{name: "system:serviceaccounts:maas-test"}], users: []}
+  modelRefs: [{name: simulated, namespace: maas-test, tokenRateLimits: [{limit: 100000, window: 1m}]}]
+  priority: 20

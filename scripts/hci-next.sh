@@ -67,4 +67,4 @@ tested() { o get namespace "$1" -o jsonpath='{.metadata.annotations.lab/tested}'
 [ -n "$(tested model-serving)" ] && done_ "model serving" || next "no model serving, or its pipeline failed" "$D serving"
 
 echo "STATUS (tell the user): $(date +%H:%M), all ${#STAGES[@]} stages done"
-echo "COMPLETE. By hand after it, not checked here: the stop of one node (docs/18, step 8)"
+echo "COMPLETE. By hand after it, not checked here: the stop of one node (docs/18, step 8). Optional, only if asked: Models-as-a-Service, $R/scripts/hci-day2.sh maas"

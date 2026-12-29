@@ -36,6 +36,7 @@ flowchart TD
 ```mermaid
 flowchart LR
   A[ai-pod.sh up<br/>preflight 0 KO] --> B[Installation<br/>storage, registry<br/>50 min] --> C[start-at-boot] --> D[gitops<br/>OpenShift AI] --> E[logins] --> F[gpu] --> G[models] --> H[workspaces] --> I[troubleshooter] --> J[rag<br/>12 min] --> K[serving<br/>8 min] --> L([COMPLETE])
+  L -.->|only if asked| O[maas<br/>5 min]
 ```
 
 `hci-next.sh` knows where you are: never skip a stage, never start two at once.
@@ -90,6 +91,7 @@ A model comes back about 5 to 10 min after its node: vLLM loads it again. That i
 | say precisely what is being installed, or what blocks | `scripts/hci-progress.py` (read only, 3 s) |
 | wait for a long step | `scripts/detached.sh --wait <log>`, again while it says STILL RUNNING |
 | serve a model of Hugging Face | `scripts/hci-day2.sh serving` tests three deployments, then removes them: node 0 is full. To keep them: `FREE=no`, or another model: `ztp/demos/model-serving/run.sh hci-cluster model_id=<org/model>` |
+| publish models with keys and token limits (Models-as-a-Service) | only if asked: `scripts/hci-day2.sh maas`; then `ztp/hci/maas/run.sh hci-cluster --check`, `--test`; `--remove`: ask. Loop: `docs/18-compact-three-hosts.md` |
 | measure if the disk of a node slows etcd | `scripts/hci-etcd-disk-test.sh <0\|1\|2>`, 3 min; it disturbs the controllers like a real pull: not during other work |
 | delete leftover pods | `ztp/scripts/clean-leftover-pods.sh hci-cluster` |
 
@@ -106,6 +108,7 @@ A model comes back about 5 to 10 min after its node: vLLM loads it again. That i
   answer. `ai-pod.sh up` avoids those addresses; then `destroy-cluster.sh hci-cluster` (ask) and install again.
 - Many controllers restart at once, `500` from a webhook: large writes (image pull and download together) slow etcd on node 0 for a minute or two, its SSD is saturated (`docs/18-compact-three-hosts.md`, Risks). Never two stages at once; look again after 3 min.
 - `hci-next.sh` reads an annotation of the project, written when the questions of RAG or model serving were answered: never write it by hand.
+- Models-as-a-Service: `--check` says KO on "enforced": requests without a key may be answered. Run `scripts/hci-day2.sh maas` again at once; still KO: tell the user, propose `--remove`.
 - Argo CD never deletes an operator here (`prune: false`); a workspace is deleted when its file leaves `ztp/waas/users/`.
 - The troubleshooter answers wrong: correct the fact its tool gives (`app/app.py`, then `test_actions.py`), not its prompt. A project that calls a model uses its Route:
   the NetworkPolicy of OpenShift AI blocks its Service.

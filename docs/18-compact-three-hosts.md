@@ -141,6 +141,53 @@ card: no answers while that node is stopped. It indexes the guides of `main` on 
 Not tested on this cluster: the Playground of the dashboard, the notebook of the workbench, documents added by hand. Three deployments kept fill node 0 (91 to 97% of its CPU
 requested): the stage `serving` deletes them once they have answered; `FREE=no` keeps them.
 
+### Models-as-a-Service (optional)
+
+`scripts/hci-day2.sh maas` installs the AI gateway of OpenShift AI 3.6 (`ztp/hci/maas`): the models behind one address, a key for each user, a limit of tokens for each key. 5 min, about
+3 CPU and 5 GiB reserved on the three nodes. It is not in the stages of `hci-next.sh`, and it does not touch the models of `gpu-models`. Built and tested on 2026-12-29 with OpenShift 5.0.6,
+OpenShift AI 3.6.0 and Connectivity Link 1.5.3; OpenShift 5 is in no text of Red Hat for this feature.
+
+```mermaid
+flowchart LR
+  U[Client, with a key] -->|maas.apps...| R[Router of OpenShift<br/>passes the connection on] --> G[maas-default-gateway]
+  U -->|address of MetalLB| G
+  G --> A{Authorino:<br/>known key?}
+  A -->|none 401, wrong 403| X[Refused]
+  A -->|yes| L{Limitador:<br/>tokens left?}
+  L -->|no, 429| X
+  L -->|yes| M[Model: LLMInferenceService]
+  K[maas-api] --> D[(PostgreSQL<br/>hashes of the keys)]
+  A --> K
+```
+
+```mermaid
+flowchart LR
+  I[hci-day2.sh maas] --> C{run.sh --check: 0 KO?}
+  C -->|no| F[Read the KO line, find the cause, run the same command again: twice at most] --> C
+  C -->|yes| T{run.sh --test passes?}
+  T -->|yes| E([Finished])
+  T -->|no| F
+  F -->|3rd failure| S[Stop: tell the user, propose run.sh --remove]
+```
+
+| To | Command |
+| --- | --- |
+| know if it works | `ztp/hci/maas/run.sh hci-cluster --check` (read only) |
+| test keys, limits and refusals | `ztp/hci/maas/run.sh hci-cluster --test` (1 min, simulated model, removed at the end; `KEEP=yes` keeps it) |
+| remove all of it, the keys included | ask, then `ztp/hci/maas/run.sh hci-cluster --remove` (1 min). It refuses while a model is published |
+
+| Choice | Why |
+| --- | --- |
+| Address: `.65` of the network of the cluster, `MAAS_IP` to change it | the gateway needs a `LoadBalancer` service; MetalLB gives this one address to `openshift-ingress` only, else a service of ODF takes it. Reserved on the router as `maas-gateway.hci-cluster.lab.test` |
+| Name `maas.apps.hci-cluster.lab.test`, by a Route | the wildcard of the cluster already leads there: no change of DNS |
+| Gateway first, Connectivity Link after | in the other order nothing is enforced: **a request without a key is answered**. The script checks `Enforced=True`, then tests it |
+| Argo CD ignores `aigateway` of the DataScienceCluster | Git says `Removed`; Argo CD would switch it off again |
+| Removal in two steps: MaaS, then the gateway | both at once stops the controller before its cleaning, and its tenant stays for ever |
+| No Leader Worker Set | only for a model spread over several nodes |
+
+A model must be an `LLMInferenceService`: the `InferenceService` of `qwen3-14b` and `qwen3-4b` cannot be published as they are, and with vLLM it is a Technology Preview. A revoked key still works for
+about a minute. A user makes their own keys, in the dashboard or by the API; nobody can make one for them. By the API, write the end of a key `"expiresIn":"30d"`: the `expiresInDays` of the guide of Red Hat is ignored without an error, and the key lasts 90 days.
+
 ### S3 on the filer instead of the cluster: tried on 2026-12-28, not adopted
 
 `metal-filer-music` (192.168.8.81, TrueNAS 27.0.1) has an S3 service in early access, port 9000. Tried with a temporary account, bucket and key, deleted since (`scripts/s3-compat-test.py`):

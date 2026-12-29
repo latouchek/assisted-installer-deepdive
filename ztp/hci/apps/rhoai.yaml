@@ -34,11 +34,14 @@ spec:
     repoURL: https://github.com/latouchek/assisted-installer-deepdive.git
     targetRevision: main
     path: ztp/hci/rhoai
+  # Models-as-a-Service is switched on and off by ztp/hci/maas/run.sh: this field is not the one of Git
+  ignoreDifferences:
+    - {group: datasciencecluster.opendatahub.io, kind: DataScienceCluster, jsonPointers: [/spec/components/aigateway]}
   destination:
     server: https://kubernetes.default.svc
   syncPolicy:
     automated: {prune: false, selfHeal: true}       # never deletes an operator by itself
-    syncOptions: [ServerSideApply=true, SkipDryRunOnMissingResource=true]
+    syncOptions: [ServerSideApply=true, SkipDryRunOnMissingResource=true, RespectIgnoreDifferences=true]
     retry:
       limit: 40
       backoff: {duration: 30s, factor: 1, maxDuration: 1m}
