@@ -117,7 +117,7 @@ Never `lab-hosts.py prepare` here: it knows the clusters of ZTP only. Details, t
 ## What to know
 
 - A card is never written anywhere: `hci-vms.sh` gives the VM what its host reserved for it (`vfio-pci`), `hub-gpu.sh` finds the maker. Another card in a host:
-  the loop above. AMD: `amd.com/gpu` offered does not mean that vLLM runs. The image of Red Hat knows `gfx90a`, `gfx942`, `gfx950` only, not the Radeon RX.
+  the loop above. AMD: `amd.com/gpu` offered does not mean that vLLM runs. The image of Red Hat knows `gfx90a`, `gfx942`, `gfx950` only, not the Radeon RX. A vLLM built for `gfx1030` runs with `--dtype float16` (`docs/19-card-swap.md`, step 6). Before a big image: 15 % of /var must stay free, or the node closes.
 - KServe and Models-as-a-Service say `Ready` for a model whose pod is `Pending`: look at the pods. No card for it (`publish.sh --fits`): never `publish.sh`, never `--undo`.
 - Never stop two nodes at once: two of three keep etcd and Ceph alive. Before a reboot of a host: `oc get nodes` 3 Ready, Ceph `HEALTH_OK`.
 - A host that answers neither ping nor ssh: ask the user first, it may be work in progress (.80 on 2026-12-28: change to LACP). Cancel any queued stop of a node.

@@ -16,6 +16,10 @@ log() { printf '%s %s\n' "$(date +%T)" "$*"; }; die() { log "KO: $*" >&2; exit 1
 oc get ns $NS >/dev/null 2>&1 && die "the project $NS exists: another test runs, or look at it, then oc delete namespace $NS"
 used=$(oc get pods -A -o json | jq -r --arg n $NS '[.items[] | select(.status.phase == "Running" and any(.spec.containers[]; .resources.limits["amd.com/gpu"] != null)) | "\(.metadata.namespace)/\(.metadata.name)"] | join(" ")')
 [ -z "$used" ] || die "the card is used by $used"
+# an image of 28 GB, a model of 9 GB: under 15 % free Kubernetes closes the node to new pods, then evicts (seen on 2026-12-29)
+node=$(oc get nodes -o json | jq -r '[.items[] | select((.status.allocatable["amd.com/gpu"] // "0" | tonumber) > 0) | .metadata.name][0]')
+left=$(oc get --raw "/api/v1/nodes/$node/proxy/stats/summary" | jq '(.node.fs.availableBytes - .node.fs.capacityBytes * 0.15) / 1e9 | floor')
+[ "$left" -ge 45 ] || die "$node can only take $left GB more before Kubernetes closes it, the test needs 45"
 trap 'oc delete namespace $NS --wait=false >/dev/null 2>&1' EXIT
 oc create namespace $NS >/dev/null; for _ in $(seq 20); do oc get ns $NS -o yaml | grep sa.scc.uid-range >/dev/null && break; sleep 1; done
 pod() {  # pod <name> <image> <command and args, JSON> <readiness, JSON>

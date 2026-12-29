@@ -106,11 +106,28 @@ scripts/detached.sh /var/log/amd-card-test.log $PWD/scripts/amd-card-test.sh
 
 | Card | vLLM of Red Hat | llama.cpp |
 | --- | --- | --- |
-| RX 6900 XT (`gfx1030`) | **no**: `device kernel image is invalid` | yes: `qwen3-14b`, 50 tokens/s for one user, 159 for four together |
+| RX 6900 XT (`gfx1030`) | **no**: `device kernel image is invalid` (another build: yes, below) | yes: `qwen3-14b`, 50 tokens/s for one user, 159 for four together |
 
 The log ends with `EXIT=3` when only llama.cpp works: that is an answer, not a failure.
 
 The image of Red Hat (vLLM 0.31.0, ROCm 7.14) is built for three chips only: `gfx90a`, `gfx942`, `gfx950`. They are Instinct cards, for data centers. No setting changes that.
+
+### vLLM does run on this card, with another build
+
+Tested on 2026-12-29 with `docker.io/darkkernel/vllm-gfx1030:0.26.0`, an image of an unknown author, in an isolated project: `manifests/gpu/vllm-gfx1030-isolated-test.yaml`. Model: Qwen3-4B, not compressed.
+
+| Users at once | Tokens/s in total | For each user |
+| --- | --- | --- |
+| 1 | 14 | 14 |
+| 4 | 55 | 14 |
+| 16 | 221 | 14 |
+| 32 | 374 | 12 |
+
+- **`--dtype float16` is required.** The model comes in `bfloat16`, which this card has no hardware for: vLLM then stops (`out of resource: shared memory`, 80 KB asked, 64 KB on the chip), or gives 4.7 tokens/s with `--attention-backend TRITON_ATTN`.
+- Answers and tool calls are right. One user waits longer than with llama.cpp, which runs a model three times bigger at 50 tokens/s: this vLLM is for tests, not for comfort.
+- Not tested: compressed models, a long run, llm-d in front of it.
+- Its recipe is short: the source of vLLM at `v0.26.0`, unchanged, and the PyTorch of pytorch.org for ROCm 7.2, which knows `gfx1030`. The lab can build its own image the same way.
+- The image takes 52 GB. The node was at 67 GB free: Kubernetes closed it to new pods for 5 minutes. Nothing was evicted. Keep 90 GB free.
 
 ## 7. Models
 
@@ -123,6 +140,7 @@ The image of Red Hat (vLLM 0.31.0, ROCm 7.14) is built for three chips only: `gf
 
 | What you see | Cause | What to do |
 | --- | --- | --- |
+| A pod stays `Pending`, the node has `disk-pressure` | An image too big was pulled | `crictl rmi` of the images of the test on the node; it opens again 5 minutes later |
 | The host does not answer after 5 minutes | Its ports changed name, step 1 was not done | Screen and keyboard: `ip -br link` for the new names, then `nmcli con mod <connection> connection.interface-name <new name>` and `nmcli con up <connection>` |
 | `no card seen in 192.168.8.80, one is expected` | No power, or loose cable | Everything off, dock included, then dock first |
 | On the host, `SMU: No response` again and again, commands on the card hang | The driver of the host took the AMD card, put it to sleep and cannot wake it | Step 4: `vfio-pci` takes the card first and never lets it sleep. If it stays after the reboot: full stop, dock included |
