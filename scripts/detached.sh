@@ -16,9 +16,16 @@ if [ "$1" = --wait ]; then
   LOG=$2; MAX=${3:-170}; [[ $MAX =~ ^[0-9]+$ ]] || usage
   [ -f "$LOG" ] && flock -w "$MAX" "$LOG.lock" true 2>/dev/null || true
   rc=0; out=$("$0" --status "$LOG") || rc=$?
+  # One line for the person who follows: the agent writes it as it is (rule of the skills)
+  since=$(sed -nE '1s/^START ([^ ]+) .*/\1/p' "$LOG" 2>/dev/null); what=$(sed -nE '1s/^START [^ ]+ (.*)/\1/p' "$LOG" 2>/dev/null | sed -E 's:[^ ]*/::g' | cut -c1-80)
+  if [ -n "$since" ]; then
+    to=$(sed -nE '$s/^EXIT=[0-9]+ (.*)/\1/p' "$LOG"); m=$(( ($(date -d "${to:-now}" +%s) - $(date -d "$since" +%s)) / 60 ))
+    case $rc in 0) s="finished in $m min" ;; 3) s="running for $m min, now: $(grep -v '^[[:space:]]*$' "$LOG" | tail -n 1 | cut -c1-160)" ;; *) s="FAILED after $m min" ;; esac
+    echo "STATUS (tell the user): $(date +%H:%M), $what: $s"
+  fi
   case $rc in
     0) echo "FINISHED: $out. Next: the script that gives the next step (scripts/hci-next.sh, ztp/scripts/build-next.sh)" ;;
-    3) echo "STILL RUNNING at $(date +%T), this is normal: run the same command again. $out"; exit 0 ;;
+    3) echo "STILL RUNNING at $(date +%T), this is normal: run the same command again."; exit 0 ;;
     *) echo "FAILED: $out. Read the end of $LOG" ;;
   esac
   exit $rc

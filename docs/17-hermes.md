@@ -179,7 +179,9 @@ Git: leave it as it is (a detached HEAD is normal). No switch, pull, commit, pus
 A stage fails: read the end of its log, find the cause, run the same command again, twice at most. The third time, stop and tell me.
 Never print a password or the content of credentials/. Never print a whole log: tail, grep.
 
-At each stage that ends, write one line: the stage, its duration, what you checked.
+Never stay silent. Before EACH command write one short sentence to me: what you do and why. Each time a script prints "STATUS (tell the user)", write that
+status to me before the next command, also when nothing changed. I see only what you write.
+At each stage that ends, write one line: the stage, its duration, what you checked, what comes next.
 At COMPLETE: run ztp/scripts/clean-leftover-pods.sh hci-cluster, then a table of the stages with their durations, what failed and how you fixed it, what you did
 not check, and the addresses of the console, of the troubleshooter and of the RAG chat.
 End with COMPLETE, QUESTION: or STOPPED: and the reason.
@@ -230,6 +232,7 @@ certificate is no longer in Git, and what Hermes got wrong is now in the scripts
 | A script stops on a missing Python module | Hermes puts its own Python first in the `PATH` | `docs/troubleshooting.md` |
 | The agent starts a long script a second time | It lost the memory of the first one | `scripts/detached.sh --status <log>` before any start; `build-next.sh` says what is running |
 | It invents a procedure, or forgets a rule | The history was compressed | New session: `build-next.sh` is enough to resume |
+| 50 minutes without a word | Nothing asked it to speak: the page shows only commands | The scripts print a STATUS line, the skill and the prompt tell it to pass it on. To look by yourself: `watch -n 30 scripts/hci-next.sh` |
 | "This looks like a loop" while it waits (build of 2026-12-29) | `--wait` gave exit 3 while the step ran: Hermes counted failures, blocked the 6th, and went on by changing its command | Corrected: `--wait` says STILL RUNNING with exit 0 |
 | Answers cut, or errors about the length | `context_length` over the limit of the server | The value of `max_model_len` in `<server>/v1/models` |
 

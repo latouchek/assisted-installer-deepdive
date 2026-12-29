@@ -46,7 +46,7 @@ flowchart LR
 flowchart LR
   X[scripts/hci-next.sh] -->|NEXT| R[That command, alone] --> G{It says: started, log ...?}
   G -->|yes| W[detached.sh --wait LOG]
-  W -->|STILL RUNNING| W
+  W -->|STILL RUNNING| T[Write the STATUS line to the user] --> W
   W -->|FINISHED| X
   G -->|no, it ended OK| X
   W -->|FAILED| F[tail of the log, find the cause: read only.<br/>Then the same command, 2 times at most] --> G
@@ -54,7 +54,8 @@ flowchart LR
   X -->|COMPLETE| P[Delete leftover pods, report]
 ```
 
-`--wait` lasts 170 s at most: STILL RUNNING is not a failure, run the same command again. A build takes about 2 hours: do not end your turn while a stage runs, unless you cannot wait.
+`--wait` lasts 170 s at most: STILL RUNNING is not a failure, run the same command again.
+**Never stay silent**: each time a script prints `STATUS (tell the user)`, write that line in your message, in plain words, with what you do next, before the next command. The user sees only what you write. A build takes about 2 hours: do not end your turn while a stage runs, unless you cannot wait.
 
 ## Loop: stop one node
 

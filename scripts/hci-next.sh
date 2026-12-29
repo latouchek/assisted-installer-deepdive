@@ -7,7 +7,13 @@ load_config hci-cluster
 CREDS=${CREDS_ROOT:-/opt/assisted-installer-deepdive}; export KUBECONFIG=$CREDS/kube/config-hci-cluster
 R=$REPO_DIR
 done_() { echo "  done  $*"; }
-next() { echo "  TODO  $1"; [ -z "${3:-}" ] || echo "STOP: $3"; echo "NEXT: $2"; exit 1; }
+STAGES=(prepare installation start-at-boot gitops logins gpu models workspaces troubleshooter rag serving)
+next() {
+  local i n=""; echo "  TODO  $1"
+  case $2 in *deploy-cluster.sh*|*hci-deploy.log*) n=installation ;; *hci-ai.log*) n=prepare ;; *"--wait /var/log/hci-day2.log"*) n=$(sed -nE '1s/^START .* //p' /var/log/hci-day2.log) ;; *) n=${2##* } ;; esac
+  for i in "${!STAGES[@]}"; do [ "${STAGES[$i]}" != "$n" ] || echo "STATUS (tell the user): $(date +%H:%M), stage $((i + 1)) of ${#STAGES[@]}, $n: $1"; done
+  [ -z "${3:-}" ] || echo "STOP: $3"; echo "NEXT: $2"; exit 1
+}
 quiet() { "$@" >/dev/null 2>&1; }
 o() { oc --request-timeout=15s "$@" 2>/dev/null; }
 inst() { [ "$(curl -s -m 8 "$API/clusters" | jq -r '.[] | select(.name == "hci-cluster") | .status' 2>/dev/null)" = "$1" ]; }
@@ -54,4 +60,5 @@ tested() { o get namespace "$1" -o jsonpath='{.metadata.annotations.lab/tested}'
 [ -n "$(tested rag-demo)" ] && [ "$(o -n rag-demo get deploy rag-chat -o jsonpath='{.status.readyReplicas}')" -ge 1 ] 2>/dev/null && done_ "RAG" || next "no RAG application, or its test failed" "$D rag"
 [ -n "$(tested model-serving)" ] && done_ "model serving" || next "no model serving, or its pipeline failed" "$D serving"
 
+echo "STATUS (tell the user): $(date +%H:%M), all ${#STAGES[@]} stages done"
 echo "COMPLETE. By hand after it, not checked here: the stop of one node (docs/18, step 8)"
