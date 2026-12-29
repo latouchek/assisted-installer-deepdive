@@ -3,18 +3,25 @@
 #
 #   scripts/detached.sh <log> <command> [argument ...]     starts it (refused while the one of the same log runs)
 #   scripts/detached.sh --status <log>                     running, or finished; exit 0 = finished with 0, 1 = failed, 3 = running
-#   scripts/detached.sh --wait <log> [seconds, 170]        the same, but waits for the end first, 170 s at most: exit 3 = still running, run it again.
-#                                                          170 because an agent (Hermes) has its commands cut at 180 s
+#   scripts/detached.sh --wait <log> [seconds, 170]        waits for the end, 170 s at most. "STILL RUNNING" and exit 0 = run it again; "FINISHED" and
+#                                                          exit 0; "FAILED" and exit 1. Never 3 here: Hermes counts each code other than 0 as a failure, says
+#                                                          "this looks like a loop" and blocks the 6th wait. 170 because it cuts a command at 180 s
 #
 # On another host: ssh root@<host> 'cd /opt/assisted-installer-deepdive && scripts/detached.sh /var/log/hub.log scripts/deploy-sno-hub.sh'
 # Why not nohup by hand: inside double quotes "...; echo EXIT=$?" is filled in before the command runs, always 0.
 set -euo pipefail
-usage() { sed -n '4,6p' "$0"; exit 2; }
+usage() { sed -n '4,8p' "$0"; exit 2; }
 [ $# -ge 2 ] || usage
 if [ "$1" = --wait ]; then
   LOG=$2; MAX=${3:-170}; [[ $MAX =~ ^[0-9]+$ ]] || usage
   [ -f "$LOG" ] && flock -w "$MAX" "$LOG.lock" true 2>/dev/null || true
-  set -- --status "$LOG"
+  rc=0; out=$("$0" --status "$LOG") || rc=$?
+  case $rc in
+    0) echo "FINISHED: $out. Next: the script that gives the next step (scripts/hci-next.sh, ztp/scripts/build-next.sh)" ;;
+    3) echo "STILL RUNNING at $(date +%T), this is normal: run the same command again. $out"; exit 0 ;;
+    *) echo "FAILED: $out. Read the end of $LOG" ;;
+  esac
+  exit $rc
 fi
 if [ "$1" = --status ]; then
   LOG=$2; [ -f "$LOG" ] || { echo "no log $LOG"; exit 1; }

@@ -168,7 +168,7 @@ Work in /opt/assisted-installer-deepdive: start each command with "cd /opt/assis
 First read, whole: AGENTS.md, then skills/hci-cluster/SKILL.md. Follow their graphs, loops and tables.
 
 The loop: run scripts/hci-next.sh, do what NEXT says, alone, then run scripts/hci-next.sh again. Finished only when it prints COMPLETE.
-When a command answers "started, log X": run scripts/detached.sh --wait X. Exit 3 means still running, run it again, as many times as needed.
+When a command answers "started, log X": run scripts/detached.sh --wait X. STILL RUNNING is normal: run the same command again, as many times as needed.
 Do not end your turn while a stage runs. It takes about 2 hours in all.
 
 Agreed in advance: create the three VMs and the cluster, install everything the stages name, change what starts with each host (start-at-boot).
@@ -230,6 +230,7 @@ certificate is no longer in Git, and what Hermes got wrong is now in the scripts
 | A script stops on a missing Python module | Hermes puts its own Python first in the `PATH` | `docs/troubleshooting.md` |
 | The agent starts a long script a second time | It lost the memory of the first one | `scripts/detached.sh --status <log>` before any start; `build-next.sh` says what is running |
 | It invents a procedure, or forgets a rule | The history was compressed | New session: `build-next.sh` is enough to resume |
+| "This looks like a loop" while it waits (build of 2026-12-29) | `--wait` gave exit 3 while the step ran: Hermes counted failures, blocked the 6th, and went on by changing its command | Corrected: `--wait` says STILL RUNNING with exit 0 |
 | Answers cut, or errors about the length | `context_length` over the limit of the server | The value of `max_model_len` in `<server>/v1/models` |
 
 ## See also
