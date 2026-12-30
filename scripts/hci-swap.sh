@@ -55,6 +55,9 @@ case $CMD in
     oc adm uncordon "$N"
     for _ in $(seq 60); do [ "$(oc -n openshift-storage get cephcluster -o jsonpath='{.items[0].status.ceph.health}')" = HEALTH_OK ] && break; sleep 10; done
     [ "$(oc -n openshift-storage get cephcluster -o jsonpath='{.items[0].status.ceph.health}')" = HEALTH_OK ] && ok "Ceph HEALTH_OK" || ko "Ceph is not HEALTH_OK after 10 min"
+    # the pod of the model catalog dies with its node, its controller calls that a failed copy, scales it to 0 and never tries again: its own message names this annotation
+    if [ "$(oc -n rhoai-model-registries get catalogs.aihub.opendatahub.io catalog -o jsonpath='{.status.activation.reason}' 2>/dev/null)" = DataImageInitializationFailed ]; then
+      oc -n rhoai-model-registries annotate catalogs.aihub.opendatahub.io catalog "aihub.opendatahub.io/retry-activation=$(date +%s)" --overwrite >/dev/null; for _ in $(seq 24); do [ "$(oc get dsc default-dsc -o jsonpath='{.status.phase}')" = Ready ] && break; sleep 5; done; fi
     # the operator of ogx sees its server move, says Degraded, and never looks again: OpenShift AI stays "Not Ready" for nothing
     if [ "$(oc get dsc default-dsc -o jsonpath='{.status.phase}')" != Ready ] && [ -z "$(oc get ogxservers.ogx.io -A -o json | jq -r '.items[] | select(.status.phase != "Ready") | .metadata.name')" ]; then
       oc -n redhat-ods-applications rollout restart deploy/opendatahub-ogx-operator >/dev/null; for _ in $(seq 24); do [ "$(oc get dsc default-dsc -o jsonpath='{.status.phase}')" = Ready ] && break; sleep 5; done; fi

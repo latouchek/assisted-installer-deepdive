@@ -161,6 +161,7 @@ Measured on 2026-12-29, answers and tool calls right:
 | `no card seen in 192.168.8.80, one is expected` | No power, or loose cable | Everything off, dock included, then dock first |
 | On the host, `SMU: No response` again and again, commands on the card hang | The driver of the host took the AMD card, put it to sleep and cannot wake it | Step 4: `vfio-pci` takes the card first and never lets it sleep. If it stays after the reboot: full stop, dock included |
 | `boot settings are for '0000:01:00.0 …'` | They are for the former card | Step 4, `--apply` |
+| OpenShift AI `Not Ready`, `Some modules are not ready: aihub`, `DataImageInitializationFailed` | The pod of the model catalog died with its node (seen after a whole stop, 2026-12-30): its controller scales it to 0 and never tries again | `scripts/hci-swap.sh back 0` asks for a new try |
 | OpenShift AI `Not Ready`, `modules are degraded: ogx`, pods are fine | Its operator did not look again after the stop | `scripts/hci-swap.sh back 0` restarts it |
 | `hci-next.sh` says STOP, a model has no card any more | Another maker | Step 7 |
 
