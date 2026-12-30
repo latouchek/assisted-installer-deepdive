@@ -21,7 +21,7 @@ flowchart LR
 | 48 users | 1,653 tokens/s, 0.78 s | 1,759 tokens/s, 0.44 s |
 | 64 users | 1,898 tokens/s, 0.87 s | 2,081 tokens/s, 0.71 s |
 | 12 questions of about 3,500 tokens at once | half have their first token after 7.2 s | after 5.4 s |
-| one card stops | no model | **216 requests of 216 answered** while the RTX was away, 0.9 s each |
+| one card stops | no model | **240 requests of 240 answered** in 3 min without the RTX, about 0.9 s each; it needs 7.5 min to come back |
 
 First token: the median. One run of 11 s for each line: a difference of less than about 10 % says nothing. The true gain is that a card may stop. Little more
 speed: the Radeon is three to four times slower. The cost: `qwen3-4b` is stopped (one card holds one model); its keys are kept.
@@ -66,14 +66,15 @@ A preference, never a ban: with one card left, it serves everything.
 | Half of the requests on each card, answers slower | the scheduler does not run; the gateway goes on without it and **nothing says so** | `two-cards.sh` shows `scheduler: ready` without a 1; `oc -n gpu-models logs deploy/qwen3-14b-kserve-router-scheduler`; correct, `--check` |
 | The scheduler refuses `RunningRequestsSize` | the documentation on GitHub is newer than the version of Red Hat | always `--check` before `--apply` |
 | Half and half for a minute after a change | the former scheduler takes 60 s to stop | wait, then measure |
-| A controller restarts, the API is slow for some seconds | seen once: the 10 GB of the model written on the disk of node0, which is also the disk of etcd (14 slow writes, exactly during the download) | nothing: it comes back alone. Not seen at the first start |
+| A controller restarts, the API is slow for some seconds | seen once: the 10 GB of the model written on the disk of node0, which is also the disk of etcd (14 slow writes, exactly during the download) | it comes back alone; not seen at the first start. For good: another SSD for node0, or the model on a Ceph volume, not downloaded at each start |
 
 ## Checked, and not checked
 
 Checked: keys, limits, refusals, tools, the way around the gateway closed, 100 requests with 32 at once, the chat on the guides, the RTX stopped under load,
 the Radeon restarted under load.
 
-@LONG@
+The Radeon alone with its INT8 cache, 24 users for 30 minutes: 5,640 answers, 0 errors, 375 tokens/s, first token 1.8 s (median), no restart, no fault of the
+card in the kernel log.
 
 Not checked: node0 or node1 switched off for real, more than 64 users, the troubleshooter on the second card. The troubleshooter and the chat do not pass by
 the scheduler: one of their questions of two goes to the Radeon.
