@@ -1,0 +1,97 @@
+# The second disk holds only the files of the VMs. The installer of Ubuntu joins every disk it is given in one volume: losing one loses all.
+# When that is the case, / is shrunk at the next boot, before it is mounted, and the second disk leaves the volume.
+- name: Find the disks by their serial number
+  ansible.builtin.include_tasks: {file: disks-find.yml, apply: {tags: [disks]}}
+- name: What was found
+  ansible.builtin.debug: {msg: "system {{ disk.system }}, data {{ disk.data }}, joined with /: {{ disk.pv != '' and disk.pvvg == disk.vg }}, label '{{ disk.label }}'"}
+
+- name: Take the second disk out of the volume of /
+  when: disk.pv != '' and disk.pvvg == disk.vg
+  block:
+    - name: The user agreed to erase it, and / is small enough
+      ansible.builtin.assert:
+        that: [erase_data_disk | default(false) | bool, disk.used | int < system_root_gib / 2]
+        fail_msg: "{{ disk.data }} is a part of /. To shrink / and take it out: -e erase_data_disk=true (the host reboots). Used in /: {{ disk.used }} GiB"
+    - name: The first extents of / are on the system disk, and there is room for the new size
+      ansible.builtin.shell: |
+        set -eu
+        pvs --noheadings --units g --nosuffix -o pv_name,pv_size | awk '$1 ~ "^{{ disk.system }}" && $2 > {{ system_root_gib }} {f=1} END {exit !f}'
+        lvs --noheadings --segments -o seg_start_pe,seg_pe_ranges {{ disk.root }} | awk '$1 == 0 && $2 ~ "^{{ disk.system }}" {f=1} END {exit !f}'
+      changed_when: false
+    - name: Shrink / at the next boot
+      when: disk.size | int > (system_root_gib + 1) * 1073741824
+      block:
+        - name: Sizes for the hook
+          ansible.builtin.copy:
+            dest: /etc/lab-shrink.conf
+            mode: "0644"
+            content: |
+              DEV={{ disk.root }}
+              FS_GIB={{ system_root_gib - 10 }}
+              LV_GIB={{ system_root_gib }}
+        - name: Folder of the hook
+          ansible.builtin.file: {path: /usr/lib/dracut/modules.d/91labshrink, state: directory, mode: "0755"}
+        - name: The hook
+          ansible.builtin.copy: {src: "{{ item.s }}", dest: "/usr/lib/dracut/modules.d/91labshrink/{{ item.d }}", mode: "0755"}
+          loop: [{s: labshrink-module-setup.sh, d: module-setup.sh}, {s: labshrink.sh, d: labshrink.sh}]
+          loop_control: {label: "{{ item.d }}"}
+        - name: Initramfs with the hook
+          ansible.builtin.shell: |
+            set -eu
+            update-initramfs -u
+            lsinitrd "$(readlink -f /boot/initrd.img)" > /run/initrd.list
+            for f in labshrink.sh usr/sbin/resize2fs usr/sbin/e2fsck etc/lab-shrink.conf; do grep -q "$f" /run/initrd.list || { echo "missing: $f"; exit 1; }; done
+          changed_when: true
+        - name: Reboot, / is shrunk meanwhile
+          ansible.builtin.reboot: {reboot_timeout: 1500}
+      always:
+        - name: Remove the hook
+          ansible.builtin.file: {path: "{{ item }}", state: absent}
+          loop: [/usr/lib/dracut/modules.d/91labshrink, /etc/lab-shrink.conf]
+        - name: Initramfs without the hook
+          ansible.builtin.command: update-initramfs -u
+          changed_when: true
+        - name: What the hook said
+          ansible.builtin.shell: dmesg | grep lab-shrink
+          register: shrink
+          changed_when: false
+          failed_when: "'OK' not in shrink.stdout"
+    - name: Find the disks again, the reboot may have changed their names
+      ansible.builtin.include_tasks: {file: disks-find.yml, apply: {tags: [disks]}}
+    - name: Grow the file system to its volume
+      ansible.builtin.command: resize2fs {{ disk.root }}
+      changed_when: true
+    - name: The second disk leaves the volume
+      ansible.builtin.shell: |
+        set -eu
+        d=$(lsblk -dnpro NAME,SERIAL | awk -v s="{{ data_disk_serial }}" '$2 == s {print $1}'); [ -b "$d" ]     # looked up here, not before: this command erases
+        pv=$(pvs --noheadings -o pv_name,vg_name | awk -v d="$d" -v g="{{ disk.vg }}" 'index($1, d) == 1 && $2 == g {print $1}'); [ -b "$pv" ]
+        [ "$(pvs --noheadings -o pv_used --units b --nosuffix "$pv" | xargs)" = 0 ]
+        ! lsblk -nro MOUNTPOINTS "$d" | grep -q .
+        vgreduce {{ disk.vg }} "$pv"; pvremove "$pv"; wipefs -a "$pv"; wipefs -a "$d"; partprobe "$d" || true; udevadm settle
+      changed_when: true
+    - name: It is empty now
+      ansible.builtin.set_fact: {disk: "{{ disk | combine({'sig': '', 'label': '', 'pv': ''}) }}"}
+
+- name: A disk that holds something is not erased without a yes
+  ansible.builtin.assert:
+    that: [disk.label == 'lab-vms' or disk.sig == '' or erase_data_disk | default(false) | bool]
+    fail_msg: "{{ disk.data }} holds: {{ disk.sig }}. To erase it: -e erase_data_disk=true"
+- name: Erase it
+  ansible.builtin.shell: |
+    set -eu
+    d=$(lsblk -dnpro NAME,SERIAL | awk -v s="{{ data_disk_serial }}" '$2 == s {print $1}'); [ -b "$d" ]
+    ! lsblk -nro MOUNTPOINTS "$d" | grep -q .
+    wipefs -a "$d"
+  when: disk.label != 'lab-vms' and disk.sig != ''
+  changed_when: true
+- name: File system of the VMs
+  ansible.builtin.shell: |
+    set -eu
+    d=$(lsblk -dnpro NAME,SERIAL | awk -v s="{{ data_disk_serial }}" '$2 == s {print $1}'); [ -b "$d" ]
+    ! lsblk -nro MOUNTPOINTS "$d" | grep -q .
+    mkfs.ext4 -q -m 0 -L lab-vms "$d" < /dev/null; udevadm settle
+  when: disk.label != 'lab-vms'
+  changed_when: true
+- name: Mounted at each boot
+  ansible.posix.mount: {path: "{{ pool_path }}", src: LABEL=lab-vms, fstype: ext4, opts: "noatime,nofail", passno: "2", state: mounted}

@@ -1,0 +1,17 @@
+# nvme0n1, nvme1n1... change from one boot to the next: seen on 2026-12-30, the two disks had swapped their names. Only the serial number counts
+- name: Where are the disks?
+  ansible.builtin.shell: |
+    set -eu
+    d=$(lsblk -dnro PATH,SERIAL | awk -v s="{{ data_disk_serial }}" '$2 == s {print $1}'); s=$(lsblk -dnro PATH,SERIAL | awk -v s="{{ system_disk_serial }}" '$2 == s {print $1}')
+    [ -b "$d" ] && [ -b "$s" ] && [ "$d" != "$s" ]
+    pv=$(pvs --noheadings -o pv_name,vg_name | awk -v d="$d" 'index($1, d) == 1 {print $1, $2}')
+    root=$(findmnt -no SOURCE /); vg=$(lvs --noheadings -o vg_name "$root" 2>/dev/null | xargs || true)
+    jq -nc --arg data "$d" --arg system "$s" --arg pv "${pv% *}" --arg pvvg "${pv#* }" --arg root "$root" --arg vg "$vg" \
+      --arg mounted "$(findmnt -no SOURCE "{{ pool_path }}" || true)" --arg sig "$(lsblk -nro FSTYPE "$d" | xargs)" \
+      --argjson used "$(df -BG --output=used / | tail -1 | tr -dc 0-9)" --argjson size "$(blockdev --getsize64 "$root")" \
+      --arg label "$(blkid -s LABEL -o value "$d" || true)" '$ARGS.named'
+  register: disk_raw
+  changed_when: false
+  check_mode: false
+- name: Facts of the disks
+  ansible.builtin.set_fact: {disk: "{{ disk_raw.stdout | from_json }}"}

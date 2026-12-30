@@ -106,6 +106,7 @@ Never `lab-hosts.py prepare` here: it knows the clusters of ZTP only. Details, t
 | You are about to | Use |
 | --- | --- |
 | know what comes next | `scripts/hci-next.sh` |
+| install a host again (new disk, fresh Ubuntu) | `cd ansible && ansible-playbook hci-host.yml`: graph, parts and traps in `docs/21-host-with-ansible.md`. `-e erase_data_disk=true`: ask |
 | wipe the former clusters | `ztp/scripts/wipe-lab.sh --dry-run`, then `-y`: only sno-hub, spoke03, spoke04 |
 | check hosts, memory, cards, disks | `scripts/hci-vms.sh check` (read only), `scripts/preflight.sh hci-cluster` |
 | update the Assisted Installer | on the hub host, `scripts/ai-pod.sh up` |

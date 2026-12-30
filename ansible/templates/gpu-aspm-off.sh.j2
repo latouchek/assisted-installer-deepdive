@@ -1,0 +1,25 @@
+#!/bin/bash
+# Turn PCIe ASPM (L0s/L1) off on the link of the passthrough devices ({{ gpu_ids | join(',') }}), before the VMs start.
+# The BIOS may enable ASPM and keep PCIe control (_OSC): the kernel argument pcie_aspm=off then cannot clear it,
+# and with it an OCuLink GPU link fails (AER CmpltTO, "PCIe link permanently failed") when a driver starts the GPU.
+# Order: the devices (downstream) first, then the bridges of the card (AMD), then the port of the host. Written by ansible/hci-host.yml (same text as scripts/host-pci-passthrough.sh).
+set -u
+ports=()
+for id in {{ gpu_ids | join(' ') }}; do
+  for dev in $(lspci -D -n -d "$id" | awk '{print $1}'); do
+    setpci -s "$dev" CAP_EXP+10.w=0000:0003
+    v=$(cat /sys/bus/pci/devices/$dev/vendor); up=$(dirname "$(readlink -f /sys/bus/pci/devices/$dev)")
+    while [ "$(cat "$up/vendor" 2>/dev/null)" = "$v" ]; do setpci -s "$(basename "$up")" CAP_EXP+10.w=0000:0003; up=$(dirname "$up"); done
+    ports+=("$(basename "$up")")
+  done
+done
+[ {{ '${#' }}ports[@]} -eq 0 ] && { echo "no passthrough device found: nothing to do"; exit 0; }
+for p in $(printf '%s\n' "${ports[@]}" | sort -u); do setpci -s "$p" CAP_EXP+10.w=0000:0003; done
+# Cap of the link speed: Target Link Speed of the upstream port = 8 GT/s (Link Control 2 = 3). The GPU changes
+# the speed of the link itself (low when idle, high under load); with a higher target than the link holds, its speed-up
+# fails and the link falls back to 2.5 GT/s.
+for p in $(printf '%s\n' "${ports[@]}" | sort -u); do setpci -s "$p" CAP_EXP+30.w=0003:000f; done
+for d in $(printf '%s\n' "${ports[@]}" | sort -u); do
+  echo "$d: $(lspci -vv -s "$d" | grep -oE 'ASPM (Disabled|L0s L1 Enabled|L1 Enabled|L0s Enabled)' | head -1), $(lspci -vv -s "$d" | grep -oE 'LnkSta:[^,]*,[^,]*' | head -1), $(lspci -vv -s "$d" | grep -oE 'Target Link Speed: [0-9.]+GT/s' | head -1)"
+done
+exit 0   # never fails the boot: no GPU (dock off, cable unplugged) is not an error

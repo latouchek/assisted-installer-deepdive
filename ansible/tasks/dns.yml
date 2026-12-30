@@ -1,0 +1,32 @@
+# The configuration comes before the package: dnsmasq starts as soon as it is installed and would fight with systemd-resolved for port 53
+- name: Folders
+  ansible.builtin.file: {path: "{{ item }}", state: directory, mode: "0755"}
+  loop: [/etc/dnsmasq.d, /etc/systemd/system/dnsmasq.service.d, /etc/systemd/resolved.conf.d]
+- name: Names of the clusters
+  ansible.builtin.template: {src: dnsmasq.conf.j2, dest: /etc/dnsmasq.d/hci-cluster.conf, mode: "0644"}
+  register: dns1
+- name: Remove the file of libvirt that forbids bind-dynamic
+  ansible.builtin.file: {path: /etc/dnsmasq.d/libvirt-daemon, state: absent}
+  register: dns2
+- name: At boot the address of the bridge comes late, try again
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/dnsmasq.service.d/lab.conf
+    mode: "0644"
+    content: |
+      [Unit]
+      Wants=network-online.target
+      After=network-online.target
+      StartLimitIntervalSec=0
+      [Service]
+      Restart=on-failure
+      RestartSec=5
+- name: dnsmasq
+  ansible.builtin.apt: {name: dnsmasq}
+- name: This host asks it for the names of the lab
+  ansible.builtin.copy: {dest: /etc/systemd/resolved.conf.d/lab.conf, mode: "0644", content: "[Resolve]\nDNS=127.0.0.1\nDomains=~{{ lab_domain }}\n"}
+  register: res
+- name: Start dnsmasq
+  ansible.builtin.systemd_service: {name: dnsmasq, enabled: true, daemon_reload: true, state: "{{ 'restarted' if dns1 is changed or dns2 is changed else 'started' }}"}
+- name: Restart systemd-resolved
+  ansible.builtin.systemd_service: {name: systemd-resolved, state: restarted}
+  when: res is changed

@@ -1,0 +1,55 @@
+# The card belongs to vfio-pci from the boot, so that the host never touches it. Works before the card is plugged: it is known by its model
+- name: vfio-pci takes the card
+  ansible.builtin.copy:
+    dest: /etc/modprobe.d/vfio-gpu.conf
+    mode: "0644"
+    content: |
+      # PCI passthrough: reserved for a VM (ansible/hci-host.yml)
+      options vfio-pci ids={{ gpu_ids | join(',') }} disable_idle_d3=1
+      softdep amdgpu pre: vfio-pci
+      softdep nvidia pre: vfio-pci
+      softdep nvidia_drm pre: vfio-pci
+      softdep snd_hda_intel pre: vfio-pci
+  register: vfio1
+- name: vfio-pci in the initramfs
+  ansible.builtin.copy:
+    dest: /etc/dracut.conf.d/vfio-gpu.conf
+    mode: "0644"
+    content: |
+      # before the driver of the card (ansible/hci-host.yml)
+      force_drivers+=" vfio vfio_iommu_type1 vfio_pci "
+  register: vfio2
+- name: Kernel arguments
+  ansible.builtin.lineinfile:
+    path: /etc/default/grub
+    regexp: '^GRUB_CMDLINE_LINUX='
+    line: 'GRUB_CMDLINE_LINUX="intel_iommu=on iommu=pt pcie_aspm=off vfio-pci.ids={{ gpu_ids | join(",") }} rd.driver.pre=vfio-pci"'
+    backup: true
+  register: grub
+- name: Write the boot menu
+  ansible.builtin.command: update-grub
+  when: grub is changed
+  changed_when: true
+- name: Write the initramfs
+  ansible.builtin.command: update-initramfs -u
+  when: vfio1 is changed or vfio2 is changed
+  changed_when: true
+- name: Scripts of the card
+  ansible.builtin.template: {src: "{{ item }}.j2", dest: "/usr/local/sbin/{{ item }}", mode: "0755"}
+  loop: [gpu-vm-start.sh, gpu-aspm-off.sh]
+- name: Service that keeps the link of the card awake
+  ansible.builtin.copy: {src: gpu-aspm-off.service, dest: /etc/systemd/system/gpu-aspm-off.service, mode: "0644"}
+- name: Service that starts the VM, with or without its card
+  ansible.builtin.template: {src: gpu-vm-start.service.j2, dest: /etc/systemd/system/gpu-vm-start.service, mode: "0644"}
+- name: At each boot
+  ansible.builtin.systemd_service: {name: "{{ item }}", enabled: true, daemon_reload: true}
+  loop: [gpu-aspm-off.service, gpu-vm-start.service]
+- name: Is a reboot needed for the card?
+  ansible.builtin.command: grep -c 'vfio-pci.ids={{ gpu_ids | join(",") }}' /proc/cmdline
+  register: cmdline
+  changed_when: false
+  failed_when: false
+  check_mode: false
+- name: Reboot for the card
+  ansible.builtin.reboot: {reboot_timeout: 600}
+  when: cmdline.stdout | default('0') == '0' and reboot_for_gpu | default(false) | bool

@@ -1,0 +1,35 @@
+# The disks are copied only when they are not there: a node that has run since the backup is never replaced by an older copy of itself
+- name: Disks of the node on this host
+  ansible.builtin.stat: {path: "{{ pool_path }}/{{ node_name }}-{{ item }}.qcow2", get_checksum: false}
+  loop: [os, data]
+  register: nd
+- name: Copy, then compare the checksums
+  ansible.builtin.shell: |
+    set -euo pipefail
+    f={{ node_name }}-{{ item.item }}.qcow2; h={{ ansible_user }}@{{ ansible_host }}
+    s="-o BatchMode=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts -c aes128-gcm@openssh.com"
+    want=$(awk -v f="$f" '$2 == f {print $1}' "{{ node_backup }}/SHA256SUMS"); [ -n "$want" ]
+    rsync --sparse --whole-file -e "ssh $s" "{{ node_backup }}/$f" "$h:{{ pool_path }}/.$f.part"
+    got=$(ssh -n $s "$h" "sync '{{ pool_path }}/.$f.part'; sha256sum '{{ pool_path }}/.$f.part'" | cut -c1-64)
+    [ "$got" = "$want" ] || { echo "different: $got, expected $want"; exit 1; }
+    ssh -n $s "$h" "chmod 600 '{{ pool_path }}/.$f.part' && mv -n '{{ pool_path }}/.$f.part' '{{ pool_path }}/$f'"
+  args: {executable: /bin/bash}
+  delegate_to: localhost
+  loop: "{{ nd.results }}"
+  loop_control: {label: "{{ item.item }}"}
+  when: not item.stat.exists
+  async: 7200
+  poll: 15
+  changed_when: true
+- name: The pool sees them
+  ansible.builtin.command: virsh pool-refresh images
+  changed_when: false
+- name: Is the VM defined?
+  ansible.builtin.command: virsh dominfo {{ node_name }}
+  register: dom
+  changed_when: false
+  failed_when: false
+  check_mode: false
+- name: Define the VM (gpu-vm-start gives it the card when the card is there)
+  community.libvirt.virt: {command: define, xml: "{{ lookup('template', 'node.xml.j2') }}"}
+  when: dom.rc != 0

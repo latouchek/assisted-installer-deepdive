@@ -1,0 +1,48 @@
+# The former files go to /root/netplan-before-lab. If the host does not answer after the change, a timer puts them back by itself.
+- name: Folder for the former files
+  ansible.builtin.file: {path: /root/netplan-before-lab, state: directory, mode: "0700"}
+- name: Files of netplan
+  ansible.builtin.find: {paths: /etc/netplan, patterns: "*.yaml"}
+  register: np
+- name: Keep the former files
+  ansible.builtin.copy: {src: "{{ item.path }}", dest: /root/netplan-before-lab/, remote_src: true, mode: "0600", force: false}
+  loop: "{{ np.files }}"
+  loop_control: {label: "{{ item.path }}"}
+  when: item.path != '/etc/netplan/60-lab.yaml'
+- name: New network
+  ansible.builtin.template: {src: netplan.yaml.j2, dest: /etc/netplan/60-lab.yaml, mode: "0600"}
+  register: np_new
+- name: Take the former files away
+  ansible.builtin.file: {path: "{{ item.path }}", state: absent}
+  loop: "{{ np.files }}"
+  loop_control: {label: "{{ item.path }}"}
+  when: item.path != '/etc/netplan/60-lab.yaml'
+  register: np_old
+- name: Switch
+  when: (np_new is changed or np_old is changed) and not ansible_check_mode
+  block:
+    - name: Netplan accepts the files
+      ansible.builtin.command: netplan generate
+      changed_when: false
+    - name: Way back in 3 minutes, unless it is cancelled
+      ansible.builtin.command: >-
+        systemd-run --unit=lab-net-back --on-active=180 /bin/sh -c
+        'rm -f /etc/netplan/60-lab.yaml; cp -p /root/netplan-before-lab/*.yaml /etc/netplan/; netplan apply; ip link delete {{ lan_bridge }}; netplan apply'
+      changed_when: true
+    - name: Apply
+      ansible.builtin.command: systemd-run --unit=lab-net-switch --on-active=2 netplan apply
+      changed_when: true
+    - name: Close the former connection
+      ansible.builtin.meta: reset_connection
+    - name: The host answers again
+      ansible.builtin.wait_for_connection: {delay: 12, timeout: 120}
+    - name: The bridge has the address and reaches the router
+      ansible.builtin.shell: "ip -4 -o addr show {{ lan_bridge }} | grep -q ' {{ lan_address }} ' && ping -c1 -W2 {{ lan_gateway }}"
+      register: br_ok
+      until: br_ok is success
+      retries: 15
+      delay: 3
+      changed_when: false
+    - name: Keep it
+      ansible.builtin.command: systemctl stop lab-net-back.timer
+      changed_when: true

@@ -1,0 +1,16 @@
+- name: libvirt, now and at each boot
+  ansible.builtin.systemd_service: {name: libvirtd, enabled: true, state: started}
+- name: Folder of the VMs
+  ansible.builtin.file: {path: "{{ pool_path }}", state: directory, owner: root, group: root, mode: "0711"}
+- name: Pool "images"
+  community.libvirt.virt_pool: {command: define, name: images, xml: "<pool type='dir'><name>images</name><target><path>{{ pool_path }}</path></target></pool>"}
+- name: Pool started
+  community.libvirt.virt_pool: {name: images, state: active}
+- name: Pool at each boot
+  community.libvirt.virt_pool: {name: images, autostart: true}
+- name: Network "lab-net", the bridge of the LAN
+  community.libvirt.virt_net: {command: define, name: lab-net, xml: "<network><name>lab-net</name><forward mode='bridge'/><bridge name='{{ lan_bridge }}'/></network>"}
+- name: Network started
+  community.libvirt.virt_net: {name: lab-net, state: active}
+- name: Network at each boot
+  community.libvirt.virt_net: {name: lab-net, autostart: true}
