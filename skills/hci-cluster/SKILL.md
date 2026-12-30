@@ -112,7 +112,7 @@ Never `lab-hosts.py prepare` here: it knows the clusters of ZTP only. Details, t
 | install | `scripts/detached.sh /var/log/hci-deploy.log $PWD/scripts/deploy-cluster.sh hci-cluster` (about 50 min) |
 | create, start or list a VM | `scripts/hci-vms.sh create`, `status`, `start-at-boot` |
 | stop one node, or test it | ask, then `scripts/detached.sh /var/log/hci-stop-test.log $PWD/scripts/hci-stop-test.sh <0\|1\|2>` (15 to 30 min) |
-| switch the whole cluster off or on | ask, then `scripts/detached.sh /var/log/hci-power.log $PWD/scripts/hci-power.sh down`; later `up` the same way (15 to 30 min). Never `virsh shutdown` by hand on the 3 |
+| switch the whole cluster off or on | ask, then `scripts/detached.sh /var/log/hci-power.log $PWD/scripts/hci-power.sh down` (a node already stopped on purpose: `down --without <N>`); later `up` the same way (15 to 30 min). Never `virsh shutdown` by hand on the 3 |
 | change the card of a host | `scripts/hci-swap.sh before <N>`, ask, `stop <N>`; after it `scripts/hci-vms.sh card <N>`, `hci-swap.sh back <N>` (`docs/19-card-swap.md`) |
 | serve a model on the AMD card | `ztp/hci/vllm-amd/build.sh` (15 min, once), then `ztp/hci/maas/publish.sh`: it takes `<model>.amd.yaml` by itself |
 | know what an AMD card can run | `scripts/amd-card-test.sh` (10 min; the card must be free) |
