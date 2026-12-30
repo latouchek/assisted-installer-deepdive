@@ -13,7 +13,7 @@
 #                             installed with the cluster: LVMCluster, DataScienceCluster...), then LVMCluster Ready
 #   3. DAY2_REGISTRY:         internal image registry on a PVC (registry-setup.sh): auto (ODF CephFS RWX, else
 #                             LVM RWO), odf, lvm, no
-#                             DAY2_REGISTRY_SIZE (20Gi), DAY2_REGISTRY_ROUTE (true: external route)
+#                             DAY2_REGISTRY_SIZE (60Gi on ODF, 20Gi on LVM), DAY2_REGISTRY_ROUTE (true: external route)
 #   4. OpenShift AI:          openshift-ai in OLM_OPERATORS (Assisted Installer, SNO) or DAY2_OPENSHIFT_AI=yes
 #                             (rhods-operator installed here, channel DAY2_RHOAI_CHANNEL, default stable):
 #                             KServe RawDeployment, no Service Mesh, wait for the DataScienceCluster;
@@ -145,7 +145,7 @@ REG=${DAY2_REGISTRY:-auto}
 case "$REG" in
   no) ;;
   auto|odf|lvm)
-    REG_ARGS=("$REG" -s "${DAY2_REGISTRY_SIZE:-20Gi}")
+    REG_ARGS=("$REG" ${DAY2_REGISTRY_SIZE:+-s "$DAY2_REGISTRY_SIZE"})
     [ "${DAY2_REGISTRY_ROUTE:-true}" = true ] || REG_ARGS+=(--no-route)
     bash "$SCRIPTS/registry-setup.sh" "${REG_ARGS[@]}"
     case $? in

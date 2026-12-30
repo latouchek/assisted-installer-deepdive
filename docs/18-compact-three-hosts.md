@@ -278,6 +278,18 @@ of `spec.resources` in the StorageCluster.
 
 With .80 off the network for that change, API, console, S3 and `qwen3-14b` answered and the 4 workspaces ran (read at 11:05, not measured from the start).
 
+### The whole cluster off, then on
+
+```bash
+scripts/detached.sh /var/log/hci-power.log $PWD/scripts/hci-power.sh down     # about 5 to 15 min
+scripts/detached.sh /var/log/hci-power.log $PWD/scripts/hci-power.sh up       # about 15 to 30 min
+scripts/detached.sh --status /var/log/hci-power.log                           # where it is
+```
+
+- **`down`**: a backup of etcd on node 0, no new pod, the volumes of Ceph freed while Ceph still answers, then the 3 VMs stop together. The hosts stay on.
+- **`up`**: the 3 VMs, the certificates of the nodes, Ceph, OpenShift AI, the models. The certificate of a node lives 24 h after an installation, then 30 days: if it expired while the cluster was off, the node waits for an approval, and `up` gives it.
+- The times are estimates: `up` has not been run yet (2026-12-29).
+
 ## What the yes covers
 
 Given on 2026-12-28, until the end:

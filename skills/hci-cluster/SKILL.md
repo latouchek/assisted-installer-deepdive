@@ -72,6 +72,19 @@ flowchart LR
 
 A model comes back about 5 to 10 min after its node: vLLM loads it again. That is not a failure.
 
+## Loop: the whole cluster off, then on
+
+```mermaid
+flowchart LR
+  A[Ask] --> D[hci-power.sh down, detached] -->|EXIT=0| O[Off. The hosts stay on]
+  D -->|KO| S[Nothing is stopped, or one VM still runs: its line says which. Never virsh destroy without asking]
+  O --> U[hci-power.sh up, detached] -->|EXIT=0| W[Whole]
+  U -->|KO, 1st time| R[The cause of its line, then up again] --> U
+  U -->|KO, 2nd time| Q[Stop: tell the user the line and the cause]
+```
+
+Certificates of the nodes: 24 h after an installation, then 30 days. `up` approves the requests of the 3 nodes, and only those.
+
 ## Loop: change a card
 
 ```mermaid
@@ -99,6 +112,7 @@ Never `lab-hosts.py prepare` here: it knows the clusters of ZTP only. Details, t
 | install | `scripts/detached.sh /var/log/hci-deploy.log $PWD/scripts/deploy-cluster.sh hci-cluster` (about 50 min) |
 | create, start or list a VM | `scripts/hci-vms.sh create`, `status`, `start-at-boot` |
 | stop one node, or test it | ask, then `scripts/detached.sh /var/log/hci-stop-test.log $PWD/scripts/hci-stop-test.sh <0\|1\|2>` (15 to 30 min) |
+| switch the whole cluster off or on | ask, then `scripts/detached.sh /var/log/hci-power.log $PWD/scripts/hci-power.sh down`; later `up` the same way (15 to 30 min). Never `virsh shutdown` by hand on the 3 |
 | change the card of a host | `scripts/hci-swap.sh before <N>`, ask, `stop <N>`; after it `scripts/hci-vms.sh card <N>`, `hci-swap.sh back <N>` (`docs/19-card-swap.md`) |
 | serve a model on the AMD card | `ztp/hci/vllm-amd/build.sh` (15 min, once), then `ztp/hci/maas/publish.sh`: it takes `<model>.amd.yaml` by itself |
 | know what an AMD card can run | `scripts/amd-card-test.sh` (10 min; the card must be free) |

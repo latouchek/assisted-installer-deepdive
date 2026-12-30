@@ -16,6 +16,9 @@ import amdsmi, torch, triton, vllm, vllm._C
 print("vllm", vllm.__version__, "torch", torch.__version__, "triton", triton.__version__)
 assert triton.__version__.startswith("3.6.")' || die "the image does not load vLLM"
 fi
+# a full registry answers HTTP 500, "disk quota exceeded" is only in its log
+free=$(oc -n openshift-image-registry exec deploy/image-registry -- df --output=avail -BG /registry | tail -1 | tr -dc 0-9)
+[ "$free" -ge 12 ] || die "$free GB free in the registry of the cluster, 12 needed: enlarge it (online, nothing is lost, it cannot be made smaller again): oc -n openshift-image-registry patch pvc image-registry-storage --type=merge -p '{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"<size>Gi\"}}}}'"
 log "3. push"; W=$(mktemp -d); umask 077; trap 'rm -rf "$W"' EXIT
 R=$(oc -n openshift-image-registry get route default-route -o jsonpath='{.spec.host}'); mkdir "$W/ca"
 oc -n openshift-config-managed get configmap default-ingress-cert -o jsonpath='{.data.ca-bundle\.crt}' > "$W/ca/ca.crt"

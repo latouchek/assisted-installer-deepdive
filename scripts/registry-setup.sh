@@ -9,7 +9,7 @@
 #   odf             PVC ReadWriteMany on ocs-storagecluster-cephfs, 2 replicas, rolling updates
 #   lvm             PVC ReadWriteOnce on lvms-vg1, 1 replica, rolloutStrategy Recreate (an RWO volume
 #                   cannot be mounted by the old and the new pod at the same time)
-#   -s, --size <q>  PVC size (default 20Gi). A bound PVC is never resized or replaced
+#   -s, --size <q>  PVC size (default 60Gi on ODF, for images of model servers, 20Gi on LVM). A bound PVC is never resized or replaced
 #   --no-route      do not expose the registry outside the cluster (defaultRoute: false)
 # KUBECONFIG defaults to kube/config-<CLUSTER_NAME> (CLUSTER_NAME default: hub-cluster).
 # Exit code: 0 done, 3 no ODF CephFS nor LVM StorageClass (nothing changed), 1 error.
@@ -17,7 +17,7 @@ set -o pipefail
 source "$(dirname "$(readlink -f "$0")")/lib/common.sh"
 export KUBECONFIG="${KUBECONFIG:-$REPO_DIR/kube/config-${CLUSTER_NAME:-hub-cluster}}"
 
-MODE=auto; SIZE=20Gi; ROUTE=true
+MODE=auto; SIZE=; ROUTE=true
 while [ $# -gt 0 ]; do
   case "$1" in
     auto|odf|lvm) MODE=$1 ;;
@@ -39,9 +39,9 @@ if [ "$MODE" = auto ]; then
   fi
 fi
 case "$MODE" in
-  odf) SC=ocs-storagecluster-cephfs; ACCESS=ReadWriteMany; DEFAULT_SC=ocs-storagecluster-ceph-rbd
+  odf) SIZE=${SIZE:-60Gi}; SC=ocs-storagecluster-cephfs; ACCESS=ReadWriteMany; DEFAULT_SC=ocs-storagecluster-ceph-rbd
        SCALE='{"spec":{"replicas":2,"rolloutStrategy":"RollingUpdate"}}' ;;
-  lvm) SC=lvms-vg1; ACCESS=ReadWriteOnce; DEFAULT_SC=lvms-vg1
+  lvm) SIZE=${SIZE:-20Gi}; SC=lvms-vg1; ACCESS=ReadWriteOnce; DEFAULT_SC=lvms-vg1
        SCALE='{"spec":{"replicas":1,"rolloutStrategy":"Recreate"}}' ;;
 esac
 oc get sc "$SC" >/dev/null 2>&1 || die "StorageClass $SC not found"
