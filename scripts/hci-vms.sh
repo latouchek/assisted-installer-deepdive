@@ -6,6 +6,9 @@
 #        scripts/hci-vms.sh start-at-boot   the VMs start with their host (with a card: gpu-vm-start, else libvirt)
 #        scripts/hci-vms.sh card <0|1|2>           read only: the card of that host, and what is missing for its node to get it (a card was changed)
 #        scripts/hci-vms.sh card <0|1|2> --apply   reserves it for the VM. Then: stop of the node, reboot of the host (ask), and the same command to check
+#        scripts/hci-vms.sh node <0|1|2>           the plan of terraform for that VM only (host installed again: docs/21). Exit code 1 = something to do
+#        scripts/hci-vms.sh node <0|1|2> --apply   does it. The disks must be there already: a plan that creates, replaces or deletes one is refused
+#        scripts/hci-vms.sh restore <0|1|2> <folder>   puts back the 2 disks of a VM from a backup made here (qcow2 and SHA256SUMS). Never over a disk that is there
 #        scripts/hci-vms.sh status    state of the VMs
 #        scripts/hci-vms.sh destroy   the VMs of hci-cluster and their disks, nothing else (asked first: scripts/destroy-cluster.sh hci-cluster)
 set -o pipefail
@@ -25,7 +28,7 @@ hosts=() cpus=() mems=(); while read -r h c m; do hosts+=("$h") cpus+=("$c") mem
 tf() {   # tf <node number> <apply|destroy|plan>
   local i=$1 what=$2 h=${hosts[$1]} n=${NODE_NAMES[$1]} pci auto=true; pci=$(cards "$h") || return 1
   [ -z "$pci" ] || auto=false      # gpu-vm-start starts it, with or without its card
-  TF_WORKSPACE=$n terraform -chdir="$TF_DIR" "$what" $([ "$what" = plan ] || echo -auto-approve) -input=false -no-color \
+  TF_WORKSPACE=$n terraform -chdir="$TF_DIR" "$what" $([ "$what" = plan ] || echo -auto-approve) ${TF_OUT:+-out=$TF_OUT} -input=false -no-color \
     -var libvirt_uri="$(uri "$h")" -var name="$n" -var pool="$LIBVIRT_POOL" -var network="$LAB_NETWORK" \
     -var mac="$(mac_interface_map "$NMSTATE_DIR/$n.yaml" | jq -r '.[0].mac_address')" -var vcpu="${cpus[$i]}" -var memory_mib=$((mems[i] * 1024)) \
     -var os_disk_gib="$HCI_OS_DISK_GIB" -var data_disk_gib="$HCI_DATA_DISK_GIB" -var autostart=$auto \
@@ -89,11 +92,37 @@ case $CMD in
     tar -C "$REPO_DIR" -c scripts/lib scripts/host-pci-passthrough.sh | ssh -o BatchMode=yes "root@$h" 'tar -C /run/lab-card -x --no-same-owner' || die "copy of the scripts"
     on "$h" "/run/lab-card/scripts/host-pci-passthrough.sh setup" || die "not reserved: do not reboot $h"
     log "written. NEXT (ask): stop $n cleanly, reboot $h, then: scripts/hci-vms.sh card $i"; exit 1 ;;
+  node)
+    i=${2:-}; [[ $i =~ ^[012]$ ]] || die "which node: 0, 1 or 2"; h=${hosts[$i]} n=${NODE_NAMES[$i]}; tf_init
+    iso=$(pool_path "$h")/$(basename "$ISO_PATH")
+    if ! on "$h" "test -s '$iso'"; then [ "${3:-}" = --apply ] || log "the ISO of the VM is missing on $h: --apply copies it"; fi
+    P=$(mktemp); trap 'rm -f "$P"' EXIT
+    TF_OUT=$P tf "$i" plan > "$P.txt" || { tail -20 "$P.txt"; rm -f "$P.txt"; die "terraform plan failed for $n"; }
+    js=$(terraform -chdir="$TF_DIR" show -json "$P"); grep -E '^  *[#~+-]|^Plan|No changes' "$P.txt" | cut -c1-160; rm -f "$P.txt"
+    bad=$(jq -r '[.resource_changes[] | select(.type == "libvirt_volume" and .change.actions != ["no-op"] and .change.actions != ["read"]) | "\(.address): \(.change.actions | join("+"))"] | join(", ")' <<<"$js")
+    [ -z "$bad" ] || die "terraform would touch a disk of $n, refused: $bad"
+    ok "the disks of $n stay as they are"
+    todo=$(jq '[.resource_changes[] | select(.change.actions != ["no-op"])] | length' <<<"$js"); [ "$todo" != 0 ] || { ok "$n is what terraform says"; exit 0; }
+    [ "${3:-}" = --apply ] || exit 1
+    [ "$(on "$h" virsh domstate "$n" 2>/dev/null | head -1)" != running ] || die "$n runs: stop it cleanly first (virsh shutdown), then the same command"
+    on "$h" "test -s '$iso'" || { [ -s "$ISO_PATH" ] || die "no $ISO_PATH here"; scp -q -o BatchMode=yes "$ISO_PATH" "root@$h:$iso" || die "ISO not copied"; }
+    TF_WORKSPACE=$n terraform -chdir="$TF_DIR" apply -input=false -no-color "$P" | tail -4; [ "${PIPESTATUS[0]}" = 0 ] || die "terraform apply failed for $n"
+    ok "$n is made by terraform" ;;
+  restore)
+    i=${2:-} B=${3:-}; [[ $i =~ ^[012]$ ]] && [ -s "$B/SHA256SUMS" ] || die "restore <0|1|2> <folder with SHA256SUMS>"; h=${hosts[$i]} n=${NODE_NAMES[$i]}; d=$(pool_path "$h"); [ -n "$d" ] || die "no pool on $h"
+    ! local_host "$h" || die "$h is this host: copy them by hand"
+    for f in "$n-os.qcow2" "$n-data.qcow2"; do
+      on "$h" "test ! -e '$d/$f'" || { ok "$f is there: not touched"; continue; }     # a node that ran since the backup is newer than it
+      want=$(awk -v f="$f" '$2 == f {print $1}' "$B/SHA256SUMS"); [ -n "$want" ] || die "$f is not in $B/SHA256SUMS"
+      log "$f: copy"; rsync --sparse --whole-file -e "ssh -o BatchMode=yes" "$B/$f" "root@$h:$d/.$f.part" || die "$f not copied"
+      [ "$(on "$h" "sync '$d/.$f.part'; sha256sum '$d/.$f.part'" | cut -c1-64)" = "$want" ] || die "$f: another checksum on $h"
+      on "$h" "chmod 600 '$d/.$f.part' && mv -n '$d/.$f.part' '$d/$f'" && ok "$f, checksum identical"; done
+    on "$h" "virsh pool-refresh $LIBVIRT_POOL" >/dev/null; echo "NEXT scripts/hci-vms.sh node $i" ;;
   status) for i in "${!hosts[@]}"; do echo "${NODE_NAMES[$i]} on ${hosts[$i]}: $(virsh -c "$(uri "${hosts[$i]}")" domstate "${NODE_NAMES[$i]}" 2>/dev/null | head -1 | grep . || echo 'no VM')"; done ;;
   destroy)
     tf_init
     for i in "${!hosts[@]}"; do h=${hosts[$i]}; log "destroy ${NODE_NAMES[$i]} on $h"; tf "$i" destroy | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || ko "terraform destroy failed for ${NODE_NAMES[$i]}"
       local_host "$h" || on "$h" "rm -f '$(pool_path "$h")/$(basename "$ISO_PATH")'"; done; exit $KO ;;
   plan) tf_init; for i in "${!hosts[@]}"; do echo "== ${NODE_NAMES[$i]} on ${hosts[$i]}"; tf "$i" plan | grep -E '^Plan|Error|hostdev|will be created|memory +=|vcpu +=| autostart|libvirt_uri|file +=' ; done ;;
-  *) sed -n '4,11p' "$0"; exit 2 ;;
+  *) sed -n '4,14p' "$0"; exit 2 ;;
 esac

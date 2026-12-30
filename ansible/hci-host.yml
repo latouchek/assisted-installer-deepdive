@@ -1,9 +1,10 @@
 ---
-# A fresh Ubuntu Server becomes a host of hci-cluster: network, disks, KVM, card for the VM, DNS, Assisted Installer, files of the node.
+# A fresh Ubuntu Server becomes a host of hci-cluster: network, disks, KVM, card for the VM, DNS, Assisted Installer. The host only:
+# the VMs belong to terraform (scripts/hci-vms.sh node).
 # Run from the control host, in this folder. Guide: docs/21-host-with-ansible.md
 #   ansible-playbook hci-host.yml --check --diff      what would change
 #   ansible-playbook hci-host.yml                     everything; it can be run again, it changes only what is missing
-#   ansible-playbook hci-host.yml --tags network      one part: base boot network gpu disks virt dns assisted node verify
+#   ansible-playbook hci-host.yml --tags network      one part: base boot network gpu disks virt dns assisted verify
 # It stops rather than erase: a disk that holds something needs  -e erase_data_disk=true
 # It reboots the host only when / must be shrunk, or with  -e reboot_for_gpu=true
 - name: Prepare a host of hci-cluster
@@ -24,5 +25,4 @@
     - {name: Virtual machines, ansible.builtin.import_tasks: tasks/virt.yml, tags: [virt]}
     - {name: Names, ansible.builtin.import_tasks: tasks/dns.yml, tags: [dns]}
     - {name: Assisted Installer, ansible.builtin.import_tasks: tasks/assisted.yml, tags: [assisted]}
-    - {name: Node, ansible.builtin.import_tasks: tasks/node.yml, tags: [node]}
     - {name: Verify, ansible.builtin.import_tasks: tasks/verify.yml, tags: [verify]}

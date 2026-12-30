@@ -15,7 +15,7 @@
     for n in {{ dns_clusters | map(attribute='name') | join(' ') }}; do t "names of $n" "[ -n \"\$(dig +short +time=2 @$ip api.$n.{{ lab_domain }})\" ] && [ -n \"\$(dig +short +time=2 @$ip x.apps.$n.{{ lab_domain }})\" ]"; done
     t "Internet names"                              "[ -n \"\$(dig +short +time=3 @$ip quay.io)\" ]"
     t "Assisted Installer"                          "curl -sf -m 8 http://$ip:8090/api/assisted-install/v2/clusters"
-    t "VM {{ node_name }} defined"                  "virsh dominfo {{ node_name }}"
+    t "AppArmor lets the VMs open the pool"         "grep -q '{{ pool_path }}' /etc/apparmor.d/local/abstractions/libvirt-qemu"
     t "vfio-pci waits for the card"                 "grep -q vfio-pci.ids /proc/cmdline"
     t "gpu-vm-start at each boot"                   "systemctl is-enabled -q gpu-vm-start"
     n=$(lspci -D -n -d {{ gpu_ids[0] }} | wc -l); if [ $n = 0 ]; then echo "--   the card is not plugged"; else

@@ -1,4 +1,4 @@
-# Hosts of the lab prepared by hci-host.yml. No secret here: see "pull_secret" and "node_backup", files of the control host.
+# Hosts of the lab prepared by hci-host.yml. No secret here: "pull_secret" is a file of the control host.
 all:
   children:
     hci_hosts:
@@ -25,13 +25,7 @@ all:
           gpu_ids: ["1002:73bf", "1002:ab28"]
           gpu_devices: ["0000:03:00.0", "0000:03:00.1"]
 
-          # The node of hci-cluster that lives here
-          node_name: hci-cluster-node0
-          node_uuid: aa6fa95b-7335-46a7-8b51-0669f6c276c9
-          node_mac: "ba:bb:cc:11:62:20"
-          node_vcpu: 14
-          node_memory_gib: 72
-          node_backup: /mnt/ssd-2t/backup-host80/node0   # on the control host: 2 qcow2 and SHA256SUMS
+          node_name: hci-cluster-node0             # started at each boot, with or without the card. The VM itself: terraform
 
           assisted_installer: true
           lab_domain: lab.test
