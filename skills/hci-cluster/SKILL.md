@@ -80,8 +80,10 @@ flowchart LR
   A -->|0 KO| C[Ask ONCE: stop, power off, one reboot, operator] --> D[hci-swap.sh stop N, power off] --> P[The person changes the card]
   P --> F[hci-vms.sh card N] -->|KO| G[--apply, stop of the VM, reboot] --> F
   F -->|0 KO, 2 rounds at most| H[hci-swap.sh back N] --> I[hci-day2.sh gpu] --> J{AMD?}
-  J -->|yes| K[amd-card-test.sh] --> L[Ask: which model]
-  J -->|no| M[publish.sh --fits, then --test]
+  J -->|yes| K[amd-card-test.sh] --> L[vllm-amd/build.sh, once] --> M
+  J -->|no| M[publish.sh --fits]
+  M -->|OK| T[publish.sh: starts and tests]
+  M -->|KO| A2[Ask: which model]
 ```
 
 Never `lab-hosts.py prepare` here: it knows the clusters of ZTP only. Details, times, failures: `docs/19-card-swap.md`.
@@ -98,6 +100,7 @@ Never `lab-hosts.py prepare` here: it knows the clusters of ZTP only. Details, t
 | create, start or list a VM | `scripts/hci-vms.sh create`, `status`, `start-at-boot` |
 | stop one node, or test it | ask, then `scripts/detached.sh /var/log/hci-stop-test.log $PWD/scripts/hci-stop-test.sh <0\|1\|2>` (15 to 30 min) |
 | change the card of a host | `scripts/hci-swap.sh before <N>`, ask, `stop <N>`; after it `scripts/hci-vms.sh card <N>`, `hci-swap.sh back <N>` (`docs/19-card-swap.md`) |
+| serve a model on the AMD card | `ztp/hci/vllm-amd/build.sh` (15 min, once), then `ztp/hci/maas/publish.sh`: it takes `<model>.amd.yaml` by itself |
 | know what an AMD card can run | `scripts/amd-card-test.sh` (10 min; the card must be free) |
 | storage or registry not ready | `scripts/day2.sh hci-cluster` |
 | Argo CD, logins, cards, models, workspaces | `scripts/hci-day2.sh gitops`, `logins`, `gpu`, `models`, `workspaces` |
@@ -117,7 +120,7 @@ Never `lab-hosts.py prepare` here: it knows the clusters of ZTP only. Details, t
 ## What to know
 
 - A card is never written anywhere: `hci-vms.sh` gives the VM what its host reserved for it (`vfio-pci`), `hub-gpu.sh` finds the maker. Another card in a host:
-  the loop above. AMD: `amd.com/gpu` offered does not mean that vLLM runs. The image of Red Hat knows `gfx90a`, `gfx942`, `gfx950` only, not the Radeon RX. A vLLM built for `gfx1030` runs with `--dtype float16` (`docs/19-card-swap.md`, step 6). Before a big image: 15 % of /var must stay free, or the node closes.
+  the loop above. AMD: `amd.com/gpu` offered does not mean that vLLM runs. The image of Red Hat knows `gfx90a`, `gfx942`, `gfx950` only, not the Radeon RX. Our image does (`ztp/hci/vllm-amd`), fast only with `--dtype=float16 --linear-backend=exllama` and its TunableOp table (`docs/19-card-swap.md`, step 6). Before a big image: 15 % of /var must stay free, or the node closes.
 - KServe and Models-as-a-Service say `Ready` for a model whose pod is `Pending`: look at the pods. No card for it (`publish.sh --fits`): never `publish.sh`, never `--undo`.
 - Never stop two nodes at once: two of three keep etcd and Ceph alive. Before a reboot of a host: `oc get nodes` 3 Ready, Ceph `HEALTH_OK`.
 - A host that answers neither ping nor ssh: ask the user first, it may be work in progress (.80 on 2026-12-28: change to LACP). Cancel any queued stop of a node.

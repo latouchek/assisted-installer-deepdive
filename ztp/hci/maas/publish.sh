@@ -29,15 +29,18 @@ URL=https://maas.$(oc --request-timeout=15s get ingresses.config.openshift.io cl
 oc -n openshift-config-managed get configmap default-ingress-cert -o jsonpath='{.data.ca-bundle\.crt}' > "$W/ca"
 ADMIN=$(awk '{print $1; exit}' "$CREDS/credentials/lab-admin" 2>/dev/null || true); ADMIN=${ADMIN:-kubeadmin}
 
-manifest() { sed "s/@ADMIN@/$ADMIN/; s/@BUCKET@/$BUCKET/" "$D/$M.yaml"; }
+# <model>.amd.yaml: the same service for an AMD card. It takes the place of the first document of <model>.yaml when only that card is there
+manifest() { { if [ "$F" = "$D/$M.yaml" ]; then cat "$F"; else cat "$F"; sed -n '/^---$/,$p' "$D/$M.yaml"; fi; } | sed "s/@ADMIN@/$ADMIN/; s/@BUCKET@/$BUCKET/"; }
 BUCKET=$(oc -n $NS get secret s3-shared -o jsonpath='{.data.AWS_S3_BUCKET}' | base64 -d)
 # a node that offers the card the file asks for: its maker (nvidia.com/gpu...) and its memory. Without it the pod waits, then the way back deletes the keys
-fits() {
-  local r k op v; r=$(grep -oE '[a-z]+\.com/gpu: ' "$D/$M.yaml" | head -1 | tr -d ': ')
-  read -r k op v <<<"$(sed -nE 's/.*\{key: ([a-z.]+\/gpu[a-z.-]*), operator: (Lt|Gt), values: \["([0-9]+)"\]\}.*/\1 \2 \3/p' "$D/$M.yaml" | head -1)"
+fits_file() {   # <file>
+  local r k op v; r=$(grep -oE '[a-z]+\.com/gpu: ' "$1" | head -1 | tr -d ': ')
+  read -r k op v <<<"$(sed -nE 's/.*\{key: ([a-z.]+\/gpu[a-z.-]*), operator: (Lt|Gt), values: \["([0-9]+)"\]\}.*/\1 \2 \3/p' "$1" | head -1)"
   oc get nodes -o json | jq -e --arg r "$r" --arg k "${k:-}" --arg op "${op:-}" --arg v "${v:-0}" 'any(.items[]; ((.status.allocatable[$r] // "0") | tonumber) > 0
     and ($k == "" or ((.metadata.labels[$k] // "") as $m | $m != "" and (if $op == "Lt" then ($m | tonumber) < ($v | tonumber) else ($m | tonumber) > ($v | tonumber) end))))' >/dev/null
 }
+F=$D/$M.yaml
+fits() { local f; for f in "$D/$M.yaml" "$D/$M.amd.yaml"; do [ -f "$f" ] && fits_file "$f" && { F=$f; return 0; }; done; return 1; }
 
 s3_secret() {   # the keys of s3-shared, with the annotations that KServe reads
   oc -n $NS get secret s3-shared -o json | jq '(.data.AWS_S3_ENDPOINT | @base64d) as $e | {apiVersion: "v1", kind: "Secret", type: "Opaque", metadata: {name: "models-s3", namespace: .metadata.namespace, annotations: {
@@ -108,7 +111,7 @@ test_it() {
   revoke "$(cat "$W/id-small")"; revoke "$(cat "$W/id-large")"; [ $bad = 0 ] || die "the test failed"; log "OK: $M tested, test keys revoked"
 }
 
-[ "$MODE" != --fits ] || { fits && { log "OK: a node has the card of $M"; exit; } || { log "KO: no node has the card that $M asks for (another card in its host? docs/19-card-swap.md)"; exit 1; }; }
+[ "$MODE" != --fits ] || { fits && { log "OK: a node has the card of $M ($(basename "$F"))"; exit; } || { log "KO: no node has the card that $M asks for (another card in its host? docs/19-card-swap.md)"; exit 1; }; }
 case $MODE in
   --test) test_it; exit ;;
   --undo) undo || die "the former model does not start: oc -n $NS describe pod"; log "OK: $M is back in its former format. Its keys are deleted: after a new publication, everyone makes a new one (--keys for the two of the tests)"; follow; exit ;;
@@ -121,7 +124,7 @@ esac
 CREDS_DIR=$CREDS "$D/run.sh" "$C" --check || die "Models-as-a-Service is not healthy: scripts/hci-day2.sh maas"
 fits || die "no node has the card that $M asks for: nothing changed, its keys are kept. Another card in the host? docs/19-card-swap.md"
 oc label namespace $NS maas.opendatahub.io/gateway-access=true --overwrite >/dev/null; s3_secret
-if [ -z "$(oc -n $NS get llminferenceservice $M -o name 2>/dev/null)" ]; then
+NEW=; if [ -z "$(oc -n $NS get llminferenceservice $M -o name 2>/dev/null)" ]; then NEW=1
   manifest | oc apply --dry-run=server -f - >/dev/null || die "the manifest is refused: nothing changed"
   log "1. the former $M stops: one card, one model"; oc -n $NS delete inferenceservice $M --ignore-not-found --timeout=120s; wait_ok 180 no_pod || die "its pod does not stop"
 fi
@@ -130,6 +133,8 @@ log "2. $M in the new format"; manifest | oc apply -f -
 loaded() { oc -n $NS rollout status deploy/$M-kserve --timeout=5s; }
 if ! wait_ok 900 loaded || ! wait_ok 180 ready llminferenceservice || ! wait_ok 180 published; then
   oc -n $NS get pods | grep "$M" || true; oc -n $NS logs deploy/$M-kserve --all-containers --tail=15 2>&1 | cut -c1-300 || true
+  # already published before this run: its keys exist, and the way back would delete them
+  [ -n "$NEW" ] || die "$M does not start. Nothing is deleted, its keys are kept: correct $(basename "$F"), then run this again"
   log "the new format does not start: the former model comes back"; undo && { follow; die "$M not published, the former model answers again"; } || die "$M does not start in any format: oc -n $NS describe pod"
 fi
 log "OK: $M is loaded and published"; follow

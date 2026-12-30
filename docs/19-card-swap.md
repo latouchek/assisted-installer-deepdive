@@ -26,7 +26,7 @@ flowchart TD
   F -->|KO| G[card N --apply, stop of the VM, reboot of the host] --> F
   F -->|0 KO| H[hci-swap.sh back N] --> I[hci-day2.sh gpu] --> J{Another maker or another chip?}
   J -->|same kind| M[The model comes back alone]
-  J -->|AMD| K[amd-card-test.sh] --> L[Ask: which model, which engine]
+  J -->|AMD| K[amd-card-test.sh] --> L[vllm-amd/build.sh, once] --> P2[publish.sh takes the AMD version] 
 ```
 
 ## 1. Check, and protect the network
@@ -106,34 +106,50 @@ scripts/detached.sh /var/log/amd-card-test.log $PWD/scripts/amd-card-test.sh
 
 | Card | vLLM of Red Hat | llama.cpp |
 | --- | --- | --- |
-| RX 6900 XT (`gfx1030`) | **no**: `device kernel image is invalid` (another build: yes, below) | yes: `qwen3-14b`, 50 tokens/s for one user, 159 for four together |
+| RX 6900 XT (`gfx1030`) | **no**: `device kernel image is invalid` (our image: yes, below) | yes: `qwen3-14b`, 50 tokens/s for one user, 159 for four together |
 
 The log ends with `EXIT=3` when only llama.cpp works: that is an answer, not a failure.
 
 The image of Red Hat (vLLM 0.31.0, ROCm 7.14) is built for three chips only: `gfx90a`, `gfx942`, `gfx950`. They are Instinct cards, for data centers. No setting changes that.
 
-### vLLM does run on this card, with another build
+### vLLM does run on this card, with our own image
 
-Tested on 2026-12-29 with `docker.io/darkkernel/vllm-gfx1030:0.26.0`, an image of an unknown author, in an isolated project: `manifests/gpu/vllm-gfx1030-isolated-test.yaml`. Model: Qwen3-4B, not compressed.
+`ztp/hci/vllm-amd` builds it on .83 and puts it in the registry of the cluster: vLLM 0.26.0 unchanged, PyTorch for ROCm 7.2, 11 GB.
 
-| Users at once | Tokens/s in total | For each user |
-| --- | --- | --- |
-| 1 | 14 | 14 |
-| 4 | 55 | 14 |
-| 16 | 221 | 14 |
-| 32 | 374 | 12 |
+```bash
+scripts/detached.sh /var/log/vllm-amd-build.log $PWD/ztp/hci/vllm-amd/build.sh hci-cluster      # 15 min the first time
+```
 
-- **`--dtype float16` is required.** The model comes in `bfloat16`, which this card has no hardware for: vLLM then stops (`out of resource: shared memory`, 80 KB asked, 64 KB on the chip), or gives 4.7 tokens/s with `--attention-backend TRITON_ATTN`.
-- Answers and tool calls are right. One user waits longer than with llama.cpp, which runs a model three times bigger at 50 tokens/s: this vLLM is for tests, not for comfort.
-- Not tested: compressed models, a long run, llm-d in front of it.
-- Its recipe is short: the source of vLLM at `v0.26.0`, unchanged, and the PyTorch of pytorch.org for ROCm 7.2, which knows `gfx1030`. The lab can build its own image the same way.
-- The image takes 52 GB. The node was at 67 GB free: Kubernetes closed it to new pods for 5 minutes. Nothing was evicted. Keep 90 GB free.
+**Three settings make it usable.** Without them it works, but 3 to 50 times slower:
+
+| Setting | Why |
+| --- | --- |
+| `--dtype=float16` | The card has no hardware for `bfloat16`: vLLM stops, or crawls |
+| `--linear-backend=exllama` | For 4-bit models in the format `compressed-tensors`: the routine that vLLM takes by itself is very slow on this chip |
+| `TunableOp`, an option of PyTorch, already in the image | The library of AMD takes a bad routine for some products; `tunableop-gfx1030.csv` holds the best one for each |
+
+Measured on 2026-12-29, answers and tool calls right:
+
+| Model | Without the settings, 1 user | With them, 1 user | 8 at once | 24 at once |
+| --- | --- | --- | --- | --- |
+| Qwen3 4B, 4 bits (`w4a16`) | 2 tokens/s | **110** | 602 | 1,081 |
+| Qwen3 14B, 4 bits (`w4a16`) | too slow to measure | **46** | 255 | 389 |
+| Qwen3 4B, not compressed | 14 | 48 | | |
+| Qwen3 8B or 14B, AWQ | 8 and 5 | no gain | | |
+| Nemotron 3 Nano 4B, not compressed | 17 | not tried | 127 | 353 |
+
+- Qwen3 8B `w4a16` of RedHatAI does not start with `exllama`: no routine takes its layers.
+- **Another model:** its products may be missing in the table. Add its sizes to `ztp/hci/vllm-amd/tune.py`, run it in the image, alone on the card (10 min), replace the `.csv`, build again.
+- Triton must stay at 3.6.0: 3.9.0 no longer knows `gfx1030`. The recipe checks it.
+- A big image or model needs disk: 15 % of `/var` of the node must stay free, or Kubernetes closes the node for 5 minutes.
+- The cause was found with the help of ChatGPT: the products of matrices, not the attention.
 
 ## 7. Models
 
 - **Same maker, memory still in the range of the model:** the model comes back by itself in 5 to 10 minutes. Check: `ztp/hci/maas/publish.sh hci-cluster --test`.
-- **Another maker:** the model waits for a card that is not there any more. Its keys are kept. Check: `ztp/hci/maas/publish.sh hci-cluster --fits`.
-- **Never run `publish.sh --undo` to "repair" it**: it deletes every key of the model. `publish.sh` now refuses to start without the right card.
+- **AMD instead of NVIDIA:** `qwen3-4b` has a version for each (`ztp/hci/maas/qwen3-4b.yaml`, `qwen3-4b.amd.yaml`). Build the image (step 6), then `ztp/hci/maas/publish.sh hci-cluster`: it takes the version of the card that is there. Same name, same keys.
+- **Another model or another chip:** `ztp/hci/maas/publish.sh hci-cluster --fits` says if a card suits it. No: nothing is started, its keys are kept.
+- **Never run `publish.sh --undo` to "repair" it**: it deletes every key of the model. `publish.sh` refuses to start without the right card, and never deletes the keys of a model already published.
 - KServe and Models-as-a-Service go on saying `Ready` for this model. Look at the pods: `oc -n gpu-models get pods`.
 
 ## When it goes wrong

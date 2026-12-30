@@ -27,6 +27,9 @@ RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -qy --no
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /opt/venv /opt/venv
 COPY --from=build /opt/lld/ld.lld /opt/rocm/llvm/bin/ld.lld
+# The table of tune.py: the fastest routine of rocBLAS for each product (PyTorch adds the number of the card, 0, to the name)
+COPY tunableop-gfx1030.csv /opt/tunableop/r0.csv
+ENV PYTORCH_TUNABLEOP_ENABLED=1 PYTORCH_TUNABLEOP_TUNING=0 PYTORCH_TUNABLEOP_HIPBLASLT_ENABLED=0 PYTORCH_TUNABLEOP_FILENAME=/opt/tunableop/r.csv
 # HOME: OpenShift gives a user number that has no folder
 ENV PATH=/opt/venv/bin:/usr/sbin:/usr/bin:/sbin:/bin LD_LIBRARY_PATH=/opt/venv/lib/python3.12/site-packages/torch/lib HOME=/tmp VLLM_NO_USAGE_STATS=1 TOKENIZERS_PARALLELISM=false
 USER 1001
