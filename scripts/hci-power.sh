@@ -34,9 +34,10 @@ case ${1:-} in
     log "2. no new pod, and the volumes of Ceph are freed: later their unmount would wait for a storage that is gone"
     oc adm cordon "${NODE_NAMES[@]}" >/dev/null || die "not cordoned"
     on_ceph | while read -r n p _; do o -n "$n" delete pod "$p" --wait=false </dev/null >/dev/null; done
+    # the database of NooBaa waits 3 min for its clients before it closes: seen on 2026-12-29
     left() { o get volumeattachment -o json | jq '[.items[] | select(.spec.attacher | test("ceph"))] | length'; }
-    for _ in $(seq 40); do l=$(left); [ "$l" = 0 ] && break; sleep 5; done
-    [ "$l" = 0 ] && log "OK: no volume of Ceph in use" || { oc adm uncordon "${NODE_NAMES[@]}" >/dev/null; die "$l volumes still attached after 200 s: the nodes take pods again, nothing stopped"; }
+    for _ in $(seq 72); do l=$(left); [ "$l" = 0 ] && break; sleep 5; done
+    [ "$l" = 0 ] && log "OK: no volume of Ceph in use" || { oc adm uncordon "${NODE_NAMES[@]}" >/dev/null; die "$l volumes still attached after 6 min: the nodes take pods again, nothing stopped"; }
     log "3. the 3 VMs stop together"
     for i in "${!hosts[@]}"; do on "${hosts[$i]}" virsh shutdown "${NODE_NAMES[$i]}" >/dev/null || log "KO: ${NODE_NAMES[$i]} did not take the order"; done
     for _ in $(seq 120); do all_are "shut off" && break; sleep 5; done; show
