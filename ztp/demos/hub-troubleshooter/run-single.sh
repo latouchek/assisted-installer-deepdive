@@ -23,6 +23,10 @@ url_of() { if llm "$1"; then echo "https://$1-kserve-workload-svc.gpu-models.svc
 newest() { oc -n $NS get pods -l app=hub-troubleshooter --field-selector=status.phase=Running --sort-by=.metadata.creationTimestamp -o name | tail -1; }
 
 T=$(python3 test_actions.py 2>&1) || { echo "offline tests of the app failed, nothing deployed: $(tail -1 <<<"$T")" >&2; exit 1; }
+# qwen3-14b on both cards (ztp/hci/maas/two-cards.sh): no qwen3-4b, the address of qwen3-14b covers the two cards
+if [ -n "$(oc -n gpu-models get llminferenceservice qwen3-14b-amd -o name 2>/dev/null)" ]; then
+  oc -n $NS get deploy hub-troubleshooter >/dev/null 2>&1 || { echo "qwen3-14b runs on both cards, the app needs qwen3-4b too: ztp/hci/maas/two-cards.sh $C --undo first (ask)" >&2; exit 1; }
+  echo "qwen3-14b runs on both cards: the app keeps its settings, its address already covers the two. To change it: ztp/hci/maas/two-cards.sh $C --undo first" >&2; exit 0; fi
 N1=$(node_of qwen3-14b) && N2=$(node_of qwen3-4b) && U1=$(url_of qwen3-14b) && U2=$(url_of qwen3-4b) && [ -n "$N1" ] && [ -n "$N2" ] || { echo "a model does not run in gpu-models: scripts/hci-day2.sh models" >&2; exit 1; }
 log "1. access: read only$([ "$MODE" = --read-only ] || echo ', actions with their admission policies')"
 oc apply -f hub/access.yaml -f single/access-storage.yaml -f single/access-more.yaml | quiet

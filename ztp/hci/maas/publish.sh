@@ -122,6 +122,7 @@ case $MODE in
 esac
 
 CREDS_DIR=$CREDS "$D/run.sh" "$C" --check || die "Models-as-a-Service is not healthy: scripts/hci-day2.sh maas"
+[ "$M" != qwen3-4b ] || [ -z "$(oc -n $NS get llminferenceservice qwen3-14b-amd -o name 2>/dev/null)" ] || die "the Radeon serves the second copy of qwen3-14b: nothing changed. To have qwen3-4b back: ztp/hci/maas/two-cards.sh $C --undo (ask)"
 fits || die "no node has the card that $M asks for: nothing changed, its keys are kept. Another card in the host? docs/19-card-swap.md"
 oc label namespace $NS maas.opendatahub.io/gateway-access=true --overwrite >/dev/null; s3_secret
 NEW=; if [ -z "$(oc -n $NS get llminferenceservice $M -o name 2>/dev/null)" ]; then NEW=1

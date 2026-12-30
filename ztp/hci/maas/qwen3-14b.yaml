@@ -28,6 +28,28 @@ spec:
   router:
     route: {}
     gateway: {refs: [{name: maas-default-gateway, namespace: openshift-ingress}]}
+    # llm-d chooses the pod of each request. Its default takes all cards as equal and does not see the answers being written: with the Radeon beside the
+    # RTX 5080, 628 tokens/s instead of 1,356 for 24 users. Here: 1. the card that already holds the start of the question; 2. else the RTX, until it has
+    # 8,000 tokens in progress more than the Radeon (questions + expected answers; its memory holds 17,440). 19,000 more for a question of 9,600 tokens, which
+    # the Radeon reads in 11 s. A preference only: a card alone serves all. The label lab/slow-card is on the pod of the Radeon (qwen3-14b.second-card.yaml):
+    # a question is always out of its range "0-0", score 0.3 at most, less if long; a pod without the label: 0.5. Test a change before: two-cards.sh --check
+    scheduler:
+      config:
+        inline:
+          apiVersion: llm-d.ai/v1
+          kind: EndpointPickerConfig
+          plugins:
+            - {type: approx-prefix-cache-producer}
+            - {type: inflight-load-producer, parameters: {addEstimatedOutputTokens: true}}
+            - {type: prefix-cache-affinity-filter}
+            - {type: context-length-aware, name: fast-card-first, parameters: {label: lab/slow-card}}
+            - {type: token-load-scorer, parameters: {queueThresholdTokens: 400000}}
+          schedulingProfiles:
+            - name: default
+              plugins:
+                - {pluginRef: prefix-cache-affinity-filter}
+                - {pluginRef: fast-card-first, weight: 1}
+                - {pluginRef: token-load-scorer, weight: 10}      # 0.2 x 1 = 8,000 / 400,000 x 10
   template:
     serviceAccountName: models-s3      # how KServe finds the keys of the bucket
     affinity:
@@ -52,12 +74,16 @@ spec:
   subject:
     pods:
       namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gpu-models}}
-      podSelector: {matchLabels: {app.kubernetes.io/name: qwen3-14b, app.kubernetes.io/part-of: llminferenceservice}}
+      podSelector: {matchLabels: {app.kubernetes.io/name: qwen3-14b, app.kubernetes.io/part-of: llminferenceservice, kserve.io/component: workload}}      # the pods of the model, not the scheduler
   ingress:
     - name: gateway, monitoring, troubleshooter, chat on the guides
       action: Allow
       from:
         - namespaces: {matchExpressions: [{key: kubernetes.io/metadata.name, operator: In, values: [openshift-ingress, openshift-user-workload-monitoring, openshift-monitoring, hub-troubleshooter, rag-demo]}]}
+      ports: [{portNumber: {protocol: TCP, port: 8000}}]
+    - name: scheduler of llm-d, it reads the load of each pod
+      action: Allow
+      from: [{pods: {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gpu-models}}, podSelector: {matchLabels: {app.kubernetes.io/component: llminferenceservice-router-scheduler}}}}]
       ports: [{portNumber: {protocol: TCP, port: 8000}}]
     - name: nobody else
       action: Deny

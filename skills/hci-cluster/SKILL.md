@@ -37,7 +37,7 @@ flowchart TD
 ```mermaid
 flowchart LR
   A[ai-pod.sh up<br/>preflight 0 KO] --> B[Installation<br/>storage, registry<br/>50 min] --> C[start-at-boot] --> D[gitops<br/>OpenShift AI] --> E[logins] --> F[gpu] --> G[models] --> H[workspaces] --> I[troubleshooter] --> J[rag<br/>12 min] --> K[serving<br/>8 min] --> L([COMPLETE])
-  L -.->|only if asked| O[maas<br/>5 min] -.-> P[publish.sh<br/>5 min]
+  L -.->|only if asked| O[maas<br/>5 min] -.-> P[publish.sh<br/>5 min] -.->|only if asked: qwen3-4b stops| Q[two-cards.sh<br/>--check, --apply, --test<br/>4 min]
 ```
 
 `hci-next.sh` knows where you are: never skip a stage, never start two at once.
@@ -126,6 +126,7 @@ Never `lab-hosts.py prepare` here: it knows the clusters of ZTP only. Details, t
 | wait for a long step | `scripts/detached.sh --wait <log>`, again while it says STILL RUNNING |
 | serve a model of Hugging Face | `scripts/hci-day2.sh serving` tests three deployments, then removes them: node 0 is full. To keep them: `FREE=no`, or another model: `ztp/demos/model-serving/run.sh hci-cluster model_id=<org/model>` |
 | publish models with keys and token limits (Models-as-a-Service) | only if asked: `scripts/hci-day2.sh maas`; then `ztp/hci/maas/run.sh hci-cluster --check`, `--test`; `--remove`: ask. Loop: `docs/18-compact-three-hosts.md` |
+| serve `qwen3-14b` on both cards, or go back | `ztp/hci/maas/two-cards.sh` (read only), `--check` after each change of the scheduler, then ask: `--apply` (stops `qwen3-4b`), `--undo`. While it is on: never `publish.sh` for `qwen3-4b` (`docs/20-one-model-two-cards.md`) |
 | publish a model behind Models-as-a-Service, change a limit, test | only if asked: `[MODEL=qwen3-14b] ztp/hci/maas/publish.sh hci-cluster` (2 min without `qwen3-4b`, 7 without `qwen3-14b`: ask), `--test`, `--keys`; back: `--undo` (ask: every key of the model is lost) |
 | the chat on the guides does not find its model any more | `ztp/hci/rag/run.sh hci-cluster --relay` |
 | measure if the disk of a node slows etcd | `scripts/hci-etcd-disk-test.sh <0\|1\|2>`, 3 min; it disturbs the controllers like a real pull: not during other work |

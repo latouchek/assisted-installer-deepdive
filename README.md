@@ -774,6 +774,7 @@ In the order of this guide:
 | [15-web-consoles](docs/15-web-consoles.md) | The web consoles of the lab: every address and login (hub, Fleet management, Argo CD, spokes, OpenShift AI, Quay, Gitea), with screenshots |
 | [16-gpu-passthrough](docs/16-gpu-passthrough.md) | A GPU for the SNO: PCI passthrough of an OCuLink GeForce RTX 3070 (vfio-pci, PCIe ASPM), NVIDIA GPU Operator on OpenShift 5.0 |
 | [19-card-swap](docs/19-card-swap.md) | Change the graphics card of a node of `hci-cluster`, NVIDIA or AMD: network, node, driver, operator, test |
+| [20-one-model-two-cards](docs/20-one-model-two-cards.md) | One model on two different cards of `hci-cluster` with llm-d: settings of the scheduler, measures, failures |
 | [18-compact-three-hosts](docs/18-compact-three-hosts.md) | Plan of `hci-cluster`: one node per host, without ZTP; the Assisted Installer always up to date |
 | [17-hermes](docs/17-hermes.md) | Run the lab with an AI agent, Hermes, and a model on your own GPU: skills, block list, long tasks turn by turn |
 | [troubleshooting](docs/troubleshooting.md) | Problems met and their fixes |
