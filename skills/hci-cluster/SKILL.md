@@ -72,6 +72,20 @@ flowchart LR
 
 A model comes back about 5 to 10 min after its node: vLLM loads it again. That is not a failure.
 
+## Loop: a node came back after a sudden stop
+
+```mermaid
+flowchart LR
+  N[oc get nodes: 3 Ready] --> C[Pods in CrashLoopBackOff since the stop:<br/>read the log, delete them once] --> R[scripts/hci-rebalance.sh]
+  R -->|KO, Ceph still repairs| W[Wait 1 min, 10 times at most] --> R
+  R -->|NEXT --apply| A[hci-rebalance.sh --apply] --> R
+  R -->|NEXT, 3rd time, or not enough| S[Stop: say which node is full]
+  R -->|OK| M[Models Ready in 10 min] --> T[publish.sh --test] --> P[Report, with the cause of the stop or: cause unknown]
+```
+
+The pods of the lost node go to the two others after 5 min and never come back alone: the models then wait for memory or CPU, while
+`maas/run.sh --check` says OK. Seen on 2026-12-31, host .83.
+
 ## Loop: the whole cluster off, then on
 
 ```mermaid
@@ -114,6 +128,7 @@ Never `lab-hosts.py prepare` here: it knows the clusters of ZTP only. Details, t
 | install | `scripts/detached.sh /var/log/hci-deploy.log $PWD/scripts/deploy-cluster.sh hci-cluster` (about 50 min) |
 | create, start or list a VM | `scripts/hci-vms.sh create`, `status`, `start-at-boot` |
 | stop one node, or test it | ask, then `scripts/detached.sh /var/log/hci-stop-test.log $PWD/scripts/hci-stop-test.sh <0\|1\|2>` (15 to 30 min) |
+| start models that stay `Pending` after a node came back | `scripts/hci-rebalance.sh` (read only), then `--apply`: moves the pods that arrived during the stop, S3 is silent for about 1 min |
 | switch the whole cluster off or on | ask, then `scripts/detached.sh /var/log/hci-power.log $PWD/scripts/hci-power.sh down` (a node already stopped on purpose: `down --without <N>`); later `up` the same way (15 to 30 min). Never `virsh shutdown` by hand on the 3 |
 | change the card of a host | `scripts/hci-swap.sh before <N>`, ask, `stop <N>`; after it `scripts/hci-vms.sh card <N>`, `hci-swap.sh back <N>` (`docs/19-card-swap.md`) |
 | serve a model on the AMD card | `ztp/hci/vllm-amd/build.sh` (15 min, once), then `ztp/hci/maas/publish.sh`: it takes `<model>.amd.yaml` by itself |
