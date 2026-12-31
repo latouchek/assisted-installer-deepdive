@@ -1,7 +1,7 @@
 ---
 name: hci-cluster
 description: Build, check, repair or destroy hci-cluster, the three-node OpenShift cluster of the lab with one node VM on each host, without ZTP and without ACM (Assisted Installer, Ceph, Argo CD, OpenShift AI, GPUs, workspaces). Use for any task on hci-cluster, its nodes, its storage or its models.
-version: 1.0.0
+version: 1.1.0
 author: assisted-installer-deepdive
 platforms: [linux]
 metadata:
@@ -12,7 +12,7 @@ metadata:
 ---
 # hci-cluster: one node per host
 
-Rules: `AGENTS.md`. Plan, sizes, addresses, risks: `docs/18-compact-three-hosts.md`. Everything runs from the control host, in the main checkout
+**It is the lab of today** (since 2026-12-28): no hub, no spoke, no local registry beside it. Rules: `AGENTS.md`. Plan, sizes, addresses, risks: `docs/18-compact-three-hosts.md`. Everything runs from the control host, in the main checkout
 (`/opt/assisted-installer-deepdive`): the state of terraform and the credentials are there. Not `hci01`, a spoke of ZTP on one host (skill ztp-lab).
 
 ## Which path
@@ -21,16 +21,34 @@ Rules: `AGENTS.md`. Plan, sizes, addresses, risks: `docs/18-compact-three-hosts.
 flowchart TD
   T[Task on hci-cluster] --> N[scripts/hci-next.sh]
   N -->|COMPLETE| Q{What is asked?}
-  Q -->|state| H[Report what it printed]
-  Q -->|a change| W[Branch, pull request: Argo CD follows main]
+  Q -->|state| H[hci-stop-test.sh check, and maas/run.sh --check<br/>Report what they printed]
+  Q -->|a change of what Argo CD applies| W[Branch, pull request: Argo CD follows main]
+  Q -->|a model| MO[Loop: a model]
+  Q -->|an application of our own| AP[Loop: an application]
   Q -->|a card is changed| CS[Loop: change a card]
   Q -->|a node or a host must stop| Z[Ask, then the loop: stop one node]
+  Q -->|everything off or on| PW[Ask, then the loop: off, then on]
   Q -->|destroy| A[Ask, then scripts/destroy-cluster.sh hci-cluster]
+  N -->|not 3 nodes Ready| L[Loop: a node or a host is lost]
   N -->|NEXT, no STOP| B[Loop: build or repair]
   N -->|STOP| S{Covered by the yes given to the plan?}
   S -->|yes: show the dry run, then go| B
   S -->|no| A2[One question to the user]
+  W & MO & AP & CS & Z & PW & L & B --> E[End of every path: the loop: finish]
 ```
+
+## Loop: finish
+
+```mermaid
+flowchart LR
+  N[hci-next.sh COMPLETE<br/>hci-stop-test.sh check: whole] -->|a line| R[Its cause, its NEXT] --> N
+  N -->|both| P[clean-leftover-pods.sh hci-cluster] --> G{A script, an order or a trap changed?}
+  G -->|yes| D[Graph, loop, table, then skills/check-skills.sh] --> C
+  G -->|no| C[Commit on the branch, push with the user's agreement]
+  C --> B[backup-control-host.sh] --> E[Report: done, asked, not verified]
+```
+
+Same line twice after the same fix, or three rounds: stop, report, ask. This holds for every loop of this file.
 
 ## The stages, in this order
 
@@ -53,7 +71,7 @@ flowchart LR
   G -->|no, it ended OK| X
   W -->|FAILED| F[tail of the log, find the cause: read only.<br/>Then the same command, 2 times at most] --> G
   F -->|3rd failure| S[Stop: cause, log, what was tried]
-  X -->|COMPLETE| P[Delete leftover pods, report]
+  X -->|COMPLETE| P[Loop: finish]
 ```
 
 `--wait` lasts 160 s at most: STILL RUNNING is not a failure, run the same command again.
@@ -72,19 +90,25 @@ flowchart LR
 
 A model comes back about 5 to 10 min after its node: vLLM loads it again. That is not a failure.
 
-## Loop: a node came back after a sudden stop
+## Loop: a node or a host is lost
 
 ```mermaid
-flowchart LR
-  N[oc get nodes: 3 Ready] --> C[Pods in CrashLoopBackOff since the stop:<br/>read the log, delete them once] --> R[scripts/hci-rebalance.sh]
+flowchart TD
+  X[A node NotReady] --> P{Its host: ping, then ssh?}
+  P -->|both| V[hci-vms.sh status, start the VM if it is off<br/>Ready in about 5 min]
+  P -->|ping, no ssh: frozen| F[Ask: photo of the screen, then a restart by the user]
+  P -->|nothing| U[Ask: is it on purpose? Stop no other node meanwhile]
+  F & U -->|the host is back| V
+  U -->|the host is dead| D[docs/21-host-with-ansible.md, part 6 for the control host. Ask]
+  V --> C[Pods in CrashLoopBackOff since the stop:<br/>read the log, delete them once] --> R[scripts/hci-rebalance.sh]
   R -->|KO, Ceph still repairs| W[Wait 1 min, 10 times at most] --> R
   R -->|NEXT --apply| A[hci-rebalance.sh --apply] --> R
   R -->|NEXT, 3rd time, or not enough| S[Stop: say which node is full]
-  R -->|OK| M[Models Ready in 10 min] --> T[publish.sh --test] --> P[Report, with the cause of the stop or: cause unknown]
+  R -->|OK| M[Models Ready in 10 min] --> T[MODEL=qwen3-14b publish.sh --test] --> E[Loop: finish. Cause of the stop, or: cause unknown]
 ```
 
-The pods of the lost node go to the two others after 5 min and never come back alone: the models then wait for memory or CPU, while
-`maas/run.sh --check` says OK. Seen on 2026-12-31, host .83.
+The pods of the lost node go to the two others after 5 min and never come back alone: the models then wait for memory or CPU. Seen on 2026-12-31 (host .83).
+OpenShift AI may stay `Not Ready` with `degraded: ogx`: `hci-next.sh` gives the command. Never the stage `gitops` again for that.
 
 ## Loop: the whole cluster off, then on
 
@@ -99,6 +123,39 @@ flowchart LR
 ```
 
 Certificates of the nodes: 24 h after an installation, then 30 days. `up` approves the requests of the 3 nodes, and only those.
+
+## Loop: a model
+
+```mermaid
+flowchart TD
+  Q{What is asked?} -->|it does not answer| C[maas/run.sh --check] -->|KO pods| R[hci-rebalance.sh, twice at most] --> C
+  C -->|another KO| D[hci-day2.sh maas, once] --> C
+  C -->|0 KO| T[publish.sh --test]
+  Q -->|publish, limits| F[publish.sh --fits] -->|OK| A[Ask: minutes without the model] --> P[publish.sh] --> T
+  F -->|KO: no card for it| A2[Ask: which model]
+  Q -->|both cards for one model| TC[two-cards.sh, read only] --> A3[Ask: qwen3-4b stops] --> TA[two-cards.sh --apply] --> TK[two-cards.sh --check] --> T
+  Q -->|a small model, on CPU| S[model-serving/run.sh] --> E
+  Q -->|a model that is not an LLM| AP[Loop: an application, the row of the model]
+  T -->|OK| E[Loop: finish]
+  T -->|KO twice| X[Stop: report. Never --undo to get out of it: every key is lost]
+```
+
+## Loop: an application of our own
+
+```mermaid
+flowchart LR
+  I[Image built here, tested here with fake data] --> G[Push to the registry of the cluster, by digest] --> M[Manifests: requests, volume, Secret, Route]
+  M --> N{It calls a model of its own?}
+  N -->|yes| K[ServingRuntime + InferenceService<br/>and an AdminNetworkPolicy] --> V
+  N -->|no| V[Who reaches it? Try from another pod]
+  V -->|open by mistake| M
+  V -->|closed| T[Real use, restart of the pod, data still there] --> E[Loop: finish]
+```
+
+- OpenShift AI adds to each model a NetworkPolicy that opens port 8080 to the whole cluster and every way out; a NetworkPolicy of ours cannot close it. An
+  `AdminNetworkPolicy` can (example: the one of `ztp/hci/maas/qwen3-14b.yaml`). Always try it from another pod.
+- Room: node 2 has most of it, nodes 0 and 1 are full (`oc describe node`, Allocated resources). A route answers 503 for a few seconds after a restart.
+- A private application has its own private repository, never this one, which is public. The chat can also deploy simple ones: table below, "from the chat".
 
 ## Loop: change a card
 
@@ -121,6 +178,7 @@ Never `lab-hosts.py prepare` here: it knows the clusters of ZTP only. Details, t
 | You are about to | Use |
 | --- | --- |
 | know what comes next | `scripts/hci-next.sh` |
+| know if the cluster is whole, before a stop or at the end | `scripts/hci-stop-test.sh check` (read only, 10 s) |
 | save what exists only on the control host, or it is lost | `scripts/backup-control-host.sh` (1 min, to the USB disk; no need to ask); graph: `docs/21-host-with-ansible.md`, part 6 |
 | install a host again (new disk, fresh Ubuntu) | `cd ansible && ansible-playbook hci-host.yml`: the host only; graph and traps in `docs/21-host-with-ansible.md`. Then its VM, with terraform: `scripts/hci-vms.sh node <N>` (plan), `--apply`. `-e erase_data_disk=true`: ask |
 | wipe the former clusters | `ztp/scripts/wipe-lab.sh --dry-run`, then `-y`: only sno-hub, spoke03, spoke04 |
@@ -138,6 +196,7 @@ Never `lab-hosts.py prepare` here: it knows the clusters of ZTP only. Details, t
 | Argo CD, logins, cards, models, workspaces | `scripts/hci-day2.sh gitops`, `logins`, `gpu`, `models`, `workspaces` |
 | change what Argo CD applies | `ztp/hci/`, on a branch |
 | install or update the troubleshooter | `scripts/hci-day2.sh troubleshooter`; ask it: `ztp/demos/hub-troubleshooter/ask.sh hci-cluster "question"` (`KUBE_DIR=/opt/assisted-installer-deepdive/kube`) |
+| add or remove a user and the workspace | `skills/ztp-lab/references/waas.md`: the same, with `hci-cluster` as the name of the cluster |
 | deploy, scale or delete an application from the chat | in the page, a person approves each card; project `troubleshooter-apps`, limits: `docs/18-compact-three-hosts.md`. Test after a change: `ztp/demos/hub-troubleshooter/test-apps.sh` (2 min) |
 | install or test the RAG chat | `scripts/hci-day2.sh rag`; the questions only: `ztp/hci/rag/run.sh hci-cluster --test` |
 | say precisely what is being installed, or what blocks | `scripts/hci-progress.py` (read only, 3 s) |
@@ -170,3 +229,5 @@ Never `lab-hosts.py prepare` here: it knows the clusters of ZTP only. Details, t
 - Argo CD never deletes an operator here (`prune: false`); a workspace is deleted when its file leaves `ztp/waas/users/`.
 - The troubleshooter answers wrong: correct the fact its tool gives (`app/app.py`, then `test_actions.py`), not its prompt. A project that calls a model uses its Route:
   the NetworkPolicy of OpenShift AI blocks its Service.
+- The troubleshooter here is installed by `ztp/demos/hub-troubleshooter/run-single.sh` (called by `hci-day2.sh troubleshooter`), not by `run.sh`, which is for a hub.
+- Another S3 service for the applications (a filer): try it first with `scripts/s3-compat-test.py`, results in `docs/18-compact-three-hosts.md`.

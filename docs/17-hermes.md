@@ -9,12 +9,13 @@ rebuild of the lab. It was written while Hermes 1.0.0 rebuilt the lab (2026-12-2
 ```bash
 cd /opt/assisted-installer-deepdive
 scripts/hermes-lab.sh check                # 0 KO, else: scripts/hermes-lab.sh setup
-hermes -s ztp-lab                          # a conversation; -s assisted-installer-lab for a cluster without ZTP
+hermes -s hci-cluster                      # the lab since 2026-12-28; -s ztp-lab for a hub and spokes, -s assisted-installer-lab for one cluster
 ```
 
 | You want | Say, word for word |
 | --- | --- |
-| The state of the lab | "Run ztp/scripts/lab-health.sh. For each KO and WARN: its cause, its fix, alone or ask." |
+| The state of hci-cluster | "Run scripts/hci-next.sh and scripts/hci-stop-test.sh check. For each line that is not done: its cause, its fix, alone or ask." |
+| The state of the lab with a hub | "Run ztp/scripts/lab-health.sh. For each KO and WARN: its cause, its fix, alone or ask." |
 | A repair | "Bring lab-health.sh to 0 KO. Do each fix marked [alone], ask me once for the others." |
 | A new spoke, or the whole lab | "Read what this task will need, then give me one plan with everything you must ask. After my yes, go on until COMPLETE." |
 | A user | "Create the workspace of dave on spoke03, with the login. Stop before the push." |

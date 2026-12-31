@@ -12,6 +12,12 @@ set -uo pipefail
 REPO_DIR=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
 . "$REPO_DIR/scripts/lib/hosts.sh"
 KUBE_DIR=${KUBE_DIR:-$REPO_DIR/kube}
+# The hub and the spokes were removed on 2026-12-28 for hci-cluster, on the same hosts: without a hub, that cluster is the lab
+if [ ! -s "$KUBE_DIR/config-hub-cluster" ] && [ -s "$KUBE_DIR/config-hci-cluster" ]; then
+  echo "== The lab is hci-cluster (skill hci-cluster), no hub"
+  if m=$("$REPO_DIR/scripts/hci-stop-test.sh" check); then echo "  OK    $m"; echo "== Result: 0 KO"; exit 0; fi
+  sed 's/^/  KO    /' <<<"$m"; echo "  fix: scripts/hci-next.sh names the next command"; echo "== Result: $(wc -l <<<"$m") KO"; exit "$(wc -l <<<"$m")"
+fi
 VLANS=${VLANS:-20 21 22 23 24 25}
 LEASE_MAX=${LEASE_MAX:-300}
 HUB_KUBECONFIG=$KUBE_DIR/config-hub-cluster

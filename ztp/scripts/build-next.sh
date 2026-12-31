@@ -18,6 +18,9 @@ next() { echo "  TODO  $1"; echo "NEXT: $2"; exit 1; }
 # A step that changes a host: on its own line and first, an agent read "ask, then <command>" and ran the command
 ask() { echo "  TODO  $1"; echo "STOP: ask the user first, and wait for the answer: $2"; echo "NEXT: only after a yes: $3"; exit 1; }
 quiet() { "$@" >/dev/null 2>&1; }
+# The hub and the spokes were removed on 2026-12-28 for hci-cluster, on the same hosts: without a hub, that cluster is the lab
+[ -s "$KUBE_DIR/config-hub-cluster" ] || [ ! -s "$KUBE_DIR/config-hci-cluster" ] ||
+  ask "hci-cluster holds the three hosts, the hub needs them" "to build the hub, hci-cluster must be destroyed: is that wanted? If the question was about hci-cluster: scripts/hci-next.sh" "../scripts/destroy-cluster.sh hci-cluster --dry-run, then -y"
 
 echo "== 1. Hosts"
 HOSTS=../scripts/lab-hosts.py

@@ -1,7 +1,7 @@
 ---
 name: ztp-lab
 description: "GitOps ZTP lab: install, configure, debug and remove OpenShift spokes from a SNO hub (ACM, SiteConfig, TALM, Argo CD), and use OpenShift AI on them."
-version: 4.1.0
+version: 4.2.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -10,7 +10,7 @@ metadata:
   hermes:
     tags: [OpenShift, ZTP, GitOps, ACM, MCE, SiteConfig, ClusterInstance, TALM, PolicyGenerator, ArgoCD, metal3, Redfish, sushy-tools, KVM, OpenShiftAI, RHOAI, ODF, NooBaa, S3, OKD, stolostron, OpenDataHub, HCI, ODF, Ceph, OpenShiftVirtualization, KubeVirt]
     category: devops
-    related_skills: [assisted-installer-lab, local-registry]
+    related_skills: [hci-cluster, assisted-installer-lab, local-registry]
 ---
 
 # GitOps ZTP lab (hub SNO + spokes on KVM)
@@ -18,6 +18,9 @@ metadata:
 Drives the GitOps ZTP part of the `assisted-installer-deepdive` repository, folder `ztp/`. The hub is the
 SNO of the same repository (skill `assisted-installer-lab`, profile `sno-hub`); this skill starts once the
 hub exists.
+
+**Today (since 2026-12-28) there is no hub and no spoke**: the three hosts hold `hci-cluster` (skill `hci-cluster`). `scripts/lab-health.sh` then checks that cluster, and
+`scripts/build-next.sh` stops with a question. Everything below is for building the hub again, or for the parts hci-cluster shares (demos, workspaces, waas).
 
 ## When to Use
 Load this skill when the user asks to:
@@ -63,7 +66,11 @@ Run everything from `$ZTP_DIR`, as root (the paths below, `scripts/`, `siteconfi
 
 ```mermaid
 flowchart TD
-  A[Task] --> B[scripts/lab-health.sh]
+  A0[Task] --> E{kube/config-hub-cluster there?}
+  E -->|no, but config-hci-cluster| HC[Skill hci-cluster<br/>a hub is asked: ask, hci-cluster goes first]
+  E -->|no cluster at all| BN[Loop 5: build]
+  E -->|yes| B
+  B[scripts/lab-health.sh]
   B -->|KO| R[Loop 1: repair] --> B
   B -->|0 KO| C{In the table below?}
   C -->|yes| D[Open that one reference, run its scripts]
@@ -85,7 +92,7 @@ flowchart TD
 | You are about to | Use |
 | --- | --- |
 | check hosts, VMs, clusters, GPUs, models one by one | `scripts/lab-health.sh`; one spoke in detail: `scripts/status.sh <spoke>` |
-| prepare a host (KVM, pool, Open vSwitch, bridge, DNS, GPU on VFIO), or write the address of a host, card or GPU anywhere | `scripts/lab-hosts.py discover`, then `prepare` (repository root; it sends `scripts/host-prepare.sh`): `references/build-lab.md`, Hosts |
+| prepare a host (KVM, pool, Open vSwitch, bridge, DNS, GPU on VFIO), or write the address of a host, card or GPU anywhere | `scripts/lab-hosts.py discover`, then `prepare` (repository root; it sends `scripts/host-facts.py`, `scripts/host-prepare.sh`): `references/build-lab.md`, Hosts |
 | build the hub and the spokes, or find where a construction stopped | `scripts/build-next.sh`: it names the next command (`references/build-lab.md`) |
 | run a step longer than a few minutes | `../scripts/detached.sh <log> <command>`, then `--status <log>`: never `nohup` by hand |
 | know if an operator exists for an OpenShift version | `scripts/catalog-channels.sh <5.0> [operator]`: no cluster needed |
@@ -155,7 +162,7 @@ This file holds what every task needs. The procedures are in `references/`: open
 | OpenShift AI: RAG, legal knowledge base, workbenches demo, a project through the API, any model from any source (model serving: pipeline, WUI, Git), a model on the GPU of the hub used by a spoke, the troubleshooter app of the hub and its spokes with a GPU panel and actions on approval | 7, 7b, 7c, 7e, 7f, 8 | `references/openshift-ai.md` |
 | Workspace as a Service: a user's workspace by Git or by the API, users, quotas | 7d | `references/waas.md` |
 
-## Lab constants
+## Lab constants (the lab until 2026-12-28; the GPU of 192.168.8.80 is now a Radeon RX 6900 XT)
 
 | Item | Value |
 | --- | --- |
@@ -166,7 +173,7 @@ This file holds what every task needs. The procedures are in `references/`: open
 | DNS | dnsmasq on each host (`lab/two-hosts/`): the hub host answers for `hub-cluster.lab.test`, the spokes host for the spokes (`/etc/dnsmasq.d/ztp-<spoke>.conf`) and forwards `hub-cluster` to the hub host. Laptop: `lab/two-hosts/dnsmasq-laptop.conf` |
 | Git | Argo CD Applications `clusters` (`siteconfig/`) and `policies` (`policies/`), repo and branch shown by `oc -n openshift-gitops get applications.argoproj.io -o custom-columns=APP:.metadata.name,REV:.spec.source.targetRevision` |
 | Credentials | hub: `/opt/assisted-installer-deepdive/kube/config-hub-cluster`, `.../credentials/pwd-hub-cluster`; spokes, same place and names: `kube/config-<spoke>`, `credentials/pwd-<spoke>`, written by `scripts/spoke-credentials.sh <spoke>` from the Secrets `<spoke>-admin-kubeconfig` / `<spoke>-admin-password` of the hub (run it after each install, `--remove` after a removal). Never print the passwords |
-| Memory | the spokes host (128 GiB) runs the spokes only: **one spoke at a time** at 32 vCPU / 96 GiB; stop Ollama (`systemctl stop ollama`) before installing a spoke, after asking. The hub host (93 GiB) runs the hub | The 3 hci01 nodes take 120 GiB: they only fit with KSM on (`grep . /sys/kernel/mm/ksm/{run,pages_sharing}`, ~8.5 GiB saved per node); no other spoke at the same time; a host OOM kills a node VM (`journalctl -k | grep -i 'out of memory'`): `virsh start` it, Ceph recovers by itself |
+| Memory | the spokes host (128 GiB) runs the spokes only: **one spoke at a time** at 32 vCPU / 96 GiB; stop Ollama (`systemctl stop ollama`) before installing a spoke, after asking. The hub host (93 GiB) runs the hub. The 3 hci01 nodes take 120 GiB: they only fit with KSM on (`grep . /sys/kernel/mm/ksm/{run,pages_sharing}`, ~8.5 GiB saved per node); no other spoke at the same time; a host OOM kills a node VM (`journalctl -k | grep -i 'out of memory'`): `virsh start` it, Ceph recovers by itself |
 
 ## Long steps
 
@@ -177,9 +184,7 @@ A spoke takes ~50 min to install and 5 to 10 min for its policies: `scripts/spok
 ```bash
 scripts/lab-health.sh        # read only, a few seconds: hosts, VLANs, services, VMs, hub, GPU, models, Argo CD, spokes
 ```
-**When to run it**: a question about the state of the lab; before installing, changing or removing anything; after a
-reboot of a host; first thing when something does not answer; and again after a repair, to prove it. No need to repeat
-it between the steps of one procedure. Then `scripts/status.sh <spoke>` for the detail of one spoke.
+**When to run it**: a question about the state; before a change; after a reboot of a host; when something does not answer; after a repair. Then `scripts/status.sh <spoke>` for the detail of one spoke.
 
 **How to read it**: exit code = number of `KO`; each `KO` says how to fix it when the fix is known. Report the `KO`,
 then the `WARN` that matter. The script repairs nothing: do each `fix:` marked `[alone]`, ask for those marked `[ask]`.
@@ -197,7 +202,7 @@ then the `WARN` that matter. The script repairs nothing: do each `fix:` marked `
 2. `virsh start <spoke>-node0` if it is off. `spoke03-node0` has autostart since 2026-12-26 (`virsh autostart`), other
    spoke VMs do not: Terraform sets `autostart = false`, and its next apply on spoke03 would put it back. Check the free
    memory first (Lab constants, Memory); `virsh autostart --disable spoke03-node0` before running another spoke instead;
-3. `scripts/lab-health.sh` until 0 `KO`. On 2026-12-26, spoke03 was back in ACM within 12 min of its start. A `KO` that
+3. `scripts/lab-health.sh` until 0 `KO`. A `KO` that
    no longer changes after ~15 min is a real problem. Two are known, with their fix in README part 14: Applications
    `Unknown` with `parseableType`, and DataScienceCluster `Not Ready` with `degraded: ogx`.
 

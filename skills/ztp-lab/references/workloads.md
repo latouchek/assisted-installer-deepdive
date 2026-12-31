@@ -4,6 +4,16 @@ The hard rules of `SKILL.md` apply here: Git only through a branch and a pull re
 no secret printed, ask before destroying, never claim a check you did not run. Paths are relative to `$ZTP_DIR`,
 `KUBECONFIG` is the hub (`SKILL.md`, "Source of truth").
 
+```mermaid
+flowchart LR
+  A[Room: CPU requests of the node] -->|full| X[Say so, stop]
+  A -->|room| L[Label ztp-workloads in the ClusterInstance, pull request] --> M[The user merges, 3 min] --> C{Application Synced, Healthy?}
+  C -->|yes| T[Pods of the project, then an infer] --> E[Report]
+  C -->|no| P[In this order: Placement, GitOpsCluster, policy argocd-access, ApplicationSet] -->|cause corrected, 2 times at most| C
+```
+
+These need a hub. On hci-cluster, Argo CD applies `ztp/hci/` directly.
+
 ### 6. Workloads from Git (README part 10)
 `workloads/rhoai-demo` (project, bucket, S3 connection Job, model upload Job, workbench, pipeline server,
 ServingRuntime OVMS, InferenceService `mnist` KServe RawDeployment) is deployed by Argo CD of the hub on every

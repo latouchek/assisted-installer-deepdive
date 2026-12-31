@@ -5,8 +5,7 @@
 #   scripts/hci-rebalance.sh            what it would move (read only)
 #   scripts/hci-rebalance.sh --apply    moves them: evictions, which respect the disruption budgets
 set -uo pipefail
-R=$(cd "$(dirname "$0")/.." && pwd)
-export KUBECONFIG=${KUBE_DIR:-$R/kube}/config-hci-cluster
+CREDS=${CREDS_ROOT:-/opt/assisted-installer-deepdive}; export KUBECONFIG=${KUBE_DIR:-$CREDS/kube}/config-hci-cluster
 APPLY=; [ "${1:-}" = --apply ] && APPLY=yes
 o() { oc --request-timeout=20s "$@"; }
 die() { echo "KO   $*"; exit 1; }

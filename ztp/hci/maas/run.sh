@@ -34,6 +34,7 @@ parallel() { oc -n openshift-ingress get envoyfilter payload-processing -o json 
 
 aigateway() { oc patch dsc default-dsc --type merge -p "{\"spec\":{\"components\":{\"aigateway\":{\"managementState\":\"$1\",\"modelsAsAService\":{\"managementState\":\"$2\"}}}}}" >/dev/null; }
 
+running() { oc -n gpu-models get deploy -o json | jq -e 'all(.items[]; (.status.readyReplicas // 0) >= .spec.replicas)'; }   # KServe says Ready with a Pending pod
 check() {
   local bad=0; c() { local what=$1; shift; if "$@" >/dev/null 2>&1; then echo "  OK  $what"; else echo "  KO  $what"; bad=1; fi; }
   echo "Models-as-a-Service on $C, $URL"
@@ -47,6 +48,7 @@ check() {
   c "keys and limits enforced (a KO here: requests without a key may be answered)" enforced
   c "$PARALLEL requests at the same time (a KO here: HTTP 500 above 8)" parallel
   c "the API answers through the gateway" health
+  c "each published model has its pods (a KO here: nobody gets an answer, whatever the lines above say; scripts/hci-rebalance.sh)" running
   return $bad
 }
 
