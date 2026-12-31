@@ -28,7 +28,7 @@ spec:
           - {name: VLLM_RDNA2_W4A16_RUNTIME_DISPATCH, value: "1"}
           - {name: PYTHONSAFEPATH, value: "1"}
           # the last --served-model-name wins: the names of the first service, its clients send them
-          - {name: VLLM_ADDITIONAL_ARGS, value: "--served-model-name qwen3-14b publishers/gpu-models/models/qwen3-14b --dtype=float16 --kv-cache-dtype=int8_fp16_block --attention-backend=RDNA_ATTN --linear-backend=rdna2 --block-size=16 --max-model-len=16384 --max-num-seqs=32 --max-num-batched-tokens=2048 --gpu-memory-utilization=0.92 --safetensors-load-strategy=prefetch --enable-auto-tool-choice --tool-call-parser=hermes --reasoning-parser=qwen3 --enable-force-include-usage"}
+          - {name: VLLM_ADDITIONAL_ARGS, value: "--served-model-name qwen3-14b publishers/gpu-models/models/qwen3-14b --dtype=float16 --kv-cache-dtype=int8_fp16_block --attention-backend=RDNA_ATTN --linear-backend=rdna2 --block-size=16 --max-model-len=16384 --max-num-seqs=32 --max-num-batched-tokens=2048 --gpu-memory-utilization=0.92 --safetensors-load-strategy=prefetch --enable-auto-tool-choice --tool-call-parser=hermes --reasoning-parser=qwen3"}
         resources:
           requests: {cpu: "2", memory: 12Gi, amd.com/gpu: "1"}
           limits: {cpu: "8", memory: 24Gi, amd.com/gpu: "1"}

@@ -27,7 +27,7 @@ spec:
         image: image-registry.openshift-image-registry.svc:5000/gpu-models/vllm-amd:0.26.0-gfx1030
         imagePullPolicy: Always      # the tag is built again when the recipe changes
         env:
-          - {name: VLLM_ADDITIONAL_ARGS, value: "--dtype=float16 --linear-backend=exllama --safetensors-load-strategy=prefetch --max-model-len=16384 --max-num-seqs=32 --gpu-memory-utilization=0.92 --enable-auto-tool-choice --tool-call-parser=hermes --enable-force-include-usage"}
+          - {name: VLLM_ADDITIONAL_ARGS, value: "--dtype=float16 --linear-backend=exllama --safetensors-load-strategy=prefetch --max-model-len=16384 --max-num-seqs=32 --gpu-memory-utilization=0.92 --enable-auto-tool-choice --tool-call-parser=hermes"}
         resources:
           requests: {cpu: "1", memory: 6Gi, amd.com/gpu: "1"}
           limits: {cpu: "4", memory: 16Gi, amd.com/gpu: "1"}

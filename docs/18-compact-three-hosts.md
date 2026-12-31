@@ -227,6 +227,7 @@ flowchart LR
 | --- | --- |
 | KServe makes a NetworkPolicy open to every pod for each `LLMInferenceService`, and the model asks for no key | a pod got an answer without a key. An `AdminNetworkPolicy` closes this way: only the gateway, the monitoring, the troubleshooter and the chat pass. **Each new published model needs its own** |
 | The limit is counted for the user and the subscription, not for the key | a second key does not give more tokens |
+| With `--enable-force-include-usage`, vLLM puts a running total in each piece of a streamed answer and the gateway keeps the first one: the question alone was counted (44 tokens of 164) | never this option: the gateway asks for one total at the end by itself (`stream_usage_inject`). Corrected on 2026-12-30: 20,677 tokens counted of 20,677, both cards; `publish.sh --test` checks it. **Still not counted when streamed**: `/v1/messages`, `/v1/responses`, `/v1/completions`, a client that hangs up; a client that sends `continuous_usage_stats: true` pays its question only |
 | `LLMInferenceService` and the MaaS condition say `Ready` for a moment before the pod exists | the scripts wait for the pod, then for a real answer |
 | The troubleshooter and the chat on the guides ask the models directly | no key that expires, and an answer when the gateway is broken |
 | The vLLM of the new format takes more memory at start: "OOM on device" appears in its log while it measures | not a failure: wait for `CUDA graphs`, then for the pod to be ready |

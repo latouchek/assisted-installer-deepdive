@@ -59,7 +59,7 @@ spec:
     containers:
       - name: main
         env:
-          - {name: VLLM_ADDITIONAL_ARGS, value: "--max-model-len=16384 --gpu-memory-utilization=0.92 --enable-auto-tool-choice --tool-call-parser=hermes --reasoning-parser=qwen3 --enable-force-include-usage"}
+          - {name: VLLM_ADDITIONAL_ARGS, value: "--max-model-len=16384 --gpu-memory-utilization=0.92 --enable-auto-tool-choice --tool-call-parser=hermes --reasoning-parser=qwen3"}
         resources:
           requests: {cpu: "2", memory: 8Gi, nvidia.com/gpu: "1"}
           limits: {cpu: "8", memory: 20Gi, nvidia.com/gpu: "1"}

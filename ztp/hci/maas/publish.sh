@@ -97,6 +97,10 @@ test_it() {
     [ $((ok + ko)) = 8 ] || { echo "  KO  neither answered nor refused: HTTP $(grep -vE '200|429' "$W/codes" | xargs) (000 = no answer in 60 s)"; bad=1; }
     if [ $k = small ]; then [ $ok -gt 0 ] && [ $ko -gt 0 ] || bad=1; else [ $ok = 8 ] || bad=1; fi
   done; [ $bad = 0 ] && echo "  OK  each limit is respected"
+  # the same limit when the answer is streamed: vLLM with --enable-force-include-usage sends a running total and the gateway kept the first one, the question alone
+  until_ok "a new minute, streamed" 80 fresh; ok=0; ko=0; : > "$W/stream"
+  for n in $(seq 8); do case $(OUT=$W/stream req /v1/chat/completions "$W/key-small" "$(body "Write $n sentences about Linux, then a long story" $TOK | jq -c '. + {stream: true}')") in 200) ok=$((ok + 1)) ;; 429) ko=$((ko + 1)) ;; esac; done
+  echo "      key small, streamed: $ok answered, $ko refused (429) of 8"; [ $ok -gt 0 ] && [ $ko -gt 0 ] && echo "  OK  streamed answers are counted" || { echo "  KO  streamed answers are not counted"; bad=1; }
   # many at once: the gateway of OpenShift AI lets 8 through unless run.sh has raised it, the others get HTTP 500
   body Hi 1 > "$W/hi"; seq 100 | xargs -P 32 -I{} curl -s -m 60 --cacert "$W/ca" -o /dev/null -w '%{http_code}\n' -H "@$W/key-large" -H 'Content-Type: application/json' -d "@$W/hi" "$URL/v1/chat/completions" > "$W/codes" || true
   t "100 requests, 32 at the same time" "$(sort "$W/codes" | uniq -c | awk '{printf "%s%s x%s", s, $2, $1; s=", "}')" "200 x100"
