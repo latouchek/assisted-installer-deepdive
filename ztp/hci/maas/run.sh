@@ -193,6 +193,8 @@ oc -n redhat-ods-applications patch odhdashboardconfig odh-dashboard-config --ty
 until_ok "tenant ready" 900 cond Ready maastenantconfigs.maas.opendatahub.io/default-tenant -n models-as-a-service
 until_ok "MaaS ready" 300 cond ModelsAsAServiceReady dsc/default-dsc
 oc -n models-as-a-service annotate maastenantconfigs.maas.opendatahub.io default-tenant maas.opendatahub.io/experimental-extproc-max-requests=$PARALLEL maas.opendatahub.io/experimental-extproc-max-body-bytes=$BODY --overwrite >/dev/null
+# two copies of what every request crosses: with one, the loss of its node stops the gateway for all, both cards included
+oc -n models-as-a-service patch maastenantconfigs.maas.opendatahub.io default-tenant --type merge -p '{"spec":{"maasApi":{"replicas":2},"payloadPreProcessing":{"replicas":2},"payloadProcessing":{"replicas":2}}}' >/dev/null
 # an annotation does not wake the controller: it reads it when it starts
 if ! parallel >/dev/null 2>&1; then
   oc -n redhat-ods-applications rollout restart deploy/ai-gateway-controller >/dev/null; until_ok "$PARALLEL requests at the same time" 180 parallel
