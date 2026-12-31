@@ -4,6 +4,21 @@ The hard rules of `SKILL.md` apply here: Git only through a branch and a pull re
 no secret printed, ask before destroying, never claim a check you did not run. Paths are relative to `$ZTP_DIR`,
 `KUBECONFIG` is the hub (`SKILL.md`, "Source of truth").
 
+```mermaid
+flowchart TD
+  Q{What is asked?} -->|a new user, by Git| L[1 spoke-users.sh cluster user: the login] --> B[2 branch, the file of the user in waas/users]
+  B --> R{Quotas fit in the cluster?}
+  R -->|no| X[Say so, propose an idle workbench to stop]
+  R -->|yes| PR[3 pull request, the user merges] --> W[Wait 3 min] --> K{Application Synced and Healthy, workbench Running?}
+  K -->|yes| E[Report: address, where the password is]
+  K -->|no, twice| D[Events of ws-user: Insufficient cpu, quota, bucket] --> E2[Report the cause]
+  Q -->|quick, by the API, with a hub only| A[waas.sh cluster create user] --> S[waas.sh cluster status]
+  Q -->|remove| DEL[Ask: the data goes too] --> F[Delete the file, pull request] --> LO[Then the login]
+```
+
+On **hci-cluster** (the lab since 2026-12-28): the same files and the same order, `hci-cluster` instead of `spoke03`, its own Argo CD (no hub, no label), Application `ws-<user>` in its
+`openshift-gitops`; `scripts/hci-day2.sh workspaces` installs the ApplicationSet. Bucket and password: `credentials/users-hci-cluster` (never print). The API path (`waas.sh`) needs a hub: not on hci-cluster (tried 2026-12-31).
+
 ### 7d. Workspace as a Service (README part 22)
 One workspace per user on clusters labelled `ztp-waas=enabled` (spoke03), created once every policy is applied (`ztp-done`): namespace `ws-<user>`, user `admin`, quota
 (3 CPU / 6 GiB requested, 2 workbenches), PVC, bucket, workbench. Two paths, same objects. **Both need the login of

@@ -1,0 +1,28 @@
+---
+# A fresh Ubuntu Server becomes a host of hci-cluster: network, disks, KVM, card for the VM, DNS, Assisted Installer. The host only:
+# the VMs belong to terraform (scripts/hci-vms.sh node).
+# Run from the control host, in this folder. Guide: docs/21-host-with-ansible.md
+#   ansible-playbook hci-host.yml --check --diff      what would change
+#   ansible-playbook hci-host.yml                     everything; it can be run again, it changes only what is missing
+#   ansible-playbook hci-host.yml --tags network      one part: base boot network gpu disks virt dns assisted verify
+# It stops rather than erase: a disk that holds something needs  -e erase_data_disk=true
+# It reboots the host only when / must be shrunk, or with  -e reboot_for_gpu=true
+- name: Prepare a host of hci-cluster
+  hosts: hci_hosts
+  gather_facts: true
+  any_errors_fatal: true
+  tasks:
+    - name: Only Ubuntu with netplan
+      ansible.builtin.assert:
+        that: [ansible_facts.distribution == "Ubuntu"]
+        fail_msg: "This playbook is for Ubuntu. Fedora: docs/00-lab-setup.md"
+      tags: always
+    - {name: Base, ansible.builtin.import_tasks: tasks/base.yml, tags: [base]}
+    - {name: Boot order, ansible.builtin.import_tasks: tasks/boot.yml, tags: [boot]}
+    - {name: Network, ansible.builtin.import_tasks: tasks/network.yml, tags: [network]}
+    - {name: Card, ansible.builtin.import_tasks: tasks/gpu.yml, tags: [gpu]}
+    - {name: Disks, ansible.builtin.import_tasks: tasks/disks.yml, tags: [disks]}
+    - {name: Virtual machines, ansible.builtin.import_tasks: tasks/virt.yml, tags: [virt]}
+    - {name: Names, ansible.builtin.import_tasks: tasks/dns.yml, tags: [dns]}
+    - {name: Assisted Installer, ansible.builtin.import_tasks: tasks/assisted.yml, tags: [assisted]}
+    - {name: Verify, ansible.builtin.import_tasks: tasks/verify.yml, tags: [verify]}

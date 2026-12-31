@@ -1,0 +1,18 @@
+# One address of the LAN, for the gateway only: ODF has four LoadBalancer services that wait for an address and would take it
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: maas-pool
+  namespace: metallb-system
+spec:
+  addresses: ["@ADDRESS@/32"]
+  serviceAllocation:
+    namespaces: [openshift-ingress]
+---
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: maas-advertisement
+  namespace: metallb-system
+spec:
+  ipAddressPools: [maas-pool]

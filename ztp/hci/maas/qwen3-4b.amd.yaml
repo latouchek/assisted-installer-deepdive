@@ -1,0 +1,33 @@
+# qwen3-4b on the Radeon RX 6900 XT: publish.sh takes this service instead of the one of qwen3-4b.yaml when only an AMD card is there. Same model, same name,
+# same subscriptions, so the same keys. The image is ours (ztp/hci/vllm-amd): the one of Red Hat does not compute on this chip.
+# Two settings make the speed (2 -> 110 tokens/s for one user, docs/19-card-swap.md): --linear-backend=exllama for the 4-bit layers, TunableOp for the head.
+apiVersion: serving.kserve.io/v1alpha2
+kind: LLMInferenceService
+metadata:
+  name: qwen3-4b
+  namespace: gpu-models
+  annotations:
+    openshift.io/display-name: Qwen3 4B Instruct
+    openshift.io/description: RedHatAI/Qwen3-4B-Instruct-2507-quantized.w4a16 at abb4f892bae5, vLLM of the lab on AMD, published by Models-as-a-Service
+    opendatahub.io/model-type: generative
+    security.opendatahub.io/enable-auth: "true"
+  labels: {opendatahub.io/dashboard: "true", opendatahub.io/genai-asset: "true"}
+spec:
+  model:
+    name: qwen3-4b
+    uri: hf://RedHatAI/Qwen3-4B-Instruct-2507-quantized.w4a16:abb4f892bae507ec508a8caf45a3b0f64b7c473f
+  replicas: 1
+  rolloutStrategy: {maxSurge: 0, maxUnavailable: 1}
+  router:
+    route: {}
+    gateway: {refs: [{name: maas-default-gateway, namespace: openshift-ingress}]}
+  template:
+    containers:
+      - name: main
+        image: image-registry.openshift-image-registry.svc:5000/gpu-models/vllm-amd:0.26.0-gfx1030
+        imagePullPolicy: Always      # the tag is built again when the recipe changes
+        env:
+          - {name: VLLM_ADDITIONAL_ARGS, value: "--dtype=float16 --linear-backend=exllama --safetensors-load-strategy=prefetch --max-model-len=16384 --max-num-seqs=32 --gpu-memory-utilization=0.92 --enable-auto-tool-choice --tool-call-parser=hermes"}
+        resources:
+          requests: {cpu: "1", memory: 6Gi, amd.com/gpu: "1"}
+          limits: {cpu: "4", memory: 16Gi, amd.com/gpu: "1"}

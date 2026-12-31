@@ -1,0 +1,28 @@
+- name: libvirt, now and at each boot
+  ansible.builtin.systemd_service: {name: libvirtd, enabled: true, state: started}
+- name: Folder of the VMs
+  ansible.builtin.file: {path: "{{ pool_path }}", state: directory, owner: root, group: root, mode: "0711"}
+# terraform gives the disks as volumes of the pool, and the profile that libvirt writes for each VM forgets those: "Permission denied" at the start.
+# The rest of the protection stays. Fedora has no AppArmor and does not need it
+- name: Folder of the local rules of AppArmor
+  ansible.builtin.file: {path: /etc/apparmor.d/local/abstractions, state: directory, mode: "0755"}
+- name: The VMs may open the files of the pool
+  ansible.builtin.copy:
+    dest: /etc/apparmor.d/local/abstractions/libvirt-qemu
+    mode: "0644"
+    content: |
+      # ansible/hci-host.yml
+      "{{ pool_path }}/*.qcow2" rwk,
+      "{{ pool_path }}/*.iso" rk,
+- name: Pool "images"
+  community.libvirt.virt_pool: {command: define, name: images, xml: "<pool type='dir'><name>images</name><target><path>{{ pool_path }}</path></target></pool>"}
+- name: Pool started
+  community.libvirt.virt_pool: {name: images, state: active}
+- name: Pool at each boot
+  community.libvirt.virt_pool: {name: images, autostart: true}
+- name: Network "lab-net", the bridge of the LAN
+  community.libvirt.virt_net: {command: define, name: lab-net, xml: "<network><name>lab-net</name><forward mode='bridge'/><bridge name='{{ lan_bridge }}'/></network>"}
+- name: Network started
+  community.libvirt.virt_net: {name: lab-net, state: active}
+- name: Network at each boot
+  community.libvirt.virt_net: {name: lab-net, autostart: true}

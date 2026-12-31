@@ -1,0 +1,16 @@
+# Names of the lab (ansible/hci-host.yml). Everything else: the router
+listen-address=127.0.0.1
+listen-address={{ lan_address.split('/')[0] }}
+bind-dynamic
+no-resolv
+server={{ lan_gateway }}
+domain={{ lab_domain }}
+{% for c in dns_clusters %}
+host-record=api.{{ c.name }}.{{ lab_domain }},{{ c.api }}
+host-record=api-int.{{ c.name }}.{{ lab_domain }},{{ c.api }}
+address=/.apps.{{ c.name }}.{{ lab_domain }}/{{ c.apps }}
+local=/{{ c.name }}.{{ lab_domain }}/
+{% for n, ip in c.nodes.items() %}
+host-record={{ n }}.{{ c.name }}.{{ lab_domain }},{{ ip }}
+{% endfor %}
+{% endfor %}

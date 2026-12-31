@@ -1,7 +1,7 @@
 ---
 name: assisted-installer-lab
 description: "Deploy, check and destroy OpenShift clusters on a local KVM lab with a podman Assisted Installer and its REST API: Single Node OpenShift or a compact 3-node cluster, operators at install time or day 2, OpenShift AI with S3 object storage (ODF MCG on SNO, full ODF on the compact cluster), disconnected (air-gapped) installations from a mirror registry. Use when asked to deploy/redeploy/destroy an SNO or compact cluster, install an operator, set up OpenShift AI or S3, show or run the Assisted Installer API calls by hand, or debug an installation."
-version: 2.17.0
+version: 2.18.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -10,7 +10,7 @@ metadata:
   hermes:
     tags: [OpenShift, SNO, AssistedInstaller, KVM, libvirt, Terraform, OLM, Operators, OpenShiftAI, RHOAI, ODF, NooBaa, S3]
     category: devops
-    related_skills: [ztp-lab, local-registry]
+    related_skills: [hci-cluster, ztp-lab, local-registry]
 ---
 
 # Assisted Installer lab (KVM + Terraform + REST API)
@@ -42,6 +42,9 @@ REPO_DIR=$(cd "$(dirname "$(readlink -f <path of this SKILL.md>)")/../.." && pwd
 ```
 Run everything from `$REPO_DIR`, as root.
 
+**Today (since 2026-12-28) the hosts hold `hci-cluster`** (skill `hci-cluster`): the clusters below do not exist, there is no local registry, and the hosts have no
+memory left for them. The Assisted Installer runs on 192.168.8.80 (Ubuntu since 2026-12-30, `docs/21-host-with-ansible.md`). A cluster of this skill = ask, hci-cluster goes first.
+
 ## Lab constants (config/lab.env, config/sno.env, config/compact.env, config/compact-ai.env)
 
 | Item | Value |
@@ -51,11 +54,11 @@ Run everything from `$REPO_DIR`, as root.
 | SNO | `hub-cluster.lab.test`, VM `sno-hub` = `10.17.3.10`, 24 vCPU / ~94 GiB, 4 NICs (`ens3` lab-net, `ens4`+`ens5` = `bond2` on the trunk, `ens6` rhoso-ctlplane; single NIC: `examples/sno-1nic`), default operators `lvm,nmstate` |
 | SNO AI (`sno-ai`) | same cluster and VM as SNO, `lvm,openshift-ai`, S3 on day 2 |
 | SNO hub (`sno-hub`) | same cluster and VM as SNO, OpenShift 5.0 (`HUB_OCP_VERSION`), 16 vCPU / 48 GiB, `lvm` only: the hub of the GitOps ZTP guide (`ztp/` of this repository, skill `ztp-lab`, `docs/12-sno-hub.md`) |
-| GPU (`docs/16-gpu-passthrough.md`) | hub host 192.168.8.80 only (OCuLink dock): GeForce RTX 3070 8 GB, `0000:01:00.0` + `.1` (IOMMU group 16) on `vfio-pci`, passed to `sno-hub` (`PCI_PASSTHROUGH` in `config/local.env` -> `terraform/sno` `pci_passthrough`); NFD + NVIDIA GPU Operator v26.7.3 on the hub, driver `615.71.10-rhel10` (`manifests/gpu/`). Host: `scripts/host-pci-passthrough.sh status`. No `libvirt-guests` on that host: `virsh shutdown sno-hub` before a reboot. `gpu-vm-start.service` starts `sno-hub` (libvirt autostart disabled): with the GPU, or without it when the dock is off (the hub never waits for the GPU). Since 2026-12-26 `sno-hub` runs machine type **q35** (NICs `enp1s0`..`enp4s0`, rollback definition `/root/sno-hub-i440fx-20261226-084225.xml` on the hub host) and vdc is 250 GiB; the GPU link runs at gen 1 x4 (~0.8 GB/s), 8 GT/s (~3.3 GB/s) with the root port target capped at 8 GT/s, set at each boot by `gpu-aspm-off.service` (`PCI_PASSTHROUGH_LINK_SPEED=8`). OpenShift AI 3.6 on the hub serves `qwen3-4b` on the GPU for the spokes (ztp README part 24) |
+| GPU (`docs/16-gpu-passthrough.md`) | **until 2026-12-28**; today .80 has a Radeon RX 6900 XT and .82 an RTX 5080, both for hci-cluster. Then: hub host 192.168.8.80 only (OCuLink dock): GeForce RTX 3070 8 GB, `0000:01:00.0` + `.1` (IOMMU group 16) on `vfio-pci`, passed to `sno-hub` (`PCI_PASSTHROUGH` in `config/local.env` -> `terraform/sno` `pci_passthrough`); NFD + NVIDIA GPU Operator v26.7.3 on the hub, driver `615.71.10-rhel10` (`manifests/gpu/`). Host: `scripts/host-pci-passthrough.sh status`. Starting with the host, PCIe speed, machine type: `docs/16-gpu-passthrough.md`. OpenShift AI 3.6 on the hub serves `qwen3-4b` on the GPU for the spokes (ztp README part 24) |
 | Compact | `compact.lab.test`, API VIP `.20`, Ingress VIP `.21`, `compact-master0..2` = `.22-.24`, 3 × 8 vCPU / 24 GiB |
 | Compact AI (`compact-ai`) | same cluster and VMs as Compact, 3 × 12 vCPU / 40 GiB (memory overcommit on this host), `odf` (+ `lso`), OpenShift AI on day 2, no CNV |
-| Disconnected lab (`docs/14-disconnected.md`) | On when `MIRROR_RESOURCES_DIR` is set in `config/local.env` (hub host 192.168.8.80 today): Quay `registry.lab.test:8443/mirror`, RHCOS ISOs `http://images.lab.test`, Gitea `http://git.lab.test:3000`, CA `/opt/airgap/ca/lab-ca.pem`, credentials `/opt/airgap/auth.json` (= `PULL_SECRET_FILE`), oc-mirror resources `/opt/airgap/cluster-resources/{hub,spoke}`. The VMs reach the LAN only (`airgap/airgap-boundary.sh status`): only mirrored releases install (`skopeo list-tags docker://registry.lab.test:8443/mirror/openshift/release-images`) |
-| Credentials | `$REPO_DIR/kube/config-<cluster>`, `$REPO_DIR/credentials/pwd-<cluster>` (never print the password). The same folders hold the credentials of the spoke clusters that the hub installs with GitOps ZTP (`kube/config-spoke03`...), written by `scripts/spoke-credentials.sh` of `ztp/`sitory (skill `ztp-lab`). `destroy-cluster.sh` only removes the files of its own cluster; the files of a spoke go with `ztp/scripts/spoke-credentials.sh <spoke> --remove` |
+| Disconnected lab (`docs/14-disconnected.md`) | On when `MIRROR_RESOURCES_DIR` is set in `config/local.env` (hub host 192.168.8.80 until 2026-12-30: not installed again since): Quay `registry.lab.test:8443/mirror`, RHCOS ISOs `http://images.lab.test`, Gitea `http://git.lab.test:3000`, CA `/opt/airgap/ca/lab-ca.pem`, credentials `/opt/airgap/auth.json` (= `PULL_SECRET_FILE`), oc-mirror resources `/opt/airgap/cluster-resources/{hub,spoke}`. The VMs reach the LAN only (`airgap/airgap-boundary.sh status`): only mirrored releases install (`skopeo list-tags docker://registry.lab.test:8443/mirror/openshift/release-images`) |
+| Credentials | `$REPO_DIR/kube/config-<cluster>`, `$REPO_DIR/credentials/pwd-<cluster>` (never print the password). The same folders hold the credentials of the spoke clusters that the hub installs with GitOps ZTP (`kube/config-spoke03`...), written by `ztp/scripts/spoke-credentials.sh` (skill `ztp-lab`). `destroy-cluster.sh` only removes the files of its own cluster; the files of a spoke go with `ztp/scripts/spoke-credentials.sh <spoke> --remove` |
 
 The host cannot run the SNO and the compact cluster at the same time (RAM). `compact` and `compact-ai` are
 the same VMs: one or the other.
@@ -73,7 +76,11 @@ scripts/detached.sh --status deploy.log                   # every 1-2 min: 3 run
 
 ```mermaid
 flowchart TD
-  A{Task} -->|spokes, ZTP, OpenShift AI on a spoke| Z[Skill ztp-lab]
+  A0[Task] --> E{kube/config-hci-cluster there?}
+  E -->|yes, and the task is about it| HC[Skill hci-cluster]
+  E -->|yes, and another cluster is asked| AQ[Ask: hci-cluster must be destroyed first] --> A
+  E -->|no| A
+  A{Which task} -->|spokes, ZTP, OpenShift AI on a spoke| Z[Skill ztp-lab]
   A -->|the whole lab: hub and spokes| W[ztp/scripts/build-next.sh, skill ztp-lab 0b]
   A -->|state of the lab| L[ztp/scripts/lab-health.sh, then scripts/status.sh]
   A -->|deploy| P[0: scripts/preflight.sh]
@@ -81,7 +88,7 @@ flowchart TD
   P -->|0 KO| D[2: one scripts/deploy-*.sh, detached] --> C[3: scripts/status.sh]
   C -->|problem left| Y[scripts/day2.sh, or docs/troubleshooting.md] --> C
   A -->|operator| O[4: scripts/install-operator.sh]
-  A -->|destroy| X[6: --dry-run, show, agreement, then -y]
+  A -->|destroy| X[6: loop below]
   A -->|GPU| G[9: scripts/host-pci-passthrough.sh]
 ```
 
@@ -161,6 +168,16 @@ Available/!Progressing/!Degraded, no pod outside Running/Completed (old `install
 ODF (`compact-ai`): StorageCluster `Ready`, Ceph `HEALTH_OK`, profile `lean`.
 
 ### 4. Operators (`docs/04-operators.md`)
+
+```mermaid
+flowchart LR
+  N[Name of the package: packagemanifests] --> C[ztp/scripts/catalog-channels.sh version] -->|not in this version| X[Say so, stop]
+  C -->|a channel| D[install-operator.sh --dry-run, show] --> I[install-operator.sh] --> S{CSV Succeeded?}
+  S -->|yes| O[status.sh]
+  S -->|no, 10 min| L[Events, InstallPlan, room on the nodes] -->|cause corrected, 2 times at most| I
+```
+On hci-cluster the operators come from Argo CD: `ztp/hci/`, on a branch.
+
 - **Before the installation**, operator known to the Assisted Installer (`curl -s $API/supported-operators`):
   `olm_operators` at creation, or `PATCH /v2/clusters/{id}` with the **complete** list (it replaces it).
 - **Before the installation**, any other operator: Namespace + OperatorGroup + Subscription as a manifest (`EXTRA_MANIFESTS`).
@@ -175,6 +192,15 @@ With a full ODF (`compact-ai`) it uses its MCG; otherwise ODF MCG standalone on 
 + S3 connection in the RHOAI dashboard, PUT/GET/DELETE test. Needs ODF or LVM Storage. Do not use MinIO.
 
 ### 6. Destroy
+
+```mermaid
+flowchart LR
+  D[destroy-cluster.sh name --dry-run] --> S[Show the list] -->|no| Z[Stop]
+  S -->|yes| Y[the same with -y] --> C[--dry-run again: nothing left] -->|something left| Y
+  C -->|empty| B[backup-control-host.sh]
+```
+Second round with something left: stop, say what.
+
 `scripts/destroy-cluster.sh <sno|sno-ai|compact|compact-ai> --dry-run` (show), then `-y`. VMs + disks, cluster and
 infra-env in the Assisted Installer, ISO, kubeconfig, password. The Assisted Installer pod stays.
 
@@ -213,19 +239,10 @@ Delete temporary JSON files that contain the pull secret.
 - Cluster: `scripts/hub-gpu.sh` (`KUBECONFIG` = any cluster) finds the maker of each card and installs its operator: NVIDIA
   `nvidia.com/gpu`, AMD `amd.com/gpu`; `--check` only looks. A card was changed: graph in `docs/16-gpu-passthrough.md`.
 
-## Rules
-- Ask for confirmation before any destruction, or before editing host files, unless the user explicitly asked for it.
-- Never print or commit the pull secret, kubeconfig, kubeadmin password or S3 keys.
-- Report results with numbers (versions, statuses, durations) and failures as they are.
-- **Separate what you verified from what you assume.** Only state as fact what you checked with a command in
-  this run (cite it). Label the rest *assumed* / *not verified*. Never call an error "known" or
-  "non-blocking" unless `docs/` says so or you checked its impact.
+## Rules (besides the hard rules above)
 - A pod in `CrashLoopBackOff` or a CR that is not `Ready` is a problem to report, even if a script exited with 0.
   ClusterVersion `Available=False` or a Degraded ClusterOperator is never "known" by default: look it up in
   `docs/troubleshooting.md`, else diagnose it and report it as open.
-- **Never edit the `status` of a resource** (ClusterVersion history, ClusterOperator, CSV...) and never forge
-  timestamps to make a check or an operator pass: it hides the cause and leaves the cluster lying about its
-  state. Fix the cause (`docs/troubleshooting.md`, `scripts/day2.sh`), or stop and report.
 - Do not patch or restart cluster components outside the documented fixes without asking first.
 - Disconnected lab: never turn the boundary off, delete images of the mirror registry or remove `/opt/airgap` without
   the user asking. A pull error is a missing image or mirror setting to report (`docs/14-disconnected.md`,

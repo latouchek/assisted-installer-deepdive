@@ -1,0 +1,8 @@
+# Authorino (who are you) and Limitador (how many tokens). Its operator takes the Service over and drops the annotation: run.sh writes it again
+apiVersion: kuadrant.io/v1beta1
+kind: Kuadrant
+metadata:
+  name: kuadrant
+  namespace: kuadrant-system
+spec:
+  observability: {enable: true}

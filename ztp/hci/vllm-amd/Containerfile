@@ -1,0 +1,37 @@
+# vLLM for a Radeon RX 6900 XT (gfx1030): the image of Red Hat is not built for this chip (docs/19-card-swap.md).
+# Official parts only, each one pinned: the tools of AMD, PyTorch of pytorch.org, the source of vLLM, unchanged. Built by build.sh.
+FROM docker.io/rocm/dev-ubuntu-24.04@sha256:92f309c51b52cef8762867848f1529dee821624f23cd5df38455e819538f762f AS build
+ARG VLLM_COMMIT=568afb3a13806beb53bb2e6bd518269357b237c0
+ARG GFX=gfx1030
+ARG JOBS=8
+ENV DEBIAN_FRONTEND=noninteractive PATH=/opt/venv/bin:/opt/rocm/llvm/bin:/opt/rocm/bin:/usr/sbin:/usr/bin:/sbin:/bin ROCM_PATH=/opt/rocm PIP_NO_CACHE_DIR=1
+RUN apt-get update -q && apt-get install -qy --no-install-recommends git curl ca-certificates build-essential python3-venv python3-dev libnuma-dev pkg-config libfmt-dev libmsgpack-dev libsqlite3-dev \
+ && python3 -m venv /opt/venv && pip install -q --upgrade pip
+# 6 GB in one file: resumed after a cut, and checked
+RUN f=/tmp/torch-2.11.0+rocm7.2-cp312-cp312-manylinux_2_28_x86_64.whl; for i in 1 2 3 4 5 6 7 8; do curl -fsSL -C - -o $f https://download-r2.pytorch.org/whl/rocm7.2/torch-2.11.0%2Brocm7.2-cp312-cp312-manylinux_2_28_x86_64.whl && break; sleep 5; done; echo "8f02a36213288ab5921e277e13f5954cc62afe7cfa899b79d739d4ef2be6510b  $f" | sha256sum -c - \
+ && pip install -q --index-url https://download.pytorch.org/whl/rocm7.2 --extra-index-url https://pypi.org/simple $f torchvision==0.26.0+rocm7.2 torchaudio==2.11.0 && rm $f
+RUN git init -q /vllm && cd /vllm && git fetch -q --depth 1 https://github.com/vllm-project/vllm.git tag v0.26.0 && git checkout -q v0.26.0 && test "$(git rev-parse HEAD)" = "$VLLM_COMMIT" \
+ && python use_existing_torch.py && pip install -q -r requirements/rocm.txt "cmake>=3.26.1,<4" ninja wheel jinja2
+RUN cd /vllm && VLLM_TARGET_DEVICE=rocm PYTORCH_ROCM_ARCH=$GFX MAX_JOBS=$JOBS CMAKE_BUILD_PARALLEL_LEVEL=$JOBS pip install --no-build-isolation --no-deps .
+# vLLM recognizes an AMD card with amdsmi only ("Failed to infer device type" without it); its library goes next to it, the final image has no ROCm
+RUN pip install -q /opt/rocm/share/amd_smi && cp -L /opt/rocm/lib/libamd_smi.so /opt/venv/lib/python3.12/site-packages/amdsmi/
+# Triton 3.6.0, the version of the official AMD build: a dependency brings the last one of PyPI over it, which no longer knows gfx1030 ("unsupported target")
+RUN pip uninstall -qy triton triton-rocm && pip install -q --no-deps --index-url https://download.pytorch.org/whl/rocm7.2 triton-rocm==3.6.0
+# The libraries of PyTorch hold the programs of 14 chips, one set of files for each: those of the others are removed
+RUN cd /opt/venv/lib/python3.12/site-packages && du -sh torch \
+ && find torch -type f -regextype posix-extended -regex '.*gfx[0-9a-f]+.*' ! -name "*$GFX*" -delete && du -sh torch \
+ && mkdir -p /opt/lld && cp -L /opt/rocm/llvm/bin/ld.lld /opt/lld/ && find /opt/venv -name __pycache__ -prune -exec rm -rf {} +
+
+FROM docker.io/library/ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends python3 python3-dev gcc libc6-dev libnuma1 libelf1t64 libdrm2 libdrm-amdgpu1 libfmt9 libmsgpackc2 libsqlite3-0 libgomp1 ca-certificates curl jq \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /opt/venv /opt/venv
+COPY --from=build /opt/lld/ld.lld /opt/rocm/llvm/bin/ld.lld
+# The table of tune.py: the fastest routine of rocBLAS for each product (PyTorch adds the number of the card, 0, to the name)
+COPY tunableop-gfx1030.csv /opt/tunableop/r0.csv
+ENV PYTORCH_TUNABLEOP_ENABLED=1 PYTORCH_TUNABLEOP_TUNING=0 PYTORCH_TUNABLEOP_HIPBLASLT_ENABLED=0 PYTORCH_TUNABLEOP_FILENAME=/opt/tunableop/r.csv
+# HOME: OpenShift gives a user number that has no folder
+ENV PATH=/opt/venv/bin:/usr/sbin:/usr/bin:/sbin:/bin LD_LIBRARY_PATH=/opt/venv/lib/python3.12/site-packages/torch/lib HOME=/tmp VLLM_NO_USAGE_STATS=1 TOKENIZERS_PARALLELISM=false
+USER 1001
+ENTRYPOINT ["vllm"]
+CMD ["--help"]

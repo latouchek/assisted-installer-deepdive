@@ -7,6 +7,10 @@
 #        scripts/hci-day2.sh gpu          operator of each card found, NVIDIA or AMD (scripts/hub-gpu.sh)
 #        scripts/hci-day2.sh models       bucket, copy of the model, qwen3-14b and qwen3-4b each on its card
 #        scripts/hci-day2.sh workspaces   one per user, once OpenShift AI and the registry are ready
+#        scripts/hci-day2.sh troubleshooter   the assistant that diagnoses this cluster, without ACM (both models first)
+#        scripts/hci-day2.sh rag          chat on the guides of the lab, answers by a model of gpu-models (ztp/hci/rag)
+#        scripts/hci-day2.sh serving      a model of Hugging Face served from three sources by a pipeline, tested, then removed: node 0 is full (FREE=no keeps it)
+#        scripts/hci-day2.sh maas         optional: Models-as-a-Service, keys and token limits (ztp/hci/maas/run.sh; --check, --test, --remove there)
 # Variables: CREDS_DIR (/opt/assisted-installer-deepdive), REVISION (main)
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
@@ -15,6 +19,8 @@ export KUBECONFIG=$CREDS/kube/config-$C
 log() { printf '%s %s\n' "$(date +%T)" "$*"; }; die() { log "KO: $*" >&2; exit 1; }
 until_ok() { local what=$1 end=$((SECONDS + $2)); shift 2; until "$@" >/dev/null 2>&1; do [ $SECONDS -lt $end ] || die "$what: not in time"; sleep 10; done; log "OK: $what"; }
 [ -s "$KUBECONFIG" ] && oc --request-timeout=15s get nodes >/dev/null || die "$C does not answer ($KUBECONFIG)"
+# One stage at a time: on 2026-12-28 two at once filled the disk of node 0, etcd took 1 s per write and 20 controllers restarted
+exec 9> /var/lock/hci-day2.lock; flock -n 9 || die "another stage of hci-day2.sh is running: wait for its end"
 dsc() { [ "$(oc get datasciencecluster default-dsc -o jsonpath='{.status.phase}')" = Ready ]; }
 rev() { sed -E "s|(targetRevision\|revision): main|\1: $REV|"; }
 case ${1:-} in
@@ -49,13 +55,29 @@ case ${1:-} in
     until_ok "CA known by the project" 120 oc -n gpu-models get configmap odh-trusted-ca-bundle
     oc -n gpu-models get job copy-qwen3-14b-to-s3 -o jsonpath='{.status.succeeded}' 2>/dev/null | grep -q 1 || { oc -n gpu-models delete job copy-qwen3-14b-to-s3 --ignore-not-found; oc -n gpu-models apply -f ztp/demos/spoke-gpu-model/copy-to-s3.yaml; }
     until_ok "copy of qwen3-14b to the bucket (else: oc -n gpu-models logs job/copy-qwen3-14b-to-s3)" 2400 oc -n gpu-models wait job/copy-qwen3-14b-to-s3 --for=condition=Complete --timeout=5s
-    oc kustomize --load-restrictor LoadRestrictionsNone ztp/hci/models | oc apply -f -
-    for m in qwen3-14b qwen3-4b; do until_ok "model $m" 1500 oc -n gpu-models wait inferenceservice/$m --for=condition=Ready --timeout=5s; done ;;
+    # published by Models-as-a-Service (ztp/hci/maas/publish.sh): the same card, never both
+    pub=$(oc -n gpu-models get llminferenceservice -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || true)
+    oc kustomize --load-restrictor LoadRestrictionsNone ztp/hci/models | PUB=$pub python3 -c '
+import os, re, sys
+pub = os.environ["PUB"].split()
+print("\n---\n".join(d for d in re.split(r"^---$", sys.stdin.read(), flags=re.M) if not (re.search(r"^kind: InferenceService$", d, re.M) and any(re.search(rf"^  name: {m}$", d, re.M) for m in pub))))' | oc apply -f -
+    for m in qwen3-14b qwen3-4b; do case " $pub " in *" $m "*) log "$m: published by Models-as-a-Service, left as it is"; continue ;; esac; until_ok "model $m" 1500 oc -n gpu-models wait inferenceservice/$m --for=condition=Ready --timeout=5s; done ;;
   workspaces)
     dsc || die "OpenShift AI is not Ready: scripts/hci-day2.sh gitops first"
     [ "$(oc get configs.imageregistry cluster -o jsonpath='{.status.readyReplicas}')" -ge 1 ] || die "no internal registry: scripts/day2.sh hci-cluster"
     rev < ztp/hci/apps/waas.yaml | oc apply -f -
     n=$(ls ztp/waas/users/*.yaml | wc -l); wb() { [ "$(oc get pods -A -o json | jq '[.items[] | select(.metadata.namespace | startswith("ws-")) | select(.metadata.name == "workbench-0" and all(.status.containerStatuses[]?; .ready) and .status.phase == "Running")] | length')" -ge "$n" ]; }
     until_ok "$n workbenches running" 1500 wb ;;
-  *) sed -n '5,10p' "$0"; exit 2 ;;
+  troubleshooter)
+    dsc || die "OpenShift AI is not Ready: scripts/hci-day2.sh gitops first"
+    CREDS_ROOT=$CREDS ztp/demos/hub-troubleshooter/run-single.sh $C ;;
+  rag|serving)
+    dsc || die "OpenShift AI is not Ready: scripts/hci-day2.sh gitops first"
+    [ "$(oc get configs.imageregistry cluster -o jsonpath='{.status.readyReplicas}')" -ge 1 ] || die "no internal registry: scripts/day2.sh hci-cluster"
+    if [ "$1" = rag ]; then CREDS_DIR=$CREDS ztp/hci/rag/run.sh $C; else FREE=${FREE:-yes} CREDS_DIR=$CREDS ztp/demos/model-serving/run.sh $C; fi ;;
+  maas)
+    dsc || die "OpenShift AI is not Ready: scripts/hci-day2.sh gitops first"
+    rev < ztp/hci/apps/rhoai.yaml | oc apply -f -          # the field of MaaS is not the one of Git
+    CREDS_DIR=$CREDS ztp/hci/maas/run.sh $C ;;
+  *) sed -n '5,15p' "$0"; exit 2 ;;
 esac

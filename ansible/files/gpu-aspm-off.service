@@ -1,0 +1,13 @@
+[Unit]
+Description=Turn PCIe ASPM off (and cap the link speed) on the passthrough GPU link before the VMs start
+After=systemd-udev-settle.service systemd-modules-load.service
+Before=libvirtd.service virtqemud.service libvirt-guests.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=60
+ExecStart=/usr/local/sbin/gpu-aspm-off.sh
+
+[Install]
+WantedBy=multi-user.target

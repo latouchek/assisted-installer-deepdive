@@ -1,0 +1,48 @@
+- name: Scripts of the lab
+  ansible.builtin.git: {repo: "{{ lab_repo }}", dest: "{{ lab_repo_path }}", version: main, update: true, force: false}
+- name: Settings of this host
+  ansible.builtin.copy:
+    dest: "{{ lab_repo_path }}/config/local.env"
+    mode: "0600"
+    content: |
+      # {{ inventory_hostname }} (ansible/hci-host.yml)
+      LAB_SUBNET_PREFIX={{ lan_address.split('.')[:3] | join('.') }}
+      LAB_HOST_IP={{ lan_address.split('/')[0] }}
+      GATEWAY="{{ lan_gateway }}"
+      ISO_DIR="{{ pool_path }}"
+      PCI_PASSTHROUGH_LINK_SPEED=8
+      PCI_PASSTHROUGH="{{ gpu_devices | join(' ') }}"
+      PCI_PASSTHROUGH_VM="{{ node_name }}"
+- name: Pull secret of Red Hat
+  ansible.builtin.copy: {src: "{{ pull_secret }}", dest: "{{ lab_repo_path }}/pull-secret.json", mode: "0600"}
+  no_log: true
+- name: Assisted Installer
+  when: assisted_installer
+  block:
+    - name: Does it answer?
+      ansible.builtin.uri: {url: "http://{{ lan_address.split('/')[0] }}:8090/api/assisted-install/v2/clusters"}
+      register: ai
+      failed_when: false
+    - name: Start it (downloads its images)
+      ansible.builtin.command: "{{ lab_repo_path }}/scripts/ai-pod.sh up"
+      async: 1800
+      poll: 10
+      when: ai.status | default(0) != 200
+      changed_when: true
+    - name: Start it at each boot, with the clusters it holds
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/lab-assisted-installer.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Assisted Installer of the lab
+          Wants=network-online.target
+          After=network-online.target
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/usr/bin/podman pod start assisted-installer
+          [Install]
+          WantedBy=multi-user.target
+    - name: Enable it
+      ansible.builtin.systemd_service: {name: lab-assisted-installer, enabled: true, daemon_reload: true}

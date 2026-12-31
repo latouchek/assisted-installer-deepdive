@@ -1,7 +1,7 @@
 ---
 name: local-registry
 description: "Local (mirror) registry of the OpenShift lab: state, images of a new OpenShift version, operator or model server, disk, Quay, image server, Git mirror, network boundary, and what an offline installation needs. Use when asked to fill, update, check, repair or clean the local registry, to add images to it, or when a disconnected cluster cannot pull an image."
-version: 1.0.0
+version: 1.1.0
 author: assisted-installer-deepdive
 platforms: [linux]
 prerequisites:
@@ -10,7 +10,7 @@ metadata:
   hermes:
     tags: [OpenShift, Quay, MirrorRegistry, ocMirror, Disconnected, AirGap, ImageSet, IDMS, CatalogSource]
     category: devops
-    related_skills: [assisted-installer-lab, ztp-lab]
+    related_skills: [hci-cluster, assisted-installer-lab, ztp-lab]
 ---
 
 # Local registry of the lab
@@ -18,6 +18,9 @@ metadata:
 Quay (`https://registry.lab.test:8443`), an image server for the live ISOs and a Git mirror, on one host (`AIRGAP_HOST_IP` of
 `airgap/airgap.env`), data in `/opt/airgap`. Guide: `docs/14-disconnected.md`. Installing from the registry is the job of two other
 skills: the hub `assisted-installer-lab` (procedure 8), a spoke `ztp-lab` (procedure 1b).
+
+**Today there is no local registry**: its host (192.168.8.80) was installed again on 2026-12-30 and the images are gone. hci-cluster pulls from the Internet and
+keeps its own images in the registry of the cluster. Kept: certificates, passwords, settings (`/root/backup-host80` on the control host, secret: never print).
 
 Run everything from the root of the repository. `airgap/registry-status.sh` works from any host of the lab; every other script runs
 **on the host of the registry**.
@@ -36,7 +39,10 @@ Run everything from the root of the repository. `airgap/registry-status.sh` work
 
 ```mermaid
 flowchart TD
-  A[Task] --> S[airgap/registry-status.sh]
+  A[Task] --> H{Is it for hci-cluster?}
+  H -->|yes| HC[It pulls from the Internet: read the event of the pod<br/>own image: registry of the cluster, skill hci-cluster]
+  H -->|no| S[airgap/registry-status.sh]
+  S -->|nothing answers: not installed| B[Loop 7: install it again] --> S
   S -->|KO| R[Loop 1: repair] --> S
   S -->|a mirror is running| W[Loop 3: wait]
   S -->|0 KO| Q{What is asked?}
@@ -84,6 +90,18 @@ The image sets are the files `airgap/imageset-<set>.yaml`: `hub`, `spoke` (4.22)
    version as `OK` for `ztp/siteconfig-disconnected` → PR → installation with the other skill.
 6. **Keep the lesson**: a problem not in the table of `docs/14-disconnected.md` → a check in a script if a machine can see it, else a line
    there → the graph, loop and table that changed → `skills/check-skills.sh` → same PR.
+7. **Install it again** (graph below): only if the user wants an offline lab. Hours, and hundreds of GB.
+
+### Loop 7: install the registry again
+
+```mermaid
+flowchart LR
+  A[Ask: which host, which sets, 400 GB, hours] --> D{200 GB free after it?}
+  D -->|no| X[Stop: another disk]
+  D -->|yes| C[lab-ca.sh, or the CA of the copy] --> R[setup-registry.sh] --> I[setup-images.sh] --> G[setup-gitea.sh]
+  G --> S[registry-status.sh] -->|KO, 3 rounds at most| R
+  S -->|services OK, sets empty| M[Loop 2: mirror, one set at a time]
+```
 
 ### Loop 2: mirror
 
@@ -130,7 +148,7 @@ airgap/registry-status.sh --images <set>        # about 10 s; the list is the on
 | `config/local.env` of the hub host | `MIRROR_RESOURCES_DIR`, `ZTP_MIRROR_RESOURCES_DIRS`: `/opt/airgap/cluster-resources/<set>` |
 | image server | the live ISO of the minor version |
 
-State on 2026-12-27: the lab is **connected**. These files name 4.22 for the spokes; the 5.0 images are in the registry, but **no 5.0 spoke
+State on 2026-12-27, before the registry was lost: the lab was **connected**. These files name 4.22 for the spokes; the 5.0 images were in the registry, but **no 5.0 spoke
 was ever installed from it**. Still to do for that: the catalog `redhat-operator-index-spoke:v5.0` in both CatalogSources, a second
 one for the certified catalog (GPU Operator), the Service Mesh images that the ingress operator names in its code (table of `docs/14-disconnected.md`).
 

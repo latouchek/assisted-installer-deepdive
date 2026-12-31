@@ -1,0 +1,36 @@
+# Hosts of the lab prepared by hci-host.yml. No secret here: "pull_secret" is a file of the control host.
+all:
+  children:
+    hci_hosts:
+      hosts:
+        metal-intel-music:
+          ansible_host: 192.168.8.80
+          ansible_user: root
+          host_timezone: America/Toronto
+
+          # Network: ports recognized by their MAC address. Their names change when a card or a disk is added (enp49s0 became enp46s0 on 2026-12-30)
+          lan_macs: ["84:47:09:72:ff:82", "84:47:09:72:ff:84"]
+          lan_bridge: br0
+          lan_address: 192.168.8.80/24
+          lan_gateway: 192.168.8.1
+          lan_dns: [192.168.8.1]
+
+          # Disks, by serial number. Never listed: the Lexar (Windows)
+          system_disk_serial: S6S2NS0W102830K      # Samsung 970 EVO Plus 2 TB
+          data_disk_serial: "7FE0070C167183339749" # Sabrent 1 TB, only for the files of the VMs
+          system_root_gib: 1700                    # size of / when it must be shrunk to free the second disk
+          pool_path: /var/lib/libvirt/images
+
+          # Card given to the VM: Radeon RX 6900 XT and its audio function
+          gpu_ids: ["1002:73bf", "1002:ab28"]
+          gpu_devices: ["0000:03:00.0", "0000:03:00.1"]
+
+          node_name: hci-cluster-node0             # started at each boot, with or without the card. The VM itself: terraform
+
+          assisted_installer: true
+          lab_domain: lab.test
+          lab_repo: https://github.com/latouchek/assisted-installer-deepdive.git
+          lab_repo_path: /opt/assisted-installer-deepdive
+          pull_secret: /opt/assisted-installer-deepdive/pull-secret.json   # on the control host
+          dns_clusters:
+            - {name: hci-cluster, api: 192.168.8.60, apps: 192.168.8.61, nodes: {hci-cluster-node0: 192.168.8.62, hci-cluster-node1: 192.168.8.63, hci-cluster-node2: 192.168.8.64}}

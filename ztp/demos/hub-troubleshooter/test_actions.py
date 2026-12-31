@@ -153,4 +153,126 @@ t=app.gpu_metrics(); check('the tool gives both, the one in use first',t.index("
 app.urllib.request.urlopen=o
 app.kget=lambda path,params=None,raw=False,**k: "line "+params["container"] if raw else {"spec":{"containers":[{"name":"main"}],"initContainers":[{"name":"init"}]}}
 r=app.pod_logs("t","p","guess"); check('wrong container name: the names and the log',"the containers are: main, init" in r and "line main" in r); check('init container allowed',"line init" in app.pod_logs("t","p","init"))
+# a single cluster, no ACM: another process, the mode is read at the start
+import subprocess
+T1=r"""
+import os,sys,re,json; sys.dont_write_bytecode=True; sys.path.insert(0,sys.argv[1]); import app
+def P(n,ready,ns="t",**l): return {"metadata":{"name":n,"namespace":ns,"labels":l},"spec":{"nodeName":"x-node0"},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True" if ready else "False"}],"containerStatuses":[{"name":"c","ready":ready,"state":{"running":{"startedAt":"2026-12-01T00:00:00Z"}}}]}}
+asked=[]
+def kget(path,params=None,**k):
+    asked.append(path)
+    if path.endswith('/cephclusters'): return {"items":[{"metadata":{"name":"c","namespace":"openshift-storage"},"status":{"phase":"Ready","ceph":{"health":app.H,"details":{"OSD_DOWN":{"severity":"HEALTH_WARN","message":"1 osds down"}},"capacity":{"bytesUsed":1,"bytesTotal":4}}}}]}
+    if path.endswith('/persistentvolumeclaims'): return {"items":[{"metadata":{"name":"v","namespace":"t"},"status":{"phase":"Pending"}}]}
+    if 'noobaa' in str(params): return {"items":[P("c0",app.S3),P("c1",False)]}
+    if path.endswith('openshift-storage/pods'): return {"items":[{"metadata":{},"spec":{"nodeName":"n1"},"status":{"phase":"Pending"}}]}
+    return {"items":[]} if not path.endswith('/cluster') else {"status":{}}
+app.kget=kget; names=[t["function"]["name"] for t in app.TOOLS]; everything=json.dumps(app.TOOLS+app.ACTION_TOOLS)+app.system_prompt()+app.CHECK_PROMPT+app.PAGE
+assert 'storage_status' in names and not {'fleet','acm_status'}&set(names)|{'fleet','acm_status'}&set(app.FUNCS), 'tools'
+assert not re.search(r'spoke|fleet|managed cluster|the hub', everything), re.search(r'.{60}(spoke|fleet|managed cluster|the hub).{40}', everything)
+assert all('cluster' not in t["function"]["parameters"]["properties"] for t in app.TOOLS+app.ACTION_TOOLS), 'cluster argument'
+app.S3=False; app.H='HEALTH_WARN'; t=app.run_tool('storage_status',{}); assert 'OSD_DOWN' in t and 'PROBLEM' in t and 'n1 NOT READY' in t and 't/v Pending' in t and '0 of 2 serves  <-- PROBLEM' in t, t
+app.S3=True
+app.H='HEALTH_OK'; t=app.run_tool('storage_status',{}); assert 'PROBLEM' not in t and 'muted' in t, t
+E=lambda n:{"type":"Warning","reason":"Unhealthy","lastTimestamp":app.datetime.datetime.now(app.datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),"involvedObject":{"kind":"Pod","namespace":"t","name":n},"message":"probe"}
+def ev(path,params=None,**k): return {"items":[E("ok"),E("ko"),E("gone")] if path.endswith("events") else [P("ok",True),P("ko",False)]}
+def ev2(path,params=None,**k):
+    if '/nodes/' in path: return {"status":{"conditions":[{"type":"Ready","status":"True"}]}}
+    old=dict(E("h")); old["involvedObject"]={"kind":"HorizontalPodAutoscaler","namespace":"t","name":"old"}; old["lastTimestamp"]=(app.datetime.datetime.now(app.datetime.timezone.utc)-app.datetime.timedelta(minutes=9)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    new=dict(E("h")); new["involvedObject"]={"kind":"HorizontalPodAutoscaler","namespace":"t","name":"new"}; nd=dict(E("n")); nd["involvedObject"]={"kind":"Node","name":"n"}
+    return {"items":[nd,new,old] if path.endswith("events") else []}
+app.kget=ev2; t=app.warning_events(current_only=True); assert '/new ' in t and '/old ' not in t and 'Node/n ' not in t and '2 older' in t, t
+app.kget=ev; t=app.warning_events(); assert '[now: works]' in t and '[now: gone]' in t and '[now: PROBLEM' in t, t
+t=app.warning_events(current_only=True); assert 't/Pod/ko' in t and 't/Pod/ok' not in t and '2 older' in t, t
+assert app.pod_problem(P("noobaa-core-1",False,"openshift-storage")) is None and app.pod_problem(P("noobaa-core-1",False))
+def nodes(ceph,ready=3):
+    N=[{"metadata":{"name":f"x-node{i}"},"status":{"conditions":[{"type":"Ready","status":"True" if i<ready else "False"}]}} for i in range(3)]
+    def g(path,params=None,**k):
+        if path.endswith('/nodes'): return {"items":N}
+        if path.endswith('openshift-etcd/pods'): return {"items":[P(f"etcd{i}",True) for i in range(3)]}
+        if path.endswith('cephclusters'): return {"items":[{"status":{"ceph":{"health":ceph}}}]}
+        if path.endswith('/pods'): return {"items":[P("m",True,**{"serving.kserve.io/inferenceservice":"m1"})] if "node0" in params["fieldSelector"] else []}
+        return {"items":[]}
+    app.kget=g; return app.run_tool("node_stop_check",{"node":"node 0"})
+t=nodes("HEALTH_OK"); assert t.startswith("YES") and "x-node0: models m1" in t and "node1" not in t, t
+assert nodes("HEALTH_WARN").startswith("NO") and nodes("HEALTH_OK",2).startswith("NO")
+app.kget=kget; app.insights(); app.find_fixes(); assert not any('open-cluster-management' in a for a in asked), 'ACM asked'
+b={"model":"m1"}; q=[app.of_model(x,b) for x in list(app.GPU_NOW.values())]
+assert all(('exported_pod=~"m1-(predictor|kserve)-.*"' in x) != ('job="m1-metrics"' in x) for x in q), q
+assert app.run_tool('fleet',{}).startswith('Unknown') and [x for x,_ in app.HEALTH_CHECK].count('storage_status')==1
+"""
+r=subprocess.run([sys.executable,'-c',T1,os.path.dirname(os.path.abspath(app.__file__))],env=dict(os.environ,SINGLE_CLUSTER='true',HUB_NAME='one'),capture_output=True,text=True)
+check('single cluster: no ACM, no spoke, storage, one GPU per model '+r.stderr[-600:],r.returncode==0)
+# a single cluster: the tokens, the resources, the applications (deploy, scale, delete), the API simulated
+T2=r"""
+import os,sys,re,json,io,urllib.error; sys.dont_write_bytecode=True; sys.path.insert(0,sys.argv[1]); import app
+from contextlib import redirect_stdout
+real,late=app.time.time,[0]; app.time.time=lambda: real()+late[0]; app.time.sleep=lambda s: late.__setitem__(0,late[0]+s)   # a clock that does not wait
+S={}; W=[]; ready=True
+def nf(p): raise urllib.error.HTTPError(p,404,'nf',{},io.BytesIO(b''))
+QUOTA={"status":{"hard":{"requests.cpu":"2","pods":"15"},"used":{"requests.cpu":"1500m","pods":"1"}}}
+def kget(path,params=None,raw=False,**k):
+    if path.endswith('/resourcequotas'): return {"items":[QUOTA]}
+    if path.endswith('/pods'):
+        n=params["labelSelector"][4:]; d=S.get(app.app_path("Deployment",n))
+        return {"items":[{"metadata":{"name":f"{n}-{i}","namespace":"apps"},"spec":{"nodeName":"n1"},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True" if ready else "False"}]}} for i in range(d["spec"]["replicas"] if d else 0)]}
+    if path in S: return S[path]
+    if any(path==app.app_path(k) for k,_ in app.APP_PATHS): return {"items":[v for x,v in S.items() if x.startswith(path+"/")]}
+    if path.endswith('/events'): return {"items":[]}
+    if path.endswith('/log'): return ""
+    nf(path)
+def kwrite(m,path,body=None,ctype='',timeout=0):
+    W.append((m,path))
+    if m=="POST":
+        if app.FAIL in path: raise urllib.error.HTTPError(path,403,'no',{},io.BytesIO(b'no'))
+        o=json.loads(json.dumps(body)); o["metadata"]["uid"]="u%d"%len(W); o["spec"]=dict(o.get("spec") or {},host="x.test"); S[path+"/"+o["metadata"]["name"]]=o
+    elif m=="PATCH": S[path]["spec"].update(body["spec"])
+    elif path in S: del S[path]
+    else: nf(path)
+app.FAIL='-none-'; app.kget,app.kwrite=kget,kwrite
+class R(io.BytesIO): status=200
+app.urllib.request.urlopen=lambda *a,**k: R(b'')
+app.CTX.user,app.CTX.conv,app.CTX.offers,ev='alice','c1',[],[]; app.CTX.emit=ev.append
+def P(**a): app.CTX.offers=[]; return app.run_tool('propose_app',a)
+def no(what,**a):
+    t=P(**a); assert t.startswith('Refused') and what in t, (what,t)
+def go(ok=True):
+    e=[]; pid=ev[-1]["proposal"]["id"]
+    with redirect_stdout(io.StringIO()): app.run_action(pid,'alice',e.append)
+    assert e[-1]["ok"]==ok, e; return e[-1]["summary"]
+no('full image',operation='deploy',name='x',image='foo'); no('port',operation='deploy',name='x',image='quay.io/a/b:1'); no('port',operation='deploy',name='x',image='quay.io/a/b:1',port=80)
+no('small letters',operation='deploy',name='../x',image='nginx'); no('no application',operation='delete',name='x'); no('no password',operation='deploy',name='x',image='nginx',env='DB_PASSWORD=hunter2')
+no('quota',operation='deploy',name='x',image='nginx',size='large',replicas=2); no('one replica',operation='deploy',name='x',image='redis',storage_gib=1,replicas=2); no('not HTTP',operation='deploy',name='x',image='redis',public=True)
+no('only, not in default',operation='deploy',name='x',image='nginx',namespace='default'); no('no password',operation='deploy',name='x',image='grafana/grafana',env='GF_SECURITY_ADMIN_PASSWORD=a'); no('full image',operation='deploy',name='x',image='foo/bar:1'); no('operation',operation='exec',name='x'); assert not W and not ev
+assert 'NOT done yet' in P(operation='deploy',name='web',image='nginx',port=80,env={'A':'1'}) and ev[-1]['proposal']['commands'][3].startswith('port       8080') and not W
+assert 'rate(' in app.run_tool('metrics_query',{'query':'sum(a_bytes_total)'})
+t=go(); assert 'https://x.test answers' in t and [p.split('/')[-1] for m,p in W]==['deployments','services','routes'], (t,W)
+d=S[app.app_path('Deployment','web')]; sp=d["spec"]["template"]["spec"]; assert sp["automountServiceAccountToken"] is False and sp["securityContext"]["runAsNonRoot"] and d["metadata"]["labels"]["app.kubernetes.io/managed-by"]=='hub-troubleshooter'
+no('exists already',operation='deploy',name='web',image='nginx'); assert 'web: ' in app.run_tool('apps',{}) and 'https://x.test' in app.run_tool('apps',{})
+P(operation='scale',name='web',replicas=3); go(); assert S[app.app_path('Deployment','web')]["spec"]["replicas"]==3; no('replicas',operation='scale',name='web',replicas=9)
+P(operation='delete',name='web'); S[app.app_path('Deployment','web')]["metadata"]["uid"]='other'; n=len(W); assert 'replaced' in go(False) and len(W)==n
+P(operation='delete',name='web'); go(); assert not S, S
+P(operation='deploy',name='db',image='postgresql',storage_gib=2); card=json.dumps(ev[-1]); t=go(); sec=S[app.app_path('Secret','db')]["stringData"]["POSTGRESQL_PASSWORD"]
+assert len(sec)>20 and sec not in card+t+json.dumps(S[app.app_path('Deployment','db')]) and app.app_path('Route','db') not in S and 'db:5432' in t
+no('one pod only',operation='scale',name='db',replicas=2); P(operation='delete',name='db'); assert 'DATA IS DELETED' in ev[-1]["proposal"]["effect"]; go(); assert not S
+app.FAIL='services'; P(operation='deploy',name='half',image='nginx'); go(False); assert not S, S
+app.FAIL='-none-'; ready=False; P(operation='deploy',name='slow',image='nginx'); t=go(False); assert 'NOT ready' in t and S
+S[app.app_path('Deployment','other')]={"metadata":{"name":"other","uid":"o","labels":{}},"spec":{}}; no('not deployed by',operation='delete',name='other')
+assert 'not readable' in app.run_tool('resource',{'kind':'secrets'}) and 'Unknown kind' in app.run_tool('resource',{'kind':'foo'}) and 'exact name' in app.run_tool('resource',{'kind':'pod','name':'../../secrets'})
+m=app.masked({"env":[{"name":"DB_PASSWORD","value":"x1"},{"name":"A","value":"b"}],"managedFields":1}); assert 'x1' not in str(m) and 'b' in str(m) and 'managedFields' not in m
+for k in app.KINDS: assert '/@/' in app.KINDS[k] or k in ('node','namespace','persistentvolume','storageclass','clusterversion','clusteroperator'), k
+S.clear(); S['/apis/storage.k8s.io/v1/storageclasses/fast']={"metadata":{"name":"fast"}}; assert all('fast' in app.run_tool('resource',{'kind':x,'name':'fast'}) for x in ('storageclass','storageclasses','sc'))
+app.count_tokens('m1',{"prompt_tokens":1000,"completion_tokens":50}); app.count_tokens('m1',{"prompt_tokens":2000,"completion_tokens":10}); app.CTX.conv='c2'; app.count_tokens('m1',{"prompt_tokens":5,"completion_tokens":5}); app.CTX.conv='c1'
+app.vllm_metrics=lambda b,t=5: 'vllm:prompt_tokens_total{a="b"} 7.0\nvllm:generation_tokens_total{a="b"} 3.0'
+t=app.run_tool('token_usage',{}); assert '3,060 tokens = 3,000 read + 60 written, in 2 call' in t and '3,070 tokens' in t and '7 read, 3 written' in t, t
+app.prom=lambda q,minutes=None,**k: [{"metric":{"alertname":"A","severity":"critical","pod":"p"}}] if 'ALERTS' in q else [{"metric":{"node":"n1","namespace":"t","pod":"p"},"value":[1,"2"],"values":[[1,"1"],[2,"3"]]}]
+assert app.metrics_query('x')=='namespace=t, node=n1, pod=p: 2'
+app.kget=lambda path,params=None,**k: {"items":[{"type":"Warning","reason":"ErrImagePull","message":"no pull"}]} if path.endswith('/events') else {"metadata":{"name":"p","namespace":"t"},"spec":{},"status":{"phase":"Running","conditions":[{"type":"Ready","status":app.RDY}]}}
+app.RDY='True'; x=app.run_tool('pod_details',{'namespace':'t','pod':'p'}); assert 'NOW: it works' in x and 'SOLVED' in x and 'no pull' not in x, x
+app.RDY='False'; x=app.run_tool('pod_details',{'namespace':'t','pod':'p'}); assert 'NOW' not in x and 'no pull' in x, x
+assert app.run_tool('alerts',{}).startswith('1 CRITICAL') and 'critical A x1: p' in app.run_tool('alerts',{}) and '100 %' in app.run_tool('resource_usage',{}) and 'last hour, node n1: HIGHEST CPU used 3.0' in app.run_tool('resource_usage',{}) and 'average 2' in app.run_tool('metrics_query',{'query':'x','minutes':5})
+assert all(app.APP_REQUEST_RE.search(x) for x in ('Deploy nginx','can you install redis','déploie grafana')) and not app.APP_REQUEST_RE.search('restart the pod web')
+"""
+open(T+'/tok','w').write('x')
+r=subprocess.run([sys.executable,'-c',T2,os.path.dirname(os.path.abspath(app.__file__))],env=dict(os.environ,SINGLE_CLUSTER='true',HUB_NAME='one',APPS_NAMESPACE='apps'),capture_output=True,text=True)
+check('single cluster: tokens, resources, applications '+r.stderr[-900:],r.returncode==0)
 print(n,'checks')

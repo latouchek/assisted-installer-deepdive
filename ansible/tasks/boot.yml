@@ -1,0 +1,20 @@
+- name: Script that puts this system first in the BIOS
+  ansible.builtin.copy: {src: lab-boot-first.sh, dest: /usr/local/sbin/lab-boot-first.sh, mode: "0755"}
+  register: boot1
+- name: At each start and at each stop
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/lab-boot-first.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=This system first in the boot order of the BIOS, not Windows
+      RequiresMountsFor=/boot/efi
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/local/sbin/lab-boot-first.sh
+      ExecStop=/usr/local/sbin/lab-boot-first.sh
+      [Install]
+      WantedBy=multi-user.target
+- name: Enable it
+  ansible.builtin.systemd_service: {name: lab-boot-first, enabled: true, state: "{{ 'restarted' if boot1 is changed else 'started' }}", daemon_reload: true}

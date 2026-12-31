@@ -9,12 +9,13 @@ rebuild of the lab. It was written while Hermes 1.0.0 rebuilt the lab (2026-12-2
 ```bash
 cd /opt/assisted-installer-deepdive
 scripts/hermes-lab.sh check                # 0 KO, else: scripts/hermes-lab.sh setup
-hermes -s ztp-lab                          # a conversation; -s assisted-installer-lab for a cluster without ZTP
+hermes -s hci-cluster                      # the lab since 2026-12-28; -s ztp-lab for a hub and spokes, -s assisted-installer-lab for one cluster
 ```
 
 | You want | Say, word for word |
 | --- | --- |
-| The state of the lab | "Run ztp/scripts/lab-health.sh. For each KO and WARN: its cause, its fix, alone or ask." |
+| The state of hci-cluster | "Run scripts/hci-next.sh and scripts/hci-stop-test.sh check. For each line that is not done: its cause, its fix, alone or ask." |
+| The state of the lab with a hub | "Run ztp/scripts/lab-health.sh. For each KO and WARN: its cause, its fix, alone or ask." |
 | A repair | "Bring lab-health.sh to 0 KO. Do each fix marked [alone], ask me once for the others." |
 | A new spoke, or the whole lab | "Read what this task will need, then give me one plan with everything you must ask. After my yes, go on until COMPLETE." |
 | A user | "Create the workspace of dave on spoke03, with the login. Stop before the push." |
@@ -157,18 +158,37 @@ or less freedom, change that table, not your messages.
 What the block list refuses stays refused, even after your yes: you run those commands. The approvals of Hermes also stop some commands that
 change a host (`systemctl restart`, a copy to `/etc`) in a turn that nobody watches: it then has to ask, whatever the table says.
 
-### The next one: `hci-cluster` with Hermes
+### `hci-cluster` with Hermes, from its web page
 
-[The plan](18-compact-three-hosts.md) is written, with its scripts and its skill. `scripts/hermes-lab.sh setup` links the new skill, `hermes -s hci-cluster` starts the conversation, then:
+Before: no VM left (`scripts/hci-vms.sh status`), the clone on the version to test, `scripts/hermes-lab.sh setup` at 0 KO, a **new** conversation (the skills are read at its start). Then paste:
 
 ```text
-Build hci-cluster, following docs/18-compact-three-hosts.md and its skill, without ZTP and without ACM.
-Run scripts/hci-next.sh, do what NEXT says, run it again. Finished when it says COMPLETE.
-My yes to the plan covers its section "What the yes covers", nothing else: wipe the VMs spoke03, spoke04 and sno-hub, no other one.
-Before the installation, scripts/ai-pod.sh up: the Assisted Installer must be the latest.
-One stage at a time. A long step runs with scripts/detached.sh, log in /var/log; after 15 seconds, --status.
-End each answer with the stage, what you checked, and one line WAITING: <log>, QUESTION: or COMPLETE.
+Build hci-cluster, the three-node OpenShift cluster of this lab, from nothing to COMPLETE. No ZTP, no ACM.
+
+Work in /opt/assisted-installer-deepdive: start each command with "cd /opt/assisted-installer-deepdive && ".
+First read, whole: AGENTS.md, then skills/hci-cluster/SKILL.md. Follow their graphs, loops and tables.
+
+The loop: run scripts/hci-next.sh, do what NEXT says, alone, then run scripts/hci-next.sh again. Finished only when it prints COMPLETE.
+When a command answers "started, log X": run scripts/detached.sh --wait X. STILL RUNNING is normal: run the same command again, as many times as needed.
+Do not end your turn while a stage runs. It takes about 2 hours in all.
+
+Agreed in advance: create the three VMs and the cluster, install everything the stages name, change what starts with each host (start-at-boot).
+Not agreed, ask me one question: delete a VM, a cluster, a namespace or a disk; reboot a host; change the router, the network, the registry.
+Do not stop a node: the test of docs/18, step 8, is not part of this task.
+
+Git: leave it as it is (a detached HEAD is normal). No switch, pull, commit, push or merge. If a script has a defect, do not edit it: tell me the file, the line and the error.
+A stage fails: read the end of its log, find the cause, run the same command again, twice at most. The third time, stop and tell me.
+Never print a password or the content of credentials/. Never print a whole log: tail, grep.
+
+Never stay silent. Before EACH command write one short sentence to me: what you do and why. Each time a script prints "STATUS (tell the user)", write that
+status to me before the next command, with the lines "Right now": which operator, component, model or pod, since when. Never only "still waiting". I see only what you write.
+At each stage that ends, write one line: the stage, its duration, what you checked, what comes next.
+At COMPLETE: run ztp/scripts/clean-leftover-pods.sh hci-cluster, then a table of the stages with their durations, what failed and how you fixed it, what you did
+not check, and the addresses of the console, of the troubleshooter and of the RAG chat.
+End with COMPLETE, QUESTION: or STOPPED: and the reason.
 ```
+
+It stopped in the middle, or the page was closed: "Run scripts/hci-next.sh and go on. The rules of my first message stay." Check it from another terminal: `scripts/hci-next.sh`.
 
 ## Step 5. Check what it says
 
@@ -213,6 +233,8 @@ certificate is no longer in Git, and what Hermes got wrong is now in the scripts
 | A script stops on a missing Python module | Hermes puts its own Python first in the `PATH` | `docs/troubleshooting.md` |
 | The agent starts a long script a second time | It lost the memory of the first one | `scripts/detached.sh --status <log>` before any start; `build-next.sh` says what is running |
 | It invents a procedure, or forgets a rule | The history was compressed | New session: `build-next.sh` is enough to resume |
+| 50 minutes without a word | The model writes its status in its reasoning, and the page hides it (seen on 2026-12-29: told to write it as a message, it did so once) | `/reasoning show` in the conversation, or Settings, **Show reasoning**. The exact state, without the model: `watch -n 15 scripts/hci-next.sh`, or `scripts/hci-progress.py` |
+| "This looks like a loop" while it waits (build of 2026-12-29) | `--wait` gave exit 3 while the step ran: Hermes counted failures, blocked the 6th, and went on by changing its command | Corrected: `--wait` says STILL RUNNING with exit 0 |
 | Answers cut, or errors about the length | `context_length` over the limit of the server | The value of `max_model_len` in `<server>/v1/models` |
 
 ## See also

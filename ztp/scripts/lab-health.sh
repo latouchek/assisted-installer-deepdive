@@ -12,6 +12,12 @@ set -uo pipefail
 REPO_DIR=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
 . "$REPO_DIR/scripts/lib/hosts.sh"
 KUBE_DIR=${KUBE_DIR:-$REPO_DIR/kube}
+# The hub and the spokes were removed on 2026-12-28 for hci-cluster, on the same hosts: without a hub, that cluster is the lab
+if [ ! -s "$KUBE_DIR/config-hub-cluster" ] && [ -s "$KUBE_DIR/config-hci-cluster" ]; then
+  echo "== The lab is hci-cluster (skill hci-cluster), no hub"
+  if m=$("$REPO_DIR/scripts/hci-stop-test.sh" check); then echo "  OK    $m"; echo "== Result: 0 KO"; exit 0; fi
+  sed 's/^/  KO    /' <<<"$m"; echo "  fix: scripts/hci-next.sh names the next command"; echo "== Result: $(wc -l <<<"$m") KO"; exit "$(wc -l <<<"$m")"
+fi
 VLANS=${VLANS:-20 21 22 23 24 25}
 LEASE_MAX=${LEASE_MAX:-300}
 HUB_KUBECONFIG=$KUBE_DIR/config-hub-cluster
@@ -169,6 +175,8 @@ check_cluster() {   # <name> <kubeconfig>: what is the same on the hub and on a 
     | if any($c[]; .type=="Stopped" and .status=="True") then "  INFO  model \($n) stopped"
       elif any($c[]; .type=="Ready" and .status=="True") then "  OK    model \($n)"
       else "  KO    model \($n) not ready: \([$c[] | select(.type=="PredictorReady") | .message][0] // "?" | .[0:140])" end' <<<"$r"
+  r=$(k "$cfg" get llminferenceservice -A -o json 2>/dev/null) && jq -r '.items[] | "\(.metadata.namespace)/\(.metadata.name)" as $n
+    | if any(.status.conditions[]?; .type=="Ready" and .status=="True") then "  OK    model \($n) (Models-as-a-Service)" else "  KO    model \($n) not ready (Models-as-a-Service)" end' <<<"$r"
   r=$(k "$cfg" get datasciencecluster -o jsonpath='{range .items[*]}{.metadata.name}={.status.phase}{"\n"}{end}' 2>/dev/null)
   while IFS= read -r r; do
     [ -n "$r" ] || continue

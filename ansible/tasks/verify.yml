@@ -1,0 +1,30 @@
+- name: Everything that the cluster needs from this host
+  ansible.builtin.shell: |
+    ko=0; t() { if eval "$2" >/dev/null 2>&1; then echo "OK   $1"; else echo "KO   $1"; ko=1; fi; }
+    ip={{ lan_address.split('/')[0] }}
+    t "the next boot is this system, not Windows"   "[ \$(efibootmgr | sed -n 's/^BootNext: //p') = \$(efibootmgr | sed -n 's/^BootCurrent: //p') ]"
+    t "bridge {{ lan_bridge }} has the address"     "ip -4 -o addr show {{ lan_bridge }} | grep -q ' {{ lan_address }} '"
+    t "both ports are in the bond"                  "[ \$(grep -c '^Slave Interface' /proc/net/bonding/bond0) = {{ lan_macs | length }} ] && ! grep -q 'MII Status: down' /proc/net/bonding/bond0"
+    t "ports recognized by their MAC address"       "! ls /etc/netplan/*.yaml | grep -v 60-lab.yaml"
+    t "/ is on the system disk only"                "[ \$(lsblk -nso SERIAL \$(findmnt -no SOURCE /) | sort -u | grep -c .) = 1 ]"
+    t "the VMs are on their own disk"               "lsblk -dno SERIAL \$(findmnt -no SOURCE {{ pool_path }}) | grep -q {{ data_disk_serial }}"
+    t "pool images"                                 "virsh pool-info images | grep -q 'State:.*running'"
+    t "network lab-net"                             "virsh net-info lab-net | grep -q 'Active:.*yes'"
+    t "KVM"                                         "[ -e /dev/kvm ]"
+    t "time served"                                 "systemctl is-active -q chrony"
+    for n in {{ dns_clusters | map(attribute='name') | join(' ') }}; do t "names of $n" "[ -n \"\$(dig +short +time=2 @$ip api.$n.{{ lab_domain }})\" ] && [ -n \"\$(dig +short +time=2 @$ip x.apps.$n.{{ lab_domain }})\" ]"; done
+    t "Internet names"                              "[ -n \"\$(dig +short +time=3 @$ip quay.io)\" ]"
+    t "Assisted Installer"                          "curl -sf -m 8 http://$ip:8090/api/assisted-install/v2/clusters"
+    t "AppArmor lets the VMs open the pool"         "grep -q '{{ pool_path }}' /etc/apparmor.d/local/abstractions/libvirt-qemu"
+    t "vfio-pci waits for the card"                 "grep -q vfio-pci.ids /proc/cmdline"
+    t "gpu-vm-start at each boot"                   "systemctl is-enabled -q gpu-vm-start"
+    n=$(lspci -D -n -d {{ gpu_ids[0] }} | wc -l); if [ $n = 0 ]; then echo "--   the card is not plugged"; else
+    t "the card is reserved for the VM"             "[ -e /sys/bus/pci/drivers/vfio-pci/{{ gpu_devices[0] }} ]"; fi
+    exit $ko
+  register: v
+  changed_when: false
+  failed_when: false
+  check_mode: false
+- name: Result
+  ansible.builtin.debug: {msg: "{{ v.stdout_lines }}"}
+  failed_when: v.rc != 0

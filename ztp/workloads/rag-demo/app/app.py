@@ -37,6 +37,11 @@ LLM_MODEL = os.environ.get("OPENAI_MODEL", "corpes-local")
 CONNINFO = (f"host={os.environ['DB_HOST']} dbname={os.environ['DB_NAME']} "
             f"user={os.environ['DB_USER']} password={os.environ['DB_PASSWORD']}")
 TOP_K = int(os.environ.get("TOP_K", "5"))
+# For another LLM than the shared server of the lab: hours when it is not called ("" = always available), tokens of an answer, and a text added to the
+# instructions (" /no_think" for Qwen3, whose reasoning would otherwise use up the tokens of the answer)
+QUIET_HOURS = os.environ.get("LLM_QUIET_HOURS", "23:00-06:30")
+MAX_TOKENS = int(os.environ.get("LLM_MAX_TOKENS", "700"))
+PROMPT_SUFFIX = os.environ.get("LLM_PROMPT_SUFFIX", "")
 LLM_SLOTS = threading.BoundedSemaphore(int(os.environ.get("LLM_MAX_CONCURRENT", "2")))
 PARIS = zoneinfo.ZoneInfo("Europe/Paris")
 OGX_URL = os.environ.get("OGX_URL", "http://rag-ogx-service.rag-demo.svc.cluster.local:8321").rstrip("/")
@@ -50,8 +55,11 @@ SYSTEM = ("You answer questions about an OpenShift lab (Assisted Installer, GitO
 
 
 def llm_allowed():
+    if not QUIET_HOURS:
+        return True
+    start, end = (datetime.time.fromisoformat(t) for t in QUIET_HOURS.split("-"))
     now = datetime.datetime.now(PARIS).time()
-    return not (now >= datetime.time(23, 0) or now < datetime.time(6, 30))
+    return not (start <= now < end if start <= end else now >= start or now < end)
 
 
 def retrieve(question):
@@ -214,7 +222,7 @@ def answer_ogx(question):
                           json={"query": question, "max_num_results": TOP_K}).json()
         excerpts = "\n\n".join(f"**[{i}] {(x.get('attributes') or {}).get('path', x.get('filename'))}**\n\n"
                                 f"{x['content'][0]['text'][:600]}" for i, x in enumerate(r.get("data", []), 1))
-        yield ("The LLM is not used between 23:00 and 06:30 (Paris time): it serves a research platform at night. "
+        yield (f"The LLM is not used during {QUIET_HOURS} (Paris time): it serves a research platform at night. "
                "Passages found by the vector store of OGX:\n\n" + excerpts)
         return
     if not LLM_SLOTS.acquire(timeout=30):
@@ -230,9 +238,9 @@ def answer_ogx(question):
     try:
         yield "_Searching the documentation (file_search)..._"
         with requests.post(f"{OGX_URL}/v1/responses", stream=True, timeout=300, json={
-                "model": OGX_MODEL, "input": question, "instructions": OGX_INSTRUCTIONS, "stream": True,
+                "model": OGX_MODEL, "input": question, "instructions": OGX_INSTRUCTIONS + PROMPT_SUFFIX, "stream": True,
                 "tools": [{"type": "file_search", "vector_store_ids": [store], "max_num_results": TOP_K}],
-                "max_output_tokens": 700, "temperature": 0.2, "store": False}) as r:
+                "max_output_tokens": MAX_TOKENS, "temperature": 0.2, "store": False}) as r:
             r.raise_for_status()
             for line in r.iter_lines(decode_unicode=True):
                 if not line or not line.startswith("data: "):
@@ -240,7 +248,7 @@ def answer_ogx(question):
                 event = json.loads(line[6:])
                 kind = event.get("type", "")
                 if kind == "response.output_text.delta":
-                    text += event.get("delta", "")
+                    text = (text + event.get("delta", "")).lstrip()     # Qwen3 starts with empty lines
                     yield re.sub(r"<\|([^|>]+)\|>", cite, text)
                 elif kind == "response.output_item.done" and event["item"].get("type") == "file_search_call":
                     results = event["item"].get("results") or []
@@ -262,22 +270,22 @@ def answer(question, history, engine=ENGINES[0]):
         return
     if not llm_allowed():
         excerpts = "\n\n".join(f"**[{i}] {t}**\n\n{c[:600]}" for i, (_, t, c, _) in enumerate(passages, 1))
-        yield ("The LLM is not used between 23:00 and 06:30 (Paris time): it serves a research platform at night. "
+        yield (f"The LLM is not used during {QUIET_HOURS} (Paris time): it serves a research platform at night. "
                "Here are the passages found for your question:\n\n" + excerpts + sources_md(passages))
         return
     context = "\n\n".join(f"[{i}] {t}\n{c}" for i, (_, t, c, _) in enumerate(passages, 1))
-    messages = [{"role": "system", "content": SYSTEM},
+    messages = [{"role": "system", "content": SYSTEM + PROMPT_SUFFIX},
                 {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"}]
     if not LLM_SLOTS.acquire(timeout=30):
         yield "The LLM is busy (2 requests in progress from this app): try again in a moment."
         return
     try:
         text = ""
-        stream = LLM.chat.completions.create(model=LLM_MODEL, messages=messages, max_tokens=700,
+        stream = LLM.chat.completions.create(model=LLM_MODEL, messages=messages, max_tokens=MAX_TOKENS,
                                              temperature=0.2, stream=True)
         for chunk in stream:
             if chunk.choices and chunk.choices[0].delta.content:
-                text += chunk.choices[0].delta.content
+                text = (text + chunk.choices[0].delta.content).lstrip()
                 yield text
         yield text + sources_md(passages)
     finally:
@@ -289,7 +297,7 @@ chat = gr.ChatInterface(
     type="messages",
     description=("Two engines: the RAG of OpenShift AI (OGX: Responses API + file_search, knowledge base in the tab "
                  "Documents), or the same steps written by hand (multilingual-e5-small + pgvector + prompt, the guides "
-                 "of the lab only). Generation: external vLLM."),
+                 f"of the lab only). Generation: {LLM_MODEL}."),
     additional_inputs=[gr.Radio(ENGINES, value=ENGINES[0], label="RAG engine")],
     examples=[[q, ENGINES[0]] for q in ("How do I add a spoke cluster?", "Comment le hub joint-il le BMC des spokes ?",
                                         "Why are the policies inform and not enforce?",

@@ -1,0 +1,87 @@
+# What the account of the actions may do in troubleshooter-apps (the project: apps-project.yaml): create and delete the five kinds of an
+# application, scale it. It cannot read a Secret, not even one that it made. The admission policy narrows it on the API, whatever the app asks:
+# only objects with the label of the troubleshooter, no Secret that gives the token of an account, no Service open on the nodes, no Deployment
+# with another account, a Secret as a volume or a port of the host. run-single.sh --read-only removes this file, not the applications.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hub-troubleshooter-apps
+  namespace: troubleshooter-apps
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [create, patch, delete]
+  - apiGroups: [""]
+    resources: [services, secrets, persistentvolumeclaims]
+    verbs: [create, delete]
+  - apiGroups: [route.openshift.io]
+    resources: [routes]
+    verbs: [create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hub-troubleshooter-apps
+  namespace: troubleshooter-apps
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: hub-troubleshooter-apps
+subjects:
+  - kind: ServiceAccount
+    name: troubleshooter-actions
+    namespace: hub-troubleshooter-access
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: hub-troubleshooter-apps
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["", apps, route.openshift.io]
+        apiVersions: ["*"]
+        resources: [deployments, services, secrets, persistentvolumeclaims, routes]
+        operations: [CREATE, UPDATE, DELETE]
+  matchConditions:
+    - name: only-the-troubleshooter
+      expression: request.userInfo.username == 'system:serviceaccount:hub-troubleshooter-access:troubleshooter-actions'
+  variables:
+    - name: new
+      expression: request.operation != 'DELETE'
+    - name: label
+      expression: "'app.kubernetes.io/managed-by'"
+  validations:
+    - message: the troubleshooter deploys in troubleshooter-apps only
+      expression: request.namespace == 'troubleshooter-apps'
+    - message: only an object with the label app.kubernetes.io/managed-by=hub-troubleshooter
+      expression: >-
+        (!variables.new || (has(object.metadata.labels) && variables.label in object.metadata.labels
+        && object.metadata.labels[variables.label] == 'hub-troubleshooter'))
+        && (request.operation == 'CREATE' || (has(oldObject.metadata.labels) && variables.label in oldObject.metadata.labels
+        && oldObject.metadata.labels[variables.label] == 'hub-troubleshooter'))
+    - message: only an Opaque Secret, never the token of an account
+      expression: "!variables.new || request.resource.resource != 'secrets' || !has(object.type) || object.type == 'Opaque'"
+    - message: only a Service inside the cluster
+      expression: >-
+        !variables.new || request.resource.resource != 'services' || ((!has(object.spec.type) || object.spec.type == 'ClusterIP')
+        && (!has(object.spec.externalIPs) || size(object.spec.externalIPs) == 0))
+    - message: no other account, no Secret as a volume, no access to the host
+      expression: >-
+        !variables.new || request.resource.resource != 'deployments' || (
+        (!has(object.spec.template.spec.serviceAccountName) || object.spec.template.spec.serviceAccountName in ['', 'default'])
+        && has(object.spec.template.spec.automountServiceAccountToken) && !object.spec.template.spec.automountServiceAccountToken
+        && (!has(object.spec.template.spec.hostNetwork) || !object.spec.template.spec.hostNetwork)
+        && (!has(object.spec.template.spec.volumes) || object.spec.template.spec.volumes.all(v, has(v.persistentVolumeClaim))))
+    - message: on an application that exists, only the number of replicas changes
+      expression: >-
+        request.operation != 'UPDATE' || (request.resource.resource == 'deployments' && object.spec.template == oldObject.spec.template)
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: hub-troubleshooter-apps
+spec:
+  policyName: hub-troubleshooter-apps
+  validationActions: [Deny]

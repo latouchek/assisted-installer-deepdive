@@ -1,0 +1,46 @@
+# The only project where the troubleshooter deploys applications. The pods run without root (restricted SCC), inside a quota, and reach the
+# Internet and each other, but neither the rest of the cluster nor the machines of the local network.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: troubleshooter-apps
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    security.openshift.io/scc.podSecurityLabelSync: "false"
+  annotations:
+    openshift.io/description: Applications deployed from the chat of the troubleshooter, each one approved by a person
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: apps
+  namespace: troubleshooter-apps
+spec:
+  hard:
+    requests.cpu: "2"
+    requests.memory: 4Gi
+    limits.memory: 8Gi
+    requests.storage: 40Gi
+    pods: "15"
+    services.nodeports: "0"
+    services.loadbalancers: "0"
+    requests.nvidia.com/gpu: "0"
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: apps
+  namespace: troubleshooter-apps
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {}
+        - namespaceSelector: {matchLabels: {policy-group.network.openshift.io/ingress: ""}}
+        - namespaceSelector: {matchLabels: {policy-group.network.openshift.io/host-network: ""}}      # the routers run on the network of the nodes
+  egress:
+    - to: [{podSelector: {}}]
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-dns}}}]
+      ports: [{protocol: UDP, port: 5353}, {protocol: TCP, port: 5353}]
+    - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]}}]

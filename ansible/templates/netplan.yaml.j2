@@ -1,0 +1,30 @@
+# Written by ansible/hci-host.yml. Ports by MAC address: their names change with the cards and the disks
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+{% for m in lan_macs %}
+    lan{{ loop.index }}:
+      match: {macaddress: "{{ m }}"}
+      dhcp4: false
+      dhcp6: false
+      optional: true
+{% endfor %}
+  bonds:
+    bond0:
+      interfaces: [{% for m in lan_macs %}lan{{ loop.index }}{{ ", " if not loop.last }}{% endfor %}]
+      macaddress: "{{ lan_macs[0] }}"
+      dhcp4: false
+      dhcp6: false
+      accept-ra: false
+      link-local: []
+      parameters: {mode: 802.3ad, lacp-rate: fast, transmit-hash-policy: layer3+4, mii-monitor-interval: 100}
+  bridges:
+    {{ lan_bridge }}:
+      interfaces: [bond0]
+      macaddress: "{{ lan_macs[0] }}"
+      addresses: [{{ lan_address }}]
+      routes: [{to: default, via: {{ lan_gateway }}}]
+      nameservers: {addresses: [{{ lan_dns | join(", ") }}]}
+      dhcp4: false
+      parameters: {stp: false, forward-delay: 0}

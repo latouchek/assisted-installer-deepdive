@@ -19,7 +19,9 @@ whole() {   # prints what is missing, nothing when the cluster is whole
   [ "$(o get etcd cluster -o json | jq -r '.status.conditions[] | select(.type == "EtcdMembersAvailable") | .status')" = True ] || echo "etcd members"
   n=$(o -n openshift-storage get cephcluster -o jsonpath='{.items[0].status.ceph.health}'); [ "$n" = HEALTH_OK ] || echo "Ceph ${n:-?}"
   n=$(o get co -o json | jq -r '[.items[] | select(any(.status.conditions[]; (.type == "Available" and .status != "True") or (.type == "Degraded" and .status == "True"))) | .metadata.name] | join(" ")') && [ -z "$n" ] || echo "operators: ${n:-?}"
-  n=$(o -n gpu-models get isvc -o json | jq -r '[.items[] | select(all(.status.conditions[]?; .type != "Ready" or .status != "True")) | .metadata.name] | join(" ")'); [ -z "$n" ] || echo "models: $n"
+  n=$(o -n gpu-models get isvc,llminferenceservice -o json | jq -r '[.items[] | select(all(.status.conditions[]?; .type != "Ready" or .status != "True")) | .metadata.name] | join(" ")'); [ -z "$n" ] || echo "models: $n"
+  # KServe goes on saying Ready for a model whose only pod is Pending (seen 20 min after its card had left, 2026-12-29): the Deployments say what runs
+  n=$(o -n gpu-models get deploy -o json | jq -r '[.items[] | select((.status.readyReplicas // 0) < .spec.replicas) | .metadata.name] | join(" ")') && [ -z "$n" ] || echo "models without a running pod: ${n:-?}"
   n=$(o get pods -A -o json | jq '[.items[] | select((.metadata.namespace | startswith("ws-")) and .metadata.name == "workbench-0" and (.metadata.deletionTimestamp == null) and all(.status.containerStatuses[]?; .ready) and .status.phase == "Running")] | length'); [ "${n:-0}" -ge "$(ls "$REPO_DIR"/ztp/waas/users/*.yaml | wc -l)" ] || echo "workspaces running: ${n:-0}"
 }
 [ "${1:-}" = check ] && { m=$(whole); [ -z "$m" ] && echo "whole: one node may be stopped" || { echo "$m"; exit 1; }; exit 0; }
@@ -62,7 +64,11 @@ oc -n $NS wait pod/probe --for=condition=Ready --timeout=240s >/dev/null || die 
 for _ in $(seq 10); do [ -n "$(o -n $NS logs probe)" ] && break; sleep 2; done; [ -n "$(o -n $NS logs probe)" ] || die "the write probe writes nothing: no node is stopped (oc -n $NS exec probe -- ls -ld /d)"
 
 T=$(o -n gpu-models get secret model-clients-token -o jsonpath='{.data.token}' | base64 -d); echo "Authorization: Bearer $T" > "$W/auth"
-declare -A at; for x in qwen3-14b qwen3-4b; do at[$x]=$(o -n gpu-models get pods -l "serving.kserve.io/inferenceservice=$x" -o jsonpath='{.items[0].spec.nodeName}'); done
+declare -A at; for x in qwen3-14b qwen3-4b; do
+  at[$x]=$(o -n gpu-models get pods -l "serving.kserve.io/inferenceservice=$x" -o jsonpath='{.items[0].spec.nodeName}' || true)
+  [ -n "${at[$x]}" ] || at[$x]=$(o -n gpu-models get pods -l "app.kubernetes.io/component=llminferenceservice-workload,app.kubernetes.io/name=$x" -o jsonpath='{.items[0].spec.nodeName}' || true)
+done
+[ -z "$(o -n gpu-models get llminferenceservice -o name 2>/dev/null)" ] || maas=1      # no Route of its own: the gateway is watched instead (401 without a key = it works)
 code() { local c; c=$(curl -sk -m 5 -o /dev/null -w '%{http_code}' "${@:2}"); [[ $c =~ $1 ]]; }
 probe() {   # probe <name> <command...>: one line "<time> ok|KO" every 3 s
   local n=$1; shift; while [ -e "$W/run" ]; do "$@" && echo "$(date +%s) ok" >> "$W/p-$n" || echo "$(date +%s) KO" >> "$W/p-$n"; sleep 3; done; }
@@ -70,7 +76,8 @@ touch "$W/run"
 probe API code '^200$' "https://api.hci-cluster.$BASE_DOMAIN:6443/readyz" &
 probe console code '^(200|302|303)$' "https://console-openshift-console$D" &
 probe S3 code '^(200|403)$' "https://s3-openshift-storage$D" &
-for x in "${!at[@]}"; do [ "${at[$x]}" = "$N" ] || probe "$x" code '^200$' -H @"$W/auth" "https://$x-gpu-models$D/v1/models" & done
+[ -z "${maas:-}" ] || probe MaaS code '^401$' "https://maas$D/v1/models" &
+for x in "${!at[@]}"; do [ "${at[$x]}" = "$N" ] || [ -z "$(o -n gpu-models get route "$x" -o name 2>/dev/null)" ] || probe "$x" code '^200$' -H @"$W/auth" "https://$x-gpu-models$D/v1/models" & done
 sleep 15
 
 log "Stop of $N on ${hosts[$I]} (models there: $(for x in "${!at[@]}"; do [ "${at[$x]}" = "$N" ] && echo -n "$x "; done))"

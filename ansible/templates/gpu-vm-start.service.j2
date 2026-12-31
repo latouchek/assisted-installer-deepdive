@@ -1,0 +1,14 @@
+[Unit]
+Description=Start the VM {{ node_name }} with its passthrough GPU if it is there, without it otherwise
+Wants=libvirtd.service
+After=libvirtd.service gpu-aspm-off.service network-online.target
+RequiresMountsFor={{ pool_path }}
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=300
+ExecStart=/usr/local/sbin/gpu-vm-start.sh
+
+[Install]
+WantedBy=multi-user.target

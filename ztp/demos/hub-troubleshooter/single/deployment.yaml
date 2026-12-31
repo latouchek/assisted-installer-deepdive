@@ -1,0 +1,39 @@
+# API and metrics by the internal services, with the CA of the pod. The models by their Route: the NetworkPolicy that OpenShift AI writes for each
+# model lets in the router only, a call to its Service from another project times out
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hub-troubleshooter
+spec:
+  template:
+    spec:
+      tolerations:                      # its node stops: started again on another one after 30 s, not 5 min
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+      containers:
+        - name: app
+          env:
+            - {name: SINGLE_CLUSTER, value: "true"}
+            - {name: APPS_NAMESPACE, value: troubleshooter-apps}
+            - {name: HUB_NAME, value: "@CLUSTER@"}
+            - {name: HUB_API, value: "https://kubernetes.default.svc"}
+            - {name: HUB_CA_FILE, value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt}
+            - {name: EXTRA_CA_FILE, value: /var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt}
+            - {name: OPENAI_CA_FILE, value: /etc/ingress-ca/ca.crt}
+            - {name: LLM_PRIMARY_CA_FILE, value: /etc/ingress-ca/ca.crt}
+            - {name: THANOS_URL, value: "https://thanos-querier.openshift-monitoring.svc:9091"}
+            - {name: LLM_PRIMARY_THANOS_URL, value: "https://thanos-querier.openshift-monitoring.svc:9091"}
+            - {name: LLM_PRIMARY_WHERE, value: "@NODE_PRIMARY@"}
+            - {name: LLM_BACKUP_WHERE, value: "@NODE_BACKUP@"}
+            - {name: LLM_PRIMARY_URL, value: "@URL_PRIMARY@/v1", valueFrom: null}
+            - {name: LLM_PRIMARY_MODEL, value: qwen3-14b, valueFrom: null}
+            - {name: OPENAI_BASE_URL, value: "@URL_BACKUP@/v1", valueFrom: null}
+            - {name: OPENAI_MODEL, value: qwen3-4b, valueFrom: null}
+          volumeMounts:
+            - {mountPath: /etc/hub-api-ca, $patch: delete}
+            - {name: ingress-ca, mountPath: /etc/ingress-ca, readOnly: true}
+      volumes:
+        - {name: hub-api-ca, $patch: delete}
+        - {name: ingress-ca, configMap: {name: ingress-ca}}
+        - {name: model-token, secret: {secretName: llm-token}}
+        - {name: model-primary, secret: {secretName: llm-token}}

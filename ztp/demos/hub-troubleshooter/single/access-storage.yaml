@@ -1,0 +1,28 @@
+# The tool storage_status: the state of Ceph and of its S3 gateway, read only (the rest of the access: ../hub/access.yaml)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: hub-troubleshooter-read-storage
+rules:
+  - apiGroups: [ceph.rook.io]
+    resources: [cephclusters]
+    verbs: [get, list, watch]
+  - apiGroups: [ocs.openshift.io]
+    resources: [storageclusters]
+    verbs: [get, list, watch]
+  - apiGroups: [noobaa.io]
+    resources: [noobaas]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: hub-troubleshooter-read-storage
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: hub-troubleshooter-read-storage
+subjects:
+  - kind: ServiceAccount
+    name: troubleshooter
+    namespace: hub-troubleshooter-access

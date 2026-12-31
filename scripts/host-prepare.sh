@@ -219,6 +219,10 @@ if [ -n "${PCI_PASSTHROUGH:-}" ]; then
 written() { local d; for d in $PCI_PASSTHROUGH; do grep -qs "$(cut -c3- "/sys/bus/pci/devices/$d/vendor"):$(cut -c3- "/sys/bus/pci/devices/$d/device")" /var/lib/lab-host/vfio-ids || return 1; done; }   # written once the boot image was checked
   gpu_on() { cd "$LAB_REPO" && PCI_PASSTHROUGH=$PCI_PASSTHROUGH PCI_PASSTHROUGH_VM=$PCI_PASSTHROUGH_VM bash scripts/host-pci-passthrough.sh setup; }
   shown=""; for d in $PCI_PASSTHROUGH; do [ "$(cat "/sys/bus/pci/devices/$d/boot_vga" 2>/dev/null)" = 1 ] && shown=", the display of this host: SSH only afterwards"; done
+  gone=""; for d in $PCI_PASSTHROUGH; do [ -e "/sys/bus/pci/devices/$d" ] || gone+=" $d"; done
+  if [ -n "$gone" ]; then ko "no device$gone any more: the card was changed. On a host of hci-cluster: scripts/hci-vms.sh card <node>; else lab-hosts.py discover, then PCI_PASSTHROUGH in config/local.env"; PCI_PASSTHROUGH=""; fi
+fi
+if [ -n "${PCI_PASSTHROUGH:-}" ]; then
   for d in $PCI_PASSTHROUGH; do   # vfio-pci takes cards by model, not by slot
     for t in $(lspci -Dn -d "$(cut -c3- "/sys/bus/pci/devices/$d/vendor"):$(cut -c3- "/sys/bus/pci/devices/$d/device")" 2>/dev/null | cut -d' ' -f1); do
       [[ " $PCI_PASSTHROUGH " == *" $t "* ]] || echo "WARN  $t is the same model as $d: the host loses it too"; done; done
