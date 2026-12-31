@@ -70,3 +70,24 @@ scripts/hci-vms.sh node 0 --apply                              # the VM must be 
 ## 5. Not done here
 
 The local registry (Quay, Gitea, images: `docs/14-disconnected.md`) and Jellyfin.
+
+## 6. The control host is lost
+
+`.83` is not in the playbook: it is the control host (credentials, state of terraform, scripts) and it also runs the VM of node 2. On 2026-12-31 it froze, and its
+owner suspects its system disk (Kingston OM8TAP4, 2 TB). Not confirmed by a measure: SMART and btrfs count 0 errors, but the log stops dead, as it does when the system disk
+no longer answers.
+
+**Before**: `scripts/backup-control-host.sh`, after each change of a password, a VM or a cluster. It copies what exists nowhere else to the Samsung disk in USB (`/mnt/ssd-2t`).
+
+```mermaid
+flowchart TD
+  F[.83 does not answer] --> S{Screen and power?}
+  S -->|starts again| R[oc get nodes, then scripts/hci-rebalance.sh<br/>then backup-control-host.sh at once]
+  S -->|disk dead| O[The cluster goes on with 2 nodes: stop none of them]
+  O --> N[New disk, Fedora or Ubuntu, same address 192.168.8.83]
+  N --> U[Samsung disk in USB: copy back /root and /opt/assisted-installer-deepdive]
+  U --> K[oc get nodes with the kubeconfig of the copy] --> Q[Ask: replace node 2]
+```
+
+With two nodes left, etcd and Ceph still answer but have no margin: one more stop and the cluster is read-only or down. Replacing node 2 (its etcd member, its Ceph disk, a new VM)
+**was never tried here**: follow the Red Hat documentation for the replacement of a control plane node, and ask first. The libvirt definition of the VM and of the networks is in `vm/` of the copy.

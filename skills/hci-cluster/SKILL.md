@@ -121,6 +121,7 @@ Never `lab-hosts.py prepare` here: it knows the clusters of ZTP only. Details, t
 | You are about to | Use |
 | --- | --- |
 | know what comes next | `scripts/hci-next.sh` |
+| save what exists only on the control host, or it is lost | `scripts/backup-control-host.sh` (1 min, to the USB disk; no need to ask); graph: `docs/21-host-with-ansible.md`, part 6 |
 | install a host again (new disk, fresh Ubuntu) | `cd ansible && ansible-playbook hci-host.yml`: the host only; graph and traps in `docs/21-host-with-ansible.md`. Then its VM, with terraform: `scripts/hci-vms.sh node <N>` (plan), `--apply`. `-e erase_data_disk=true`: ask |
 | wipe the former clusters | `ztp/scripts/wipe-lab.sh --dry-run`, then `-y`: only sno-hub, spoke03, spoke04 |
 | check hosts, memory, cards, disks | `scripts/hci-vms.sh check` (read only), `scripts/preflight.sh hci-cluster` |
