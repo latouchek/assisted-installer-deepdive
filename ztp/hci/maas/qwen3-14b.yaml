@@ -6,6 +6,12 @@ kind: ServiceAccount
 metadata: {name: models-s3, namespace: gpu-models}
 secrets: [{name: models-s3}]
 ---
+# The scheduler has its own account. Without it KServe copies the one of the model, with the name of its pull secret: two accounts then claim one Secret and
+# OpenShift rewrites it 70 times per second, half of what the disks of the nodes receive (2026-12-31)
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: qwen3-14b-scheduler, namespace: gpu-models}
+---
 apiVersion: serving.kserve.io/v1alpha2
 kind: LLMInferenceService
 metadata:
@@ -34,6 +40,7 @@ spec:
     # the Radeon reads in 11 s. A preference only: a card alone serves all. The label lab/slow-card is on the pod of the Radeon (qwen3-14b.second-card.yaml):
     # a question is always out of its range "0-0", score 0.3 at most, less if long; a pod without the label: 0.5. Test a change before: two-cards.sh --check
     scheduler:
+      template: {serviceAccountName: qwen3-14b-scheduler}
       config:
         inline:
           apiVersion: llm-d.ai/v1
