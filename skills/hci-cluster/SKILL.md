@@ -77,6 +77,7 @@ A model comes back about 5 to 10 min after its node: vLLM loads it again. That i
 ```mermaid
 flowchart LR
   A[Ask] --> D[hci-power.sh down, detached] -->|EXIT=0| O[Off. The hosts stay on]
+  O -->|hosts off too: ask| H[poweroff .80 and .82, then .83 last] -->|switched on again, the three answer| U
   D -->|KO| S[Nothing is stopped, or one VM still runs: its line says which. Never virsh destroy without asking]
   O --> U[hci-power.sh up, detached] -->|EXIT=0| W[Whole]
   U -->|KO, 1st time| R[The cause of its line, then up again] --> U

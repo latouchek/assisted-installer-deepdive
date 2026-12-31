@@ -235,6 +235,7 @@ flowchart LR
 | OpenShift AI lets 8 requests at a time through its gateway; the next ones get HTTP 500 (`overflow` in the log of the gateway) | with 16 at once, 318 of 400 failed. `run.sh` sets 64 on `MaasTenantConfig/default-tenant` (annotations `experimental-extproc-…`, 1 MiB per request at most) and restarts `ai-gateway-controller`, which does not see an annotation by itself: 800 of 800 answered, up to 64 at once. The name says experimental: `--check` shows it if an update removes it |
 | Connectivity Link gives 200 ms to the check of a key, then HTTP 500; 100 ms to the count of tokens, then the request passes uncounted | seen once in about 300 requests. `run.sh` sets 2 s and 1 s in the subscription of its operator (`AUTH_SERVICE_TIMEOUT`, `RATELIMIT_…_TIMEOUT`) |
 | OpenShift AI runs one copy of the payload processing (two services, Praxis) and of `maas-api`; without the first, the gateway refuses every request | `run.sh` asks for two copies (`MaasTenantConfig/default-tenant`: `maasApi`, `payloadPreProcessing`, `payloadProcessing`, field `replicas`). 2026-12-30: placed on two nodes; one copy of each stopped in turn, 225 requests of 225 answered, 199 key checks of 199. Not tested: a node lost for real. Still one copy: PostgreSQL, Authorino, Limitador, the scheduler of llm-d |
+| A token limit does not stop a burst: Limitador adds the tokens of a request when its answer ends | Known limit, nothing changed. Measured 2026-12-30 on the subscription of 2,000 per minute, 320 tokens per request: one after the other, 7 pass (2,240 tokens) then 429 until 60 s after the first; 12 at the same time all pass (3,840). The 429 has no `Retry-After` |
 | Speed for one user: 124 tokens/s (`qwen3-4b`), 90 (`qwen3-14b`), as before | the gateway costs nothing visible |
 
 A revoked key still works for about a minute. A user makes their own keys, in the dashboard or by the API; nobody can make one for them. By the API, write the end of a key `"expiresIn":"30d"`: the
@@ -290,7 +291,15 @@ scripts/detached.sh --status /var/log/hci-power.log                           # 
 
 - **`down`**: a backup of etcd on node 0, no new pod, the volumes of Ceph freed while Ceph still answers, then the 3 VMs stop together. The hosts stay on.
 - **`up`**: the 3 VMs, the certificates of the nodes, Ceph, OpenShift AI, the models. The certificate of a node lives 24 h after an installation, then 30 days: if it expired while the cluster was off, the node waits for an approval, and `up` gives it.
-- `up` has not been run yet (2026-12-29): its time is an estimate.
+
+**The three hosts off as well** (ask first; done on 2026-12-30). Only after the `EXIT=0` of `down`, and .83 last: the scripts and the credentials are on it.
+
+```bash
+for h in 80 82; do ssh root@192.168.8.$h systemctl poweroff; done
+systemctl poweroff      # on .83
+```
+
+Back: switch on the three hosts, .83 included. Their VM starts with them, but the nodes still refuse pods: run `hci-power.sh up` on .83 once the three answer, always.
 
 ## What the yes covers
 
