@@ -34,6 +34,7 @@ parallel() { oc -n openshift-ingress get envoyfilter payload-processing -o json 
 
 aigateway() { oc patch dsc default-dsc --type merge -p "{\"spec\":{\"components\":{\"aigateway\":{\"managementState\":\"$1\",\"modelsAsAService\":{\"managementState\":\"$2\"}}}}}" >/dev/null; }
 
+own_secret() { oc get sa -A -o json | jq -e '[.items[] | .metadata.namespace as $n | (.metadata.annotations["openshift.io/internal-registry-pull-secret-ref"] // empty) | "\($n)/\(.)"] | length == (unique | length)'; }
 running() { oc -n gpu-models get deploy -o json | jq -e 'all(.items[]; (.status.readyReplicas // 0) >= .spec.replicas)'; }   # KServe says Ready with a Pending pod
 check() {
   local bad=0; c() { local what=$1; shift; if "$@" >/dev/null 2>&1; then echo "  OK  $what"; else echo "  KO  $what"; bad=1; fi; }
@@ -49,6 +50,7 @@ check() {
   c "$PARALLEL requests at the same time (a KO here: HTTP 500 above 8)" parallel
   c "the API answers through the gateway" health
   c "each published model has its pods (a KO here: nobody gets an answer, whatever the lines above say; scripts/hci-rebalance.sh)" running
+  c "one pull secret per account (a KO here: OpenShift rewrites it 70 times per second and wears the disks; docs/18-compact-three-hosts.md)" own_secret
   return $bad
 }
 
